@@ -25,6 +25,7 @@ import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
 import com.globeiptv.core.model.StreamCandidate
+import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.parser.TitleNormalizer
 import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
@@ -67,6 +68,9 @@ data class DiscoveryState(
 
 data class HomeUiState(
     val selectedTab: HomeTab = HomeTab.ALL,
+    val selectedService: StreamingService? = null,
+    val serviceItems: List<DiscoveryItem> = emptyList(),
+    val isLoadingService: Boolean = false,
     val playlists: List<PlaylistEntity> = emptyList(),
     val continueWatching: List<MediaEntryEntity> = emptyList(),
     val livePreview: List<MediaEntryEntity> = emptyList(),
@@ -91,6 +95,13 @@ class HomeViewModel @Inject constructor(
 
     private val _selectedTab = MutableStateFlow(HomeTab.ALL)
     private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
+    private val _serviceFilter = MutableStateFlow(ServiceFilterState())
+
+    private data class ServiceFilterState(
+        val selected: StreamingService? = null,
+        val items: List<DiscoveryItem> = emptyList(),
+        val isLoading: Boolean = false,
+    )
 
     init {
         loadDiscovery(forceRefresh = false)
@@ -98,6 +109,21 @@ class HomeViewModel @Inject constructor(
 
     fun selectTab(tab: HomeTab) {
         _selectedTab.value = tab
+        _serviceFilter.value = ServiceFilterState()
+    }
+
+    fun selectService(service: StreamingService?) {
+        if (service == null || _serviceFilter.value.selected == service) {
+            _serviceFilter.value = ServiceFilterState()
+            return
+        }
+        _serviceFilter.value = ServiceFilterState(selected = service, items = emptyList(), isLoading = true)
+        viewModelScope.launch {
+            val items = runCatching { discoveryRepository.getByService(service) }.getOrDefault(emptyList())
+            if (_serviceFilter.value.selected == service) {
+                _serviceFilter.value = ServiceFilterState(selected = service, items = items, isLoading = false)
+            }
+        }
     }
 
     fun refreshDiscovery() {
@@ -158,9 +184,9 @@ class HomeViewModel @Inject constructor(
         _selectedTab,
         localCatalogFlow,
         _discovery,
-        watchedDao.observeWatchedKeys(),
-        settingsRepository.settings,
-    ) { tab, local, disc, watchedList, settings ->
+        _serviceFilter,
+        combine(watchedDao.observeWatchedKeys(), settingsRepository.settings) { w, s -> w to s },
+    ) { tab, local, disc, svc, (watchedList, settings) ->
         val watchedSet = watchedList.toSet()
         val hideWatched = settings.hideWatchedItems
         fun List<DiscoveryItem>.filterWatched(): List<DiscoveryItem> {
@@ -174,6 +200,9 @@ class HomeViewModel @Inject constructor(
         }
         HomeUiState(
             selectedTab = tab,
+            selectedService = svc.selected,
+            serviceItems = svc.items.filterWatched(),
+            isLoadingService = svc.isLoading,
             playlists = local.playlists,
             continueWatching = local.continueWatching,
             livePreview = local.livePreview,

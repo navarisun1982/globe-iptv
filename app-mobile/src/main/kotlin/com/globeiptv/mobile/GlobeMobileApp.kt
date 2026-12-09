@@ -1,8 +1,12 @@
 package com.globeiptv.mobile
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -33,19 +37,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Theaters
 import androidx.compose.material.icons.filled.Tv
@@ -54,6 +66,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
@@ -70,6 +84,8 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -77,6 +93,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -124,6 +141,7 @@ import com.globeiptv.core.designsystem.LtrTemporalBox
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.DiscoveryItem
+import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
 import com.globeiptv.feature.catalog.DetailViewModel
@@ -419,7 +437,7 @@ private fun GlobeMobileRoot(
                     arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
                 ) { entry ->
                     val id = entry.arguments?.getLong("entryId") ?: return@composable
-                    MobilePlayerScreen(entryId = id, directTitle = null, directUrl = null)
+                    MobilePlayerScreen(entryId = id, directTitle = null, directUrl = null, onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = "player_url?title={title}&url={url}",
@@ -430,7 +448,7 @@ private fun GlobeMobileRoot(
                 ) { entry ->
                     val title = entry.arguments?.getString("title").orEmpty()
                     val url = entry.arguments?.getString("url").orEmpty()
-                    MobilePlayerScreen(entryId = null, directTitle = title, directUrl = url)
+                    MobilePlayerScreen(entryId = null, directTitle = title, directUrl = url, onBack = { navController.popBackStack() })
                 }
             }
         }
@@ -537,7 +555,58 @@ private fun MobileHomeScreen(
                 }
             }
 
-            when (state.selectedTab) {
+            // Popular Services Row (Netflix, Disney+, Prime Video, Apple TV+, Max, Hulu, Paramount+)
+            if (state.selectedTab == HomeTab.ALL) {
+                item {
+                    MobilePopularServicesRow(
+                        selectedService = state.selectedService,
+                        onSelectService = viewModel::selectService,
+                    )
+                }
+            }
+
+            if (state.selectedService != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = GlobeMetrics.MobilePagePadding),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${state.selectedService!!.displayName} Catalog",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = GlobeColors.ElectricCyan,
+                        )
+                        TextButton(onClick = { viewModel.selectService(null) }) {
+                            Text("Clear Filter", color = GlobeColors.OnSurfaceVariant)
+                        }
+                    }
+                }
+                if (state.isLoadingService) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                        }
+                    }
+                } else if (state.serviceItems.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No titles found for ${state.selectedService!!.displayName} right now.",
+                            color = GlobeColors.OnSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                        )
+                    }
+                } else {
+                    items(state.serviceItems.chunked(3)) { rowItems ->
+                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                }
+            } else when (state.selectedTab) {
                 HomeTab.ALL -> {
                     if (state.livePreview.isNotEmpty()) {
                         item {
@@ -743,6 +812,61 @@ private fun MobileHomeScreen(
                         .background(GlobeColors.NearBlack.copy(alpha = 0.58f)),
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobilePopularServicesRow(
+    selectedService: StreamingService?,
+    onSelectService: (StreamingService?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Popular Services",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = GlobeColors.OnSurface,
+            modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = GlobeMetrics.MobilePagePadding),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(StreamingService.entries, key = { it.name }) { service ->
+                val isSelected = selectedService == service
+                val brandColor = when (service) {
+                    StreamingService.NETFLIX -> Color(0xFFE50914)
+                    StreamingService.DISNEY_PLUS -> Color(0xFF0063E5)
+                    StreamingService.PRIME_VIDEO -> Color(0xFF00A8E1)
+                    StreamingService.APPLE_TV -> Color(0xFF111111)
+                    StreamingService.MAX -> Color(0xFF002BE7)
+                    StreamingService.HULU -> Color(0xFF0FA958)
+                    StreamingService.PARAMOUNT -> Color(0xFF0064FF)
+                }
+                Box(
+                    modifier = Modifier
+                        .width(126.dp)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) GlobeColors.ElectricCyan else Color.White)
+                        .border(
+                            width = if (isSelected) 2.dp else 0.dp,
+                            color = if (isSelected) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .clickable { onSelectService(service) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = service.displayName,
+                        color = if (isSelected) Color(0xFF0A0A0F) else brandColor,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -1352,11 +1476,13 @@ private fun MobileCastingRow(members: List<CastMember>) {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun MobilePlayerScreen(
     entryId: Long?,
     directTitle: String?,
     directUrl: String?,
+    onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(entryId, directUrl) {
@@ -1369,48 +1495,254 @@ private fun MobilePlayerScreen(
     DisposableEffect(Unit) {
         onDispose { viewModel.saveProgressAndStop() }
     }
+    val context = LocalContext.current
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
+    var showControls by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var showTracksDialog by remember { mutableStateOf(false) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
-    Column(
+    LaunchedEffect(Unit) {
+        while (true) {
+            viewModel.refreshPosition()
+            delay(1000L)
+        }
+    }
+
+    LaunchedEffect(showControls, state.isPlaying, isLocked) {
+        if (showControls && state.isPlaying && !isLocked) {
+            delay(4500L)
+            showControls = false
+        }
+    }
+
+    fun formatMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    if (showTracksDialog) {
+        AlertDialog(
+            onDismissRequest = { showTracksDialog = false },
+            containerColor = GlobeColors.SurfaceContainer,
+            title = { Text("Audio & Subtitles", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("Audio Tracks", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) }
+                    if (state.audioTracks.isEmpty()) {
+                        item { Text("Default Audio", color = GlobeColors.OnSurfaceVariant) }
+                    } else {
+                        items(state.audioTracks) { track ->
+                            TextButton(onClick = { viewModel.selectTrack(track); showTracksDialog = false }) {
+                                Text(
+                                    text = if (track.isSelected) "✓ ${track.label}" else track.label,
+                                    color = if (track.isSelected) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Subtitles", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                    }
+                    item {
+                        TextButton(onClick = { viewModel.disableSubtitles(); showTracksDialog = false }) {
+                            Text("Off (Disable Subtitles)", color = GlobeColors.OnSurfaceVariant)
+                        }
+                    }
+                    items(state.subtitleTracks) { track ->
+                        TextButton(onClick = { viewModel.selectTrack(track); showTracksDialog = false }) {
+                            Text(
+                                text = if (track.isSelected) "✓ ${track.label}" else track.label,
+                                color = if (track.isSelected) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTracksDialog = false }) {
+                    Text("Close", color = GlobeColors.ElectricCyan)
+                }
+            },
+        )
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(GlobeColors.NearBlack),
+            .background(Color.Black)
+            .clickable { showControls = !showControls },
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = viewModel.controller.getOrCreatePlayer()
-                        useController = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = viewModel.controller.getOrCreatePlayer()
+                    useController = false // Custom Flix Vision-style cinema overlay
+                    resizeMode = aspectMode
+                    playerViewRef = this
+                }
+            },
+            update = { view ->
+                view.resizeMode = aspectMode
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (state.isBuffering) {
+            CircularProgressIndicator(
+                color = GlobeColors.ElectricCyan,
+                modifier = Modifier.align(Alignment.Center),
             )
-            if (state.isBuffering) {
-                CircularProgressIndicator(
-                    color = GlobeColors.ElectricCyan,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
         }
-        LtrTemporalBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(GlobeColors.SurfaceContainer)
-                .padding(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.title, color = GlobeColors.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (state.isLive) {
-                    Text("LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+
+        if (showControls) {
+            if (isLocked) {
+                IconButton(
+                    onClick = { isLocked = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .clip(CircleShape)
+                        .background(GlobeColors.NearBlack.copy(alpha = 0.75f)),
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = "Unlock", tint = GlobeColors.ElectricCyan)
+                }
+            } else {
+                // Top Bar: Back, Title, Aspect Ratio, Speed, Subtitles/Audio, External Player, Lock
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(state.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (state.isLive) {
+                                Text("● LIVE", color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            aspectMode = when (aspectMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                        }) {
+                            Icon(Icons.Default.AspectRatio, contentDescription = "Aspect", tint = Color.White)
+                        }
+                        TextButton(onClick = {
+                            val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+                            val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
+                            viewModel.setPlaybackSpeed(next)
+                        }) {
+                            Text("${state.playbackSpeed}x", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { showTracksDialog = true }) {
+                            Icon(Icons.Default.ClosedCaption, contentDescription = "Tracks", tint = Color.White)
+                        }
+                        IconButton(onClick = {
+                            if (state.streamUrl.isNotBlank()) {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(state.streamUrl), "video/*")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Open in External Player")) }
+                            }
+                        }) {
+                            Icon(Icons.Default.OpenInNew, contentDescription = "External Player", tint = Color.White)
+                        }
+                        IconButton(onClick = { isLocked = true }) {
+                            Icon(Icons.Default.LockOpen, contentDescription = "Lock", tint = Color.White)
+                        }
+                    }
+                }
+
+                // Center Playback Controls (-10s / Play-Pause / +10s)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { viewModel.seekBy(-10_000L) },
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                    IconButton(
+                        onClick = viewModel::togglePlayPause,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(GlobeColors.ElectricCyan),
+                    ) {
+                        Icon(
+                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = GlobeColors.OnPrimary,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.seekBy(10_000L) },
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                }
+
+                // Bottom Seekbar & Time (LTR protected)
+                LtrTemporalBox(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Column {
+                        state.errorMessage?.let { err ->
+                            Text(err, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (!state.isLive && state.durationMs > 0L) {
+                            Slider(
+                                value = state.positionMs.toFloat().coerceIn(0f, state.durationMs.toFloat()),
+                                onValueChange = { viewModel.seekTo(it.toLong()) },
+                                valueRange = 0f..state.durationMs.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = GlobeColors.ElectricCyan,
+                                    activeTrackColor = GlobeColors.ElectricCyan,
+                                    inactiveTrackColor = GlobeColors.SurfaceContainerHigh,
+                                ),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(formatMs(state.positionMs), color = Color.White, fontSize = 12.sp)
+                                Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1705,19 +2037,25 @@ private fun MobileSettingsScreen(
     var userNameInput by remember(settings.signedInUserName) { mutableStateOf(settings.signedInUserName) }
     var providersJson by remember { mutableStateOf("") }
 
+    val aspectLabel = when (settings.preferredAspectMode) {
+        1 -> "Fill Screen"
+        2 -> "Zoom 16:9"
+        else -> "Fit (Original)"
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(GlobeColors.NearBlack),
         contentPadding = PaddingValues(GlobeMetrics.MobilePagePadding),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Text(
                 text = stringResource(R.string.nav_settings),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Black,
-                color = GlobeColors.ElectricCyan,
+                color = GlobeColors.OnSurface,
             )
             status?.let {
                 Spacer(Modifier.height(4.dp))
@@ -1725,11 +2063,70 @@ private fun MobileSettingsScreen(
             }
         }
 
-        // User Account / Profile (keeps Favorites & Watched synced locally)
+        // ── GENERAL ──
+        item { SettingsSectionHeader("GENERAL") }
+        item {
+            SettingsCardTile(
+                title = "App Language / اللغة",
+                subtitle = settings.language.name,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        AppLanguage.SYSTEM to "System",
+                        AppLanguage.ARABIC to "العربية",
+                        AppLanguage.ENGLISH to "EN",
+                    ).forEach { (lang, label) ->
+                        FilterChip(
+                            selected = settings.language == lang,
+                            onClick = { viewModel.setLanguage(lang) },
+                            label = { Text(label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlobeColors.ElectricCyan,
+                                selectedLabelColor = GlobeColors.OnPrimary,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            SettingsCheckTile(
+                title = "HD Posters Only",
+                subtitle = "Load high-resolution movie & series artwork",
+                checked = settings.hdPostersOnly,
+                onCheckedChange = viewModel::setHdPostersOnly,
+            )
+        }
+        item {
+            SettingsCheckTile(
+                title = "Hide Watched Movies & Series",
+                subtitle = "Remove already-watched titles from catalog lists",
+                checked = settings.hideWatchedItems,
+                onCheckedChange = viewModel::setHideWatchedItems,
+            )
+        }
+        item {
+            SettingsCheckTile(
+                title = "Hide Watched Episodes",
+                subtitle = "Hide completed episodes inside series views",
+                checked = settings.hideWatchedEpisodes,
+                onCheckedChange = viewModel::setHideWatchedEpisodes,
+            )
+        }
+        item {
+            SettingsCheckTile(
+                title = "Android 8 Low-RAM Buffer (12 MB)",
+                subtitle = "Prevents OOM crashes on 1–2 GB RAM devices",
+                checked = settings.lowRamBufferMode,
+                onCheckedChange = viewModel::setLowRamBuffer,
+            )
+        }
+
+        // ── USER ACCOUNT ──
+        item { SettingsSectionHeader("USER ACCOUNT") }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("User Profile / Account", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (settings.signedInUserName.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1737,7 +2134,7 @@ private fun MobileSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column {
-                                Text("Signed in as ${settings.signedInUserName}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                                Text("Signed in: ${settings.signedInUserName}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                                 Text("Favorites & Watched history saved", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             }
                             OutlinedButton(onClick = viewModel::signOut) {
@@ -1745,10 +2142,12 @@ private fun MobileSettingsScreen(
                             }
                         }
                     } else {
+                        Text("Sign In", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text("Keep your Favorites & Watched history synced locally", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
                             value = userNameInput,
                             onValueChange = { userNameInput = it },
-                            label = { Text("Enter your name or email") },
+                            label = { Text("Name or Email") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1756,150 +2155,141 @@ private fun MobileSettingsScreen(
                             onClick = { viewModel.signIn(userNameInput) },
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                         ) {
-                            Text("Sign In")
+                            Text("Sign In", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // Language
+        // ── CONTENT PLAYBACK ──
+        item { SettingsSectionHeader("CONTENT PLAYBACK") }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Language / اللغة", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            AppLanguage.SYSTEM to "System",
-                            AppLanguage.ARABIC to "العربية",
-                            AppLanguage.ENGLISH to "English",
-                        ).forEach { (lang, label) ->
-                            FilterChip(
-                                selected = settings.language == lang,
-                                onClick = { viewModel.setLanguage(lang) },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = GlobeColors.ElectricCyan,
-                                    selectedLabelColor = GlobeColors.OnPrimary,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
+            SettingsClickTile(
+                title = "Default Player",
+                subtitle = settings.defaultPlayer.label,
+                onClick = viewModel::cycleDefaultPlayer,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Preferred Aspect Ratio",
+                subtitle = aspectLabel,
+                onClick = viewModel::cycleAspectMode,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Seek Forward / Rewind Step",
+                subtitle = "${settings.seekStepSeconds} seconds",
+                onClick = viewModel::cycleSeekStep,
+            )
+        }
+        item {
+            SettingsCheckTile(
+                title = "Auto-Resume Playback",
+                subtitle = "Resume movies & series where you left off",
+                checked = settings.autoResumePlayback,
+                onCheckedChange = viewModel::setAutoResume,
+            )
+        }
+        item {
+            SettingsCheckTile(
+                title = "Auto-Play Next Episode",
+                subtitle = "Automatically start the next episode in a series",
+                checked = settings.autoPlayNextEpisode,
+                onCheckedChange = viewModel::setAutoPlayNextEpisode,
+            )
         }
 
-        // Playback & IMDb
+        // ── SUBTITLES ──
+        item { SettingsSectionHeader("SUBTITLES") }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("IMDb Metadata & Playback", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    SettingsToggleRow(
-                        title = "Auto IMDb Rating & Info",
-                        subtitle = "Fetch IMDb ratings, cast, director & awards via free Cinemeta",
-                        checked = settings.imdbEnrichmentEnabled,
-                        onCheckedChange = viewModel::setImdbEnrichment,
-                    )
-                    SettingsToggleRow(
-                        title = "Hide Watched Movies & Series",
-                        subtitle = "Automatically hide titles you already watched from all lists",
-                        checked = settings.hideWatchedItems,
-                        onCheckedChange = viewModel::setHideWatchedItems,
-                    )
-                    SettingsToggleRow(
-                        title = "Auto-Resume Playback",
-                        subtitle = "Continue movies & episodes where you left off",
-                        checked = settings.autoResumePlayback,
-                        onCheckedChange = viewModel::setAutoResume,
-                    )
-                    SettingsToggleRow(
-                        title = "Android 8 Low-RAM Buffer (12 MB)",
-                        subtitle = "Prevents OOM crashes on 1-2 GB RAM TV boxes & phones",
-                        checked = settings.lowRamBufferMode,
-                        onCheckedChange = viewModel::setLowRamBuffer,
-                    )
-                    OutlinedButton(onClick = viewModel::clearMetadataCache) {
-                        Text("Clear IMDb & Metadata Cache", color = GlobeColors.ElectricCyan)
-                    }
-                }
-            }
+            SettingsCheckTile(
+                title = "Auto-Enable Subtitles",
+                subtitle = "Automatically select preferred subtitle track when available",
+                checked = settings.autoEnableSubtitles,
+                onCheckedChange = viewModel::setAutoEnableSubtitles,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Subtitle Language",
+                subtitle = settings.subtitleLanguage,
+                onClick = viewModel::cycleSubtitleLanguage,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Subtitle Text Size",
+                subtitle = settings.subtitleSize.label,
+                onClick = viewModel::cycleSubtitleSize,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Subtitle Text Color",
+                subtitle = settings.subtitleColor.label,
+                onClick = viewModel::cycleSubtitleColor,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Subtitle Encoding",
+                subtitle = settings.subtitleEncoding,
+                onClick = viewModel::cycleSubtitleEncoding,
+            )
         }
 
-        // Adult PIN Lock
+        // ── ADULT ZONE ──
+        item { SettingsSectionHeader("ADULT ZONE") }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Adult Section PIN Lock", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                        Text(
-                            if (isAdultUnlocked) "Currently Unlocked" else "Protected (Fail-Closed)",
-                            color = GlobeColors.OnSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Button(
-                        onClick = onOpenAdultPin,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GlobeColors.SurfaceContainerHigh,
-                            contentColor = GlobeColors.OnSurface,
-                        ),
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("PIN")
-                    }
-                }
-            }
+            SettingsCheckTile(
+                title = "Show Adult Zone in Menu",
+                subtitle = "Display Adult PIN lock shortcut in navigation menu",
+                checked = settings.showAdultZoneInMenu,
+                onCheckedChange = viewModel::setShowAdultZoneInMenu,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Adult Zone PIN Lock",
+                subtitle = if (isAdultUnlocked) "Currently Unlocked — Tap to Lock" else "Protected (Fail-Closed) — Tap to Configure / Unlock",
+                onClick = onOpenAdultPin,
+            )
         }
 
-        // Optional Free API Keys
+        // ── FREE METADATA & JSON SCRAPER ──
+        item { SettingsSectionHeader("METADATA & JSON SCRAPER") }
+        item {
+            SettingsCheckTile(
+                title = "Auto IMDb Rating & Cast Info",
+                subtitle = "Fetch free IMDb ratings, cast, director & trailers",
+                checked = settings.imdbEnrichmentEnabled,
+                onCheckedChange = viewModel::setImdbEnrichment,
+            )
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Optional Free API Keys", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = tmdbKey,
-                        onValueChange = { tmdbKey = it },
-                        label = { Text("TMDB API Key (Optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = omdbKey,
-                        onValueChange = { omdbKey = it },
-                        label = { Text("OMDb API Key (Optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    OutlinedTextField(value = tmdbKey, onValueChange = { tmdbKey = it }, label = { Text("TMDB API Key (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = omdbKey, onValueChange = { omdbKey = it }, label = { Text("OMDb API Key (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = { viewModel.saveOptionalKeys(tmdbKey, omdbKey) },
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                     ) {
-                        Text("Save Keys")
+                        Text("Save Keys", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-
-        // JSON Scraper Providers
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("JSON Scraper (providers.json)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                     Text("${providers.size} provider(s) configured", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = providersJson,
-                        onValueChange = { providersJson = it },
-                        label = { Text("Paste providers.json array") },
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    OutlinedTextField(value = providersJson, onValueChange = { providersJson = it }, label = { Text("Paste providers.json array") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = {
                             if (providersJson.isNotBlank()) {
@@ -1907,10 +2297,7 @@ private fun MobileSettingsScreen(
                                 providersJson = ""
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GlobeColors.SurfaceContainerHigh,
-                            contentColor = GlobeColors.OnSurface,
-                        ),
+                        colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
                     ) {
                         Text("Import providers.json")
                     }
@@ -1918,11 +2305,12 @@ private fun MobileSettingsScreen(
             }
         }
 
-        // App Updates (Zero-Config Automatic Self-Updater)
+        // ── SYSTEM ──
+        item { SettingsSectionHeader("SYSTEM") }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("App Updates", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Check for Updates", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                     Text(
                         "Installed: v${updateViewModel.installedVersionName} (code ${updateViewModel.installedVersionCode}) • Auto-checks on startup",
                         color = GlobeColors.OnSurfaceVariant,
@@ -1930,17 +2318,12 @@ private fun MobileSettingsScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = {
-                                updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = false)
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = GlobeColors.ElectricCyan,
-                                contentColor = GlobeColors.OnPrimary,
-                            ),
+                            onClick = { updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = false) },
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                         ) {
                             Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Check for Updates")
+                            Text("Check for Updates", fontWeight = FontWeight.Bold)
                         }
                         if (updateState is UpdateState.UpdateAvailable || updateState is UpdateState.ReadyToInstall) {
                             OutlinedButton(onClick = updateViewModel::openUpdateDialog) {
@@ -1953,11 +2336,7 @@ private fun MobileSettingsScreen(
                         is UpdateState.UpToDate -> Text("You are up to date (v${st.currentVersionName})", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
                         is UpdateState.UpdateAvailable -> Text("New version available: v${st.manifest.versionName}", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)
                         is UpdateState.Downloading -> {
-                            LinearProgressIndicator(
-                                progress = { st.progressPercent / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = GlobeColors.ElectricCyan,
-                            )
+                            LinearProgressIndicator(progress = { st.progressPercent / 100f }, modifier = Modifier.fillMaxWidth(), color = GlobeColors.ElectricCyan)
                             Text("Downloading update... ${st.progressPercent}%", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
                         }
                         is UpdateState.ReadyToInstall -> Text("Update downloaded — tap Update Now to install.", color = Color(0xFFF5C518), style = MaterialTheme.typography.bodySmall)
@@ -1967,16 +2346,113 @@ private fun MobileSettingsScreen(
                 }
             }
         }
-
-        // About
+        item {
+            SettingsClickTile(
+                title = "Clear IMDb & Metadata Cache",
+                subtitle = "Free up local storage and refresh movie info",
+                onClick = viewModel::clearMetadataCache,
+            )
+        }
+        item {
+            SettingsClickTile(
+                title = "Reset All Settings",
+                subtitle = "Restore default playback, subtitle, and display options",
+                onClick = viewModel::resetAllSettings,
+            )
+        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("About Globe IPTV", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    Text("Version 1.0.0 • Author: Gamal Farag", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    Text("Android 8.0+ • 1M-Entry FTS5 Engine • Free IMDb/TVmaze/Cinemeta", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Version ${updateViewModel.installedVersionName} • Author: Gamal Farag", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Android 8.0+ • 1M-Entry FTS5 Engine • Free IMDb / Cinemeta / TVmaze", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        color = GlobeColors.ElectricCyan,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Black,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsCheckTile(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = GlobeColors.ElectricCyan,
+                    checkmarkColor = GlobeColors.OnPrimary,
+                    uncheckedColor = GlobeColors.OnSurfaceVariant,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsClickTile(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun SettingsCardTile(
+    title: String,
+    subtitle: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            content()
         }
     }
 }

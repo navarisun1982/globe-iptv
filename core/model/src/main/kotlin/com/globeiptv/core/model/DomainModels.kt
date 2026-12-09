@@ -138,12 +138,56 @@ enum class AppLanguage(val tag: String) {
 }
 
 @Serializable
+enum class StreamingService(val displayName: String, val matchKeywords: List<String>) {
+    NETFLIX("Netflix", listOf("netflix")),
+    DISNEY_PLUS("Disney+", listOf("disney+", "disney plus", "disney")),
+    PRIME_VIDEO("Prime Video", listOf("amazon", "prime video")),
+    APPLE_TV("Apple TV+", listOf("apple tv+", "apple tv")),
+    MAX("Max", listOf("hbo", "max")),
+    HULU("Hulu", listOf("hulu")),
+    PARAMOUNT("Paramount+", listOf("paramount+", "paramount")),
+}
+
+@Serializable
+enum class DefaultPlayerOption(val label: String) {
+    INTERNAL_EXOPLAYER("Internal ExoPlayer"),
+    EXTERNAL_PLAYER("External Player (VLC / MX)"),
+}
+
+@Serializable
+enum class SubtitleSizeOption(val label: String, val sp: Float) {
+    SMALL("Small", 14f),
+    MEDIUM("Medium", 18f),
+    LARGE("Large", 22f),
+    EXTRA_LARGE("Extra Large", 26f),
+}
+
+@Serializable
+enum class SubtitleColorOption(val label: String, val argb: Int) {
+    WHITE("White", 0xFFFFFFFF.toInt()),
+    YELLOW("Yellow", 0xFFFFEB3B.toInt()),
+    CYAN("Cyan", 0xFF00E5FF.toInt()),
+}
+
+@Serializable
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
+    val hdPostersOnly: Boolean = true,
     val imdbEnrichmentEnabled: Boolean = true,
     val autoResumePlayback: Boolean = true,
+    val autoPlayNextEpisode: Boolean = true,
     val lowRamBufferMode: Boolean = true,
     val hideWatchedItems: Boolean = false,
+    val hideWatchedEpisodes: Boolean = false,
+    val showAdultZoneInMenu: Boolean = true,
+    val defaultPlayer: DefaultPlayerOption = DefaultPlayerOption.INTERNAL_EXOPLAYER,
+    val seekStepSeconds: Int = 10,
+    val preferredAspectMode: Int = 0, // 0=Fit, 1=Fill, 2=Zoom
+    val autoEnableSubtitles: Boolean = true,
+    val subtitleLanguage: String = "Arabic",
+    val subtitleSize: SubtitleSizeOption = SubtitleSizeOption.MEDIUM,
+    val subtitleColor: SubtitleColorOption = SubtitleColorOption.WHITE,
+    val subtitleEncoding: String = "UTF-8",
     val signedInUserName: String = "",
     val optionalTmdbApiKey: String = "",
     val optionalOmdbApiKey: String = "",

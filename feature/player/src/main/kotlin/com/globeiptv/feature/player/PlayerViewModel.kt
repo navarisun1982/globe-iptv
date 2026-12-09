@@ -72,7 +72,15 @@ class PlayerViewModel @Inject constructor(
 
     fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
 
+    fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
+
+    fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+
     fun selectTrack(option: TrackOption) = controller.selectTrack(option)
+
+    fun disableSubtitles() = controller.disableSubtitles()
+
+    fun refreshPosition() = controller.refreshPosition()
 
     fun saveProgressAndStop() {
         val entry = currentEntry

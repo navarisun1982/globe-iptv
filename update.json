@@ -1,10 +1,10 @@
 {
-  "versionCode": 3,
-  "versionName": "1.1.1",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.1/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.1/app-tv-universal-debug.apk",
-  "changelogEn": "v1.1.1: Native In-App YouTube Trailer Player (android-youtube-player 13.1.0, fixes YouTube Error 153) + automatic trailer lookup for all Movies, TV Series, K-Dramas, and Kids titles.",
-  "changelogAr": "الإصدار 1.1.1: إصلاح تشغيل تريلر يوتيوب داخل التطبيق باستخدام مشغّل android-youtube-player 13.1.0 الأصلي مع جلب تلقائي لمعرّف التريلر لكل الأفلام والمسلسلات والدراما الكورية والأطفال.",
+  "versionCode": 4,
+  "versionName": "1.2.0",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.2.0/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.2.0/app-tv-universal-debug.apk",
+  "changelogEn": "v1.2.0: Popular Services row & live filtering (Netflix, Disney+, Prime Video, Apple TV+, Max, Hulu, Paramount+), grouped Pro Settings (Playback, Subtitles, Adult Zone, Account, System), and Flix Vision-style Pro Video Player (Aspect Ratio, Speed, Audio/Subtitle tracks, Lock, External Player).",
+  "changelogAr": "الإصدار 1.2.0: صف الخدمات الشهيرة والفلترة (Netflix, Disney+, Prime Video, Apple TV+, Max, Hulu, Paramount+)، شاشة إعدادات احترافية منظمة بالأقسام (التشغيل، الترجمة، قسم الكبار، الحساب، النظام)، ومشغّل فيديو احترافي متكامل.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

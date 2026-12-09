@@ -3,6 +3,7 @@ package com.globeiptv.core.metadata
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
+import com.globeiptv.core.model.StreamingService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,6 +43,41 @@ class FreeDiscoveryClient @Inject constructor(
         DiscoveryCategory.TV_SERIES -> fetchTvSeries()
         DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramas()
         DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimation()
+    }
+
+    /**
+     * Fetches real titles belonging to a specific streaming service (Netflix, Disney+, Prime Video,
+     * Apple TV+, Max, Hulu, Paramount+) via TVmaze public shows + web schedule endpoints.
+     */
+    suspend fun fetchByService(service: StreamingService): List<DiscoveryItem> = coroutineScope {
+        val pages = listOf(0, 1, 2)
+        val pageDefs = pages.map { page ->
+            async(Dispatchers.IO) {
+                val body = getString("$tvMazeBaseUrl/shows?page=$page") ?: return@async emptyList()
+                parseTvMazeShowsArray(body, DiscoveryCategory.TV_SERIES) { showObj ->
+                    val webChannel = showObj["webChannel"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                    val network = showObj["network"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                    service.matchKeywords.any { kw -> webChannel.contains(kw) || network.contains(kw) }
+                }
+            }
+        }
+        val webSchedDef = async(Dispatchers.IO) {
+            val body = getString("$tvMazeBaseUrl/schedule/web") ?: return@async emptyList()
+            val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return@async emptyList()
+            val matchedShows = arr.mapNotNull { elem ->
+                val embeddedShow = runCatching { elem.jsonObject["_embedded"]?.jsonObject?.get("show")?.jsonObject }.getOrNull()
+                    ?: return@mapNotNull null
+                val webChannel = embeddedShow["webChannel"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                val network = embeddedShow["network"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                if (service.matchKeywords.any { kw -> webChannel.contains(kw) || network.contains(kw) }) embeddedShow else null
+            }
+            parseShowObjects(matchedShows, DiscoveryCategory.TV_SERIES) { true }
+        }
+
+        buildList {
+            addAll(webSchedDef.await())
+            pageDefs.awaitAll().forEach { addAll(it) }
+        }.distinctBy { it.id }.take(36)
     }
 
     private suspend fun fetchMovies(): List<DiscoveryItem> = withContext(Dispatchers.IO) {
@@ -309,6 +345,7 @@ class DiscoveryCatalogRepository @Inject constructor(
     private val client: FreeDiscoveryClient,
 ) {
     private val cache = ConcurrentHashMap<DiscoveryCategory, List<DiscoveryItem>>()
+    private val serviceCache = ConcurrentHashMap<StreamingService, List<DiscoveryItem>>()
     private val itemsById = ConcurrentHashMap<String, DiscoveryItem>()
 
     suspend fun getCategory(category: DiscoveryCategory, forceRefresh: Boolean = false): List<DiscoveryItem> {
@@ -321,6 +358,18 @@ class DiscoveryCatalogRepository @Inject constructor(
             fetched.forEach { itemsById[it.id] = it }
         }
         return cache[category].orEmpty()
+    }
+
+    suspend fun getByService(service: StreamingService, forceRefresh: Boolean = false): List<DiscoveryItem> {
+        if (!forceRefresh) {
+            serviceCache[service]?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val fetched = client.fetchByService(service)
+        if (fetched.isNotEmpty()) {
+            serviceCache[service] = fetched
+            fetched.forEach { itemsById[it.id] = it }
+        }
+        return serviceCache[service].orEmpty()
     }
 
     fun getItemById(id: String): DiscoveryItem? = itemsById[id]

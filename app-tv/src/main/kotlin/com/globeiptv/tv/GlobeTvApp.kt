@@ -3,6 +3,9 @@ package com.globeiptv.tv
 import android.app.Application
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -104,7 +107,9 @@ import com.globeiptv.core.designsystem.LtrTemporalBox
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.DiscoveryItem
+import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.pairing.QrCodeGenerator
+import kotlinx.coroutines.delay
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
 import com.globeiptv.feature.catalog.DetailViewModel
@@ -304,7 +309,7 @@ private fun GlobeTvRoot(
                     arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
                 ) { entry ->
                     val id = entry.arguments?.getLong("entryId") ?: return@composable
-                    TvPlayerScreen(entryId = id, directTitle = null, directUrl = null)
+                    TvPlayerScreen(entryId = id, directTitle = null, directUrl = null, onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = "player_url?title={title}&url={url}",
@@ -315,7 +320,7 @@ private fun GlobeTvRoot(
                 ) { entry ->
                     val title = entry.arguments?.getString("title").orEmpty()
                     val url = entry.arguments?.getString("url").orEmpty()
-                    TvPlayerScreen(entryId = null, directTitle = title, directUrl = url)
+                    TvPlayerScreen(entryId = null, directTitle = title, directUrl = url, onBack = { navController.popBackStack() })
                 }
             }
         }
@@ -526,7 +531,42 @@ private fun TvHomeScreen(
             }
         }
 
-        when (state.selectedTab) {
+        // Popular Services Row (10-foot D-Pad focusable)
+        if (state.selectedTab == HomeTab.ALL) {
+            item {
+                TvPopularServicesRow(
+                    selectedService = state.selectedService,
+                    onSelectService = viewModel::selectService,
+                )
+            }
+        }
+
+        if (state.selectedService != null) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${state.selectedService!!.displayName} Catalog",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = GlobeColors.ElectricCyan,
+                    )
+                    Button(onClick = { viewModel.selectService(null) }) {
+                        Text("Clear Filter")
+                    }
+                }
+            }
+            if (state.isLoadingService) {
+                item { Text("Loading ${state.selectedService!!.displayName}...", color = GlobeColors.ElectricCyan) }
+            } else {
+                items(state.serviceItems.chunked(5)) { rowItems ->
+                    TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                }
+            }
+        } else when (state.selectedTab) {
             HomeTab.ALL -> {
                 val featured = state.discovery.movies.firstOrNull() ?: state.discovery.series.firstOrNull()
                 if (featured != null) {
@@ -612,6 +652,56 @@ private fun TvHomeScreen(
                     }
                 } else {
                     item { TvMediaRow(stringResource(R.string.tab_live), state.livePreview, onClick = { onOpenPlayer(it.id) }) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvPopularServicesRow(
+    selectedService: StreamingService?,
+    onSelectService: (StreamingService?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Popular Services", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(StreamingService.entries, key = { it.name }) { service ->
+                val isSelected = selectedService == service
+                val brandColor = when (service) {
+                    StreamingService.NETFLIX -> Color(0xFFE50914)
+                    StreamingService.DISNEY_PLUS -> Color(0xFF0063E5)
+                    StreamingService.PRIME_VIDEO -> Color(0xFF00A8E1)
+                    StreamingService.APPLE_TV -> Color(0xFF111111)
+                    StreamingService.MAX -> Color(0xFF002BE7)
+                    StreamingService.HULU -> Color(0xFF0FA958)
+                    StreamingService.PARAMOUNT -> Color(0xFF0064FF)
+                }
+                Card(
+                    onClick = { onSelectService(service) },
+                    border = CardDefaults.border(
+                        focusedBorder = Border(
+                            border = BorderStroke(GlobeMetrics.FocusBorderWidth, GlobeColors.ElectricCyan),
+                            shape = RoundedCornerShape(12.dp),
+                        ),
+                    ),
+                    scale = CardDefaults.scale(focusedScale = GlobeMetrics.TvFocusScale),
+                    modifier = Modifier.width(148.dp).height(58.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (isSelected) GlobeColors.ElectricCyan else Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = service.displayName,
+                            color = if (isSelected) Color(0xFF0A0A0F) else brandColor,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                    }
                 }
             }
         }
@@ -1224,12 +1314,13 @@ private fun TvTrailerScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, UnstableApi::class)
 @Composable
 private fun TvPlayerScreen(
     entryId: Long?,
     directTitle: String?,
     directUrl: String?,
+    onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(entryId, directUrl) {
@@ -1241,32 +1332,124 @@ private fun TvPlayerScreen(
     }
     DisposableEffect(Unit) { onDispose { viewModel.saveProgressAndStop() } }
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
+    var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
-    Box(modifier = Modifier.fillMaxSize().background(GlobeColors.NearBlack)) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            viewModel.refreshPosition()
+            delay(1000L)
+        }
+    }
+
+    fun formatMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = viewModel.controller.getOrCreatePlayer()
-                    useController = true
+                    useController = false
+                    resizeMode = aspectMode
                 }
             },
+            update = { it.resizeMode = aspectMode },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Top Bar (Back + Title + Aspect Ratio + Speed)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+                .padding(horizontal = 28.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onBack) { Text("Back") }
+                Text(state.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (state.isLive) {
+                    Text("● LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = {
+                    aspectMode = when (aspectMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                }) {
+                    val label = when (aspectMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Fill"
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Zoom"
+                        else -> "Aspect: Fit"
+                    }
+                    Text(label)
+                }
+                Button(onClick = {
+                    val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+                    val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
+                    viewModel.setPlaybackSpeed(next)
+                }) {
+                    Text("Speed: ${state.playbackSpeed}x")
+                }
+                if (state.subtitleTracks.isNotEmpty()) {
+                    Button(onClick = {
+                        val next = state.subtitleTracks.firstOrNull { !it.isSelected }
+                        if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                    }) {
+                        Text("CC")
+                    }
+                }
+            }
+        }
+
+        // Bottom Controls Bar (-10s, Play/Pause, +10s + Time)
         LtrTemporalBox(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(GlobeColors.SurfaceContainerLow.copy(alpha = 0.85f))
-                .padding(horizontal = 36.dp, vertical = 14.dp),
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+                .padding(horizontal = 32.dp, vertical = 18.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.title, color = GlobeColors.OnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                if (state.isLive) {
-                    Text("LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(onClick = { viewModel.seekBy(-10_000L) }) { Text("-10s") }
+                    Spacer(Modifier.width(16.dp))
+                    Button(
+                        onClick = viewModel::togglePlayPause,
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                            focusedContainerColor = GlobeColors.ElectricCyan,
+                            focusedContentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        Text(if (state.isPlaying) "Pause" else "Play", fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Button(onClick = { viewModel.seekBy(10_000L) }) { Text("+10s") }
+                }
+                if (!state.isLive && state.durationMs > 0L) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(formatMs(state.positionMs), color = Color.White, fontSize = 13.sp)
+                        Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                    }
                 }
             }
         }
@@ -1559,6 +1742,33 @@ private fun TvSettingsScreen(
                     }
                     Button(onClick = onOpenPlaylists) {
                         Text("JSON Scrapers (${providers.size}) / QR")
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlobeColors.SurfaceContainer)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("SUBTITLES & PLAYBACK", fontSize = 16.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = viewModel::cycleDefaultPlayer) {
+                        Text("Player: ${settings.defaultPlayer.label}")
+                    }
+                    Button(onClick = viewModel::cycleSubtitleLanguage) {
+                        Text("Subtitles: ${settings.subtitleLanguage}")
+                    }
+                    Button(onClick = viewModel::cycleSubtitleSize) {
+                        Text("Sub Size: ${settings.subtitleSize.label}")
+                    }
+                    Button(onClick = viewModel::cycleSubtitleColor) {
+                        Text("Sub Color: ${settings.subtitleColor.label}")
                     }
                 }
             }

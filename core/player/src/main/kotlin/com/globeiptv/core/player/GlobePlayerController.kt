@@ -44,6 +44,7 @@ data class PlaybackUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
     val errorMessage: String? = null,
@@ -194,8 +195,33 @@ class GlobePlayerController @Inject constructor(
         val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
         p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()
+            .setTrackTypeDisabled(group.type, false)
             .setOverrideForType(override)
             .build()
+    }
+
+    fun disableSubtitles() {
+        val p = exoPlayer ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val p = exoPlayer ?: return
+        p.setPlaybackSpeed(speed)
+        _state.update { it.copy(playbackSpeed = speed) }
+    }
+
+    fun refreshPosition() {
+        val p = exoPlayer ?: return
+        _state.update {
+            it.copy(
+                positionMs = p.currentPosition.coerceAtLeast(0L),
+                durationMs = p.duration.coerceAtLeast(0L),
+            )
+        }
     }
 
     fun currentPositionMs(): Long = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L

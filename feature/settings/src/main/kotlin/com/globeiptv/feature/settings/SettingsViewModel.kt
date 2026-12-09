@@ -6,7 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.AppSettings
+import com.globeiptv.core.model.DefaultPlayerOption
 import com.globeiptv.core.model.ScraperProviderConfig
+import com.globeiptv.core.model.SubtitleColorOption
+import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,14 +33,37 @@ class AppSettingsRepository @Inject constructor(
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun loadFromPrefs(): AppSettings {
-        val langName = prefs.getString(KEY_LANGUAGE, AppLanguage.SYSTEM.name) ?: AppLanguage.SYSTEM.name
-        val lang = runCatching { AppLanguage.valueOf(langName) }.getOrDefault(AppLanguage.SYSTEM)
+        val lang = runCatching {
+            AppLanguage.valueOf(prefs.getString(KEY_LANGUAGE, AppLanguage.SYSTEM.name) ?: AppLanguage.SYSTEM.name)
+        }.getOrDefault(AppLanguage.SYSTEM)
+        val player = runCatching {
+            DefaultPlayerOption.valueOf(prefs.getString(KEY_DEFAULT_PLAYER, DefaultPlayerOption.INTERNAL_EXOPLAYER.name)!!)
+        }.getOrDefault(DefaultPlayerOption.INTERNAL_EXOPLAYER)
+        val subSize = runCatching {
+            SubtitleSizeOption.valueOf(prefs.getString(KEY_SUB_SIZE, SubtitleSizeOption.MEDIUM.name)!!)
+        }.getOrDefault(SubtitleSizeOption.MEDIUM)
+        val subColor = runCatching {
+            SubtitleColorOption.valueOf(prefs.getString(KEY_SUB_COLOR, SubtitleColorOption.WHITE.name)!!)
+        }.getOrDefault(SubtitleColorOption.WHITE)
+
         return AppSettings(
             language = lang,
+            hdPostersOnly = prefs.getBoolean(KEY_HD_POSTERS, true),
             imdbEnrichmentEnabled = prefs.getBoolean(KEY_IMDB_ENABLED, true),
             autoResumePlayback = prefs.getBoolean(KEY_AUTO_RESUME, true),
+            autoPlayNextEpisode = prefs.getBoolean(KEY_AUTO_NEXT, true),
             lowRamBufferMode = prefs.getBoolean(KEY_LOW_RAM, true),
             hideWatchedItems = prefs.getBoolean(KEY_HIDE_WATCHED, false),
+            hideWatchedEpisodes = prefs.getBoolean(KEY_HIDE_WATCHED_EP, false),
+            showAdultZoneInMenu = prefs.getBoolean(KEY_SHOW_ADULT_MENU, true),
+            defaultPlayer = player,
+            seekStepSeconds = prefs.getInt(KEY_SEEK_STEP, 10),
+            preferredAspectMode = prefs.getInt(KEY_ASPECT_MODE, 0),
+            autoEnableSubtitles = prefs.getBoolean(KEY_AUTO_SUBS, true),
+            subtitleLanguage = prefs.getString(KEY_SUB_LANG, "Arabic").orEmpty(),
+            subtitleSize = subSize,
+            subtitleColor = subColor,
+            subtitleEncoding = prefs.getString(KEY_SUB_ENC, "UTF-8").orEmpty(),
             signedInUserName = prefs.getString(KEY_SIGNED_IN_USER, "").orEmpty(),
             optionalTmdbApiKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             optionalOmdbApiKey = prefs.getString(KEY_OMDB_KEY, "").orEmpty(),
@@ -50,10 +76,22 @@ class AppSettingsRepository @Inject constructor(
         _settings.value = updated
         prefs.edit()
             .putString(KEY_LANGUAGE, updated.language.name)
+            .putBoolean(KEY_HD_POSTERS, updated.hdPostersOnly)
             .putBoolean(KEY_IMDB_ENABLED, updated.imdbEnrichmentEnabled)
             .putBoolean(KEY_AUTO_RESUME, updated.autoResumePlayback)
+            .putBoolean(KEY_AUTO_NEXT, updated.autoPlayNextEpisode)
             .putBoolean(KEY_LOW_RAM, updated.lowRamBufferMode)
             .putBoolean(KEY_HIDE_WATCHED, updated.hideWatchedItems)
+            .putBoolean(KEY_HIDE_WATCHED_EP, updated.hideWatchedEpisodes)
+            .putBoolean(KEY_SHOW_ADULT_MENU, updated.showAdultZoneInMenu)
+            .putString(KEY_DEFAULT_PLAYER, updated.defaultPlayer.name)
+            .putInt(KEY_SEEK_STEP, updated.seekStepSeconds)
+            .putInt(KEY_ASPECT_MODE, updated.preferredAspectMode)
+            .putBoolean(KEY_AUTO_SUBS, updated.autoEnableSubtitles)
+            .putString(KEY_SUB_LANG, updated.subtitleLanguage)
+            .putString(KEY_SUB_SIZE, updated.subtitleSize.name)
+            .putString(KEY_SUB_COLOR, updated.subtitleColor.name)
+            .putString(KEY_SUB_ENC, updated.subtitleEncoding)
             .putString(KEY_SIGNED_IN_USER, updated.signedInUserName)
             .putString(KEY_TMDB_KEY, updated.optionalTmdbApiKey)
             .putString(KEY_OMDB_KEY, updated.optionalOmdbApiKey)
@@ -61,12 +99,29 @@ class AppSettingsRepository @Inject constructor(
             .apply()
     }
 
+    fun resetDefaults() {
+        prefs.edit().clear().apply()
+        _settings.value = AppSettings()
+    }
+
     companion object {
         private const val KEY_LANGUAGE = "language"
+        private const val KEY_HD_POSTERS = "hd_posters"
         private const val KEY_IMDB_ENABLED = "imdb_enrichment"
         private const val KEY_AUTO_RESUME = "auto_resume"
+        private const val KEY_AUTO_NEXT = "auto_play_next"
         private const val KEY_LOW_RAM = "low_ram_buffer"
         private const val KEY_HIDE_WATCHED = "hide_watched"
+        private const val KEY_HIDE_WATCHED_EP = "hide_watched_ep"
+        private const val KEY_SHOW_ADULT_MENU = "show_adult_menu"
+        private const val KEY_DEFAULT_PLAYER = "default_player"
+        private const val KEY_SEEK_STEP = "seek_step_sec"
+        private const val KEY_ASPECT_MODE = "aspect_mode"
+        private const val KEY_AUTO_SUBS = "auto_subs"
+        private const val KEY_SUB_LANG = "sub_lang"
+        private const val KEY_SUB_SIZE = "sub_size"
+        private const val KEY_SUB_COLOR = "sub_color"
+        private const val KEY_SUB_ENC = "sub_enc"
         private const val KEY_SIGNED_IN_USER = "signed_in_user"
         private const val KEY_TMDB_KEY = "tmdb_api_key"
         private const val KEY_OMDB_KEY = "omdb_api_key"
@@ -95,24 +150,64 @@ class SettingsViewModel @Inject constructor(
 
     fun setLanguage(language: AppLanguage) {
         settingsRepository.update { it.copy(language = language) }
-        _statusMessage.value = "Language preference saved"
+        _statusMessage.value = "Language saved"
     }
 
-    fun setImdbEnrichment(enabled: Boolean) {
-        settingsRepository.update { it.copy(imdbEnrichmentEnabled = enabled) }
+    fun setHdPostersOnly(enabled: Boolean) = settingsRepository.update { it.copy(hdPostersOnly = enabled) }
+    fun setImdbEnrichment(enabled: Boolean) = settingsRepository.update { it.copy(imdbEnrichmentEnabled = enabled) }
+    fun setAutoResume(enabled: Boolean) = settingsRepository.update { it.copy(autoResumePlayback = enabled) }
+    fun setAutoPlayNextEpisode(enabled: Boolean) = settingsRepository.update { it.copy(autoPlayNextEpisode = enabled) }
+    fun setLowRamBuffer(enabled: Boolean) = settingsRepository.update { it.copy(lowRamBufferMode = enabled) }
+    fun setHideWatchedItems(enabled: Boolean) = settingsRepository.update { it.copy(hideWatchedItems = enabled) }
+    fun setHideWatchedEpisodes(enabled: Boolean) = settingsRepository.update { it.copy(hideWatchedEpisodes = enabled) }
+    fun setShowAdultZoneInMenu(enabled: Boolean) = settingsRepository.update { it.copy(showAdultZoneInMenu = enabled) }
+
+    fun cycleDefaultPlayer() {
+        val next = if (settings.value.defaultPlayer == DefaultPlayerOption.INTERNAL_EXOPLAYER) {
+            DefaultPlayerOption.EXTERNAL_PLAYER
+        } else {
+            DefaultPlayerOption.INTERNAL_EXOPLAYER
+        }
+        settingsRepository.update { it.copy(defaultPlayer = next) }
     }
 
-    fun setAutoResume(enabled: Boolean) {
-        settingsRepository.update { it.copy(autoResumePlayback = enabled) }
+    fun cycleSeekStep() {
+        val next = when (settings.value.seekStepSeconds) {
+            10 -> 15
+            15 -> 30
+            else -> 10
+        }
+        settingsRepository.update { it.copy(seekStepSeconds = next) }
     }
 
-    fun setLowRamBuffer(enabled: Boolean) {
-        settingsRepository.update { it.copy(lowRamBufferMode = enabled) }
+    fun cycleAspectMode() {
+        val next = (settings.value.preferredAspectMode + 1) % 3
+        settingsRepository.update { it.copy(preferredAspectMode = next) }
     }
 
-    fun setHideWatchedItems(enabled: Boolean) {
-        settingsRepository.update { it.copy(hideWatchedItems = enabled) }
-        _statusMessage.value = if (enabled) "Watched items will be hidden from lists" else "Showing all items including watched"
+    fun setAutoEnableSubtitles(enabled: Boolean) = settingsRepository.update { it.copy(autoEnableSubtitles = enabled) }
+
+    fun cycleSubtitleLanguage() {
+        val langs = listOf("Arabic", "English", "French", "Auto")
+        val idx = langs.indexOf(settings.value.subtitleLanguage).let { if (it < 0) 0 else (it + 1) % langs.size }
+        settingsRepository.update { it.copy(subtitleLanguage = langs[idx]) }
+    }
+
+    fun cycleSubtitleSize() {
+        val values = SubtitleSizeOption.entries
+        val next = values[(values.indexOf(settings.value.subtitleSize) + 1) % values.size]
+        settingsRepository.update { it.copy(subtitleSize = next) }
+    }
+
+    fun cycleSubtitleColor() {
+        val values = SubtitleColorOption.entries
+        val next = values[(values.indexOf(settings.value.subtitleColor) + 1) % values.size]
+        settingsRepository.update { it.copy(subtitleColor = next) }
+    }
+
+    fun cycleSubtitleEncoding() {
+        val next = if (settings.value.subtitleEncoding == "UTF-8") "Windows-1256 (Arabic)" else "UTF-8"
+        settingsRepository.update { it.copy(subtitleEncoding = next) }
     }
 
     fun signIn(userName: String) {
@@ -142,6 +237,11 @@ class SettingsViewModel @Inject constructor(
             metadataRepository.clearCache()
             _statusMessage.value = "IMDb & metadata cache cleared"
         }
+    }
+
+    fun resetAllSettings() {
+        settingsRepository.resetDefaults()
+        _statusMessage.value = "All settings reset to defaults"
     }
 
     fun importProvidersJson(rawJson: String) {
