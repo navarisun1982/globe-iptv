@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -1411,6 +1412,21 @@ private fun TvPlayerScreen(
                     player = viewModel.controller.getOrCreatePlayer()
                     useController = false
                     resizeMode = aspectMode
+                    keepScreenOn = true
+                    subtitleView?.apply {
+                        setApplyEmbeddedStyles(false)
+                        setFractionalTextSize(0.056f)
+                        setStyle(
+                            CaptionStyleCompat(
+                                android.graphics.Color.WHITE,
+                                android.graphics.Color.argb(175, 0, 0, 0),
+                                android.graphics.Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK,
+                                null,
+                            ),
+                        )
+                    }
                 }
             },
             update = { it.resizeMode = aspectMode },
@@ -1456,13 +1472,21 @@ private fun TvPlayerScreen(
                 }) {
                     Text("Speed: ${state.playbackSpeed}x")
                 }
-                if (state.subtitleTracks.isNotEmpty()) {
+                if (state.audioTracks.size > 1) {
                     Button(onClick = {
-                        val next = state.subtitleTracks.firstOrNull { !it.isSelected }
-                        if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                        val next = state.audioTracks.firstOrNull { !it.isSelected }
+                        if (next != null) viewModel.selectTrack(next)
                     }) {
-                        Text("CC")
+                        val active = state.audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
+                        Text("Audio: $active")
                     }
+                }
+                Button(onClick = {
+                    val next = state.subtitleTracks.firstOrNull { !it.isSelected }
+                    if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                }) {
+                    val activeSub = state.subtitleTracks.firstOrNull { it.isSelected }?.label
+                    Text(if (activeSub != null) "CC: $activeSub" else if (state.subtitleTracks.isEmpty()) "CC: None" else "CC: Off")
                 }
             }
         }
@@ -1476,13 +1500,42 @@ private fun TvPlayerScreen(
                 .padding(horizontal = 32.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.errorMessage?.let { err ->
+                    Text(err, color = GlobeColors.Error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!state.isLive && state.durationMs > 0L) {
+                    val progress = (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(GlobeColors.SurfaceContainerHigh),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .background(GlobeColors.ElectricCyan),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(formatMs(state.positionMs), color = Color.White, fontSize = 13.sp)
+                        Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Button(onClick = { viewModel.seekBy(-30_000L) }) { Text("-30s") }
+                    Spacer(Modifier.width(10.dp))
                     Button(onClick = { viewModel.seekBy(-10_000L) }) { Text("-10s") }
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(14.dp))
                     Button(
                         onClick = viewModel::togglePlayPause,
                         colors = ButtonDefaults.colors(
@@ -1494,17 +1547,10 @@ private fun TvPlayerScreen(
                     ) {
                         Text(if (state.isPlaying) "Pause" else "Play", fontWeight = FontWeight.Black)
                     }
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(14.dp))
                     Button(onClick = { viewModel.seekBy(10_000L) }) { Text("+10s") }
-                }
-                if (!state.isLive && state.durationMs > 0L) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(formatMs(state.positionMs), color = Color.White, fontSize = 13.sp)
-                        Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(onClick = { viewModel.seekBy(30_000L) }) { Text("+30s") }
                 }
             }
         }

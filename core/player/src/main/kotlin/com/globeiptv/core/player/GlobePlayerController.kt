@@ -1,9 +1,12 @@
 package com.globeiptv.core.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -49,6 +52,7 @@ data class PlaybackUiState(
     val playbackSpeed: Float = 1.0f,
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
+    val externalSubtitleLabel: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -63,6 +67,7 @@ class GlobePlayerController @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
     private var exoPlayer: ExoPlayer? = null
+    private var currentHeaders: Map<String, String> = emptyMap()
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -71,17 +76,26 @@ class GlobePlayerController @Inject constructor(
         exoPlayer?.let { return it }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10_000, 25_000, 1_500, 3_000)
-            .setTargetBufferBytes(12 * 1024 * 1024) // 12 MB cap for 1 GB Android 8 boxes
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBufferDurationsMs(15_000, 50_000, 2_000, 4_000)
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
+        player.volume = 1.0f
 
         player.addListener(
             object : Player.Listener {
@@ -156,27 +170,48 @@ class GlobePlayerController @Inject constructor(
         isLive: Boolean,
         headers: Map<String, String> = emptyMap(),
         resumePositionMs: Long = 0L,
+        subtitleUri: Uri? = null,
+        subtitleLabel: String? = null,
     ) {
         val player = getOrCreatePlayer()
+        currentHeaders = headers
         // Release previous decoder cleanly before switching channels
         player.stop()
         player.clearMediaItems()
+        player.volume = 1.0f
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
 
         val dsFactory = OkHttpDataSource.Factory(okHttpClient).apply {
             val merged = buildMap {
-                put("User-Agent", "GlobeIPTV/1.0 (Android)")
+                put("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
                 putAll(headers)
             }
             setDefaultRequestProperties(merged)
         }
+        val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
+        if (subtitleUri != null) {
+            val mimeType = inferSubtitleMimeType(subtitleLabel ?: subtitleUri.toString())
+            val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                .setMimeType(mimeType)
+                .setLanguage("und")
+                .setLabel(subtitleLabel ?: "External Subtitle")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+                .build()
+            mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
+        }
         val mediaSource = DefaultMediaSourceFactory(dsFactory)
-            .createMediaSource(ExoMediaItem.fromUri(streamUrl))
+            .createMediaSource(mediaItemBuilder.build())
 
         _state.value = PlaybackUiState(
             title = title,
             streamUrl = streamUrl,
             isLive = isLive,
             isBuffering = true,
+            externalSubtitleLabel = subtitleLabel,
         )
         player.setMediaSource(mediaSource)
         if (!isLive && resumePositionMs > 0L) {
@@ -186,22 +221,62 @@ class GlobePlayerController @Inject constructor(
         player.playWhenReady = true
     }
 
+    fun loadExternalSubtitle(uri: Uri, label: String) {
+        val cur = _state.value
+        if (cur.streamUrl.isBlank()) return
+        val resumeAt = currentPositionMs()
+        playStream(
+            title = cur.title,
+            streamUrl = cur.streamUrl,
+            isLive = cur.isLive,
+            headers = currentHeaders,
+            resumePositionMs = resumeAt,
+            subtitleUri = uri,
+            subtitleLabel = label,
+        )
+    }
+
+    private fun inferSubtitleMimeType(nameOrUri: String): String {
+        val lower = nameOrUri.lowercase()
+        return when {
+            lower.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            lower.endsWith(".ass") || lower.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            lower.endsWith(".ttml") || lower.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
     fun togglePlayPause() {
         val p = exoPlayer ?: return
+        if (p.playbackState == Player.STATE_IDLE && _state.value.streamUrl.isNotBlank()) {
+            val resumeAt = _state.value.positionMs
+            _state.update { it.copy(errorMessage = null, isBuffering = true) }
+            p.prepare()
+            if (resumeAt > 0L) p.seekTo(resumeAt)
+            p.playWhenReady = true
+            return
+        }
         if (p.isPlaying) p.pause() else p.play()
     }
 
     fun seekBy(deltaMs: Long) {
         val p = exoPlayer ?: return
-        val target = (p.currentPosition + deltaMs).coerceAtLeast(0L)
-        p.seekTo(target)
-        _state.update { it.copy(positionMs = target) }
+        val dur = p.duration.takeIf { it > 0L } ?: _state.value.durationMs
+        val raw = (p.currentPosition + deltaMs).coerceAtLeast(0L)
+        val target = if (dur > 0L) raw.coerceAtMost(dur) else raw
+        seekTo(target)
     }
 
     fun seekTo(positionMs: Long) {
         val p = exoPlayer ?: return
-        p.seekTo(positionMs.coerceAtLeast(0L))
-        _state.update { it.copy(positionMs = positionMs) }
+        val dur = p.duration.takeIf { it > 0L } ?: _state.value.durationMs
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        if (p.playbackState == Player.STATE_IDLE && _state.value.streamUrl.isNotBlank()) {
+            p.prepare()
+            p.playWhenReady = true
+        }
+        p.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped, errorMessage = null) }
     }
 
     fun selectTrack(option: TrackOption) {

@@ -1,10 +1,10 @@
 {
-  "versionCode": 9,
-  "versionName": "1.3.3.1",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.1/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.1/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.1: Fixed Archive.org direct MP4 streaming, Stremio /stream/ endpoint routing, iframe HTML filtering, detailed ExoPlayer error messages, and added Reinstall Latest button in Settings.",
-  "changelogAr": "الإصدار 1.3.3.1: إصلاح تشغيل MP4 المباشر من Archive.org، وإصلاح مسار Stremio /stream/، ومنع تمرير صفحات iframe HTML للمشغّل، وتحسين رسائل أخطاء ExoPlayer، وإضافة زر Reinstall Latest داخل التحديثات.",
+  "versionCode": 10,
+  "versionName": "1.3.3.2",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.2/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.2/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.2: Fixed player seek scrubbing (no more stuck buffering crash), fixed missing audio (AudioAttributes + audio focus + decoder fallback), added cinema subtitle styling and external .SRT/.VTT subtitle picker on Mobile, and added TV seek bar with -30s/+30s controls.",
+  "changelogAr": "الإصدار 1.3.3.2: إصلاح التقديم والترجيع (Seek) ومنع توقف البفرنج، إصلاح انقطاع الصوت (AudioFocus + Decoder Fallback)، تفعيل تنسيق الترجمة وتحميل ملفات .SRT/.VTT خارجية في الموبايل، وإضافة شريط التقدم وأزرار -30s/+30s في التلفزيون.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

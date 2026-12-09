@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -1582,6 +1583,14 @@ private fun MobilePlayerScreen(
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var showTracksDialog by remember { mutableStateOf(false) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableStateOf(0L) }
+    val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "External Subtitle.srt"
+            viewModel.loadExternalSubtitle(uri, fileName)
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -1590,8 +1599,8 @@ private fun MobilePlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, state.isPlaying, isLocked) {
-        if (showControls && state.isPlaying && !isLocked) {
+    LaunchedEffect(showControls, state.isPlaying, isLocked, isScrubbing) {
+        if (showControls && state.isPlaying && !isLocked && !isScrubbing) {
             delay(4500L)
             showControls = false
         }
@@ -1630,8 +1639,33 @@ private fun MobilePlayerScreen(
                         Text("Subtitles", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                     }
                     item {
+                        OutlinedButton(
+                            onClick = {
+                                showTracksDialog = false
+                                subtitleFilePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Load .SRT / .VTT Subtitle File", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    state.externalSubtitleLabel?.let { extLabel ->
+                        item {
+                            Text("Loaded: $extLabel", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    item {
                         TextButton(onClick = { viewModel.disableSubtitles(); showTracksDialog = false }) {
                             Text("Off (Disable Subtitles)", color = GlobeColors.OnSurfaceVariant)
+                        }
+                    }
+                    if (state.subtitleTracks.isEmpty() && state.externalSubtitleLabel == null) {
+                        item {
+                            Text(
+                                "No embedded subtitles in this stream. Tap 'Load .SRT / .VTT Subtitle File' above to attach one.",
+                                color = GlobeColors.OnSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                     items(state.subtitleTracks) { track ->
@@ -1664,6 +1698,21 @@ private fun MobilePlayerScreen(
                     player = viewModel.controller.getOrCreatePlayer()
                     useController = false // Custom Flix Vision-style cinema overlay
                     resizeMode = aspectMode
+                    keepScreenOn = true
+                    subtitleView?.apply {
+                        setApplyEmbeddedStyles(false)
+                        setFractionalTextSize(0.056f)
+                        setStyle(
+                            CaptionStyleCompat(
+                                android.graphics.Color.WHITE,
+                                android.graphics.Color.argb(175, 0, 0, 0),
+                                android.graphics.Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK,
+                                null,
+                            ),
+                        )
+                    }
                     playerViewRef = this
                 }
             },
@@ -1804,9 +1853,17 @@ private fun MobilePlayerScreen(
                             Text(err, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall)
                         }
                         if (!state.isLive && state.durationMs > 0L) {
+                            val displayPos = if (isScrubbing) scrubPositionMs else state.positionMs
                             Slider(
-                                value = state.positionMs.toFloat().coerceIn(0f, state.durationMs.toFloat()),
-                                onValueChange = { viewModel.seekTo(it.toLong()) },
+                                value = displayPos.toFloat().coerceIn(0f, state.durationMs.toFloat()),
+                                onValueChange = {
+                                    isScrubbing = true
+                                    scrubPositionMs = it.toLong()
+                                },
+                                onValueChangeFinished = {
+                                    viewModel.seekTo(scrubPositionMs)
+                                    isScrubbing = false
+                                },
                                 valueRange = 0f..state.durationMs.toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = GlobeColors.ElectricCyan,
@@ -1818,7 +1875,7 @@ private fun MobilePlayerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(formatMs(state.positionMs), color = Color.White, fontSize = 12.sp)
+                                Text(formatMs(displayPos), color = Color.White, fontSize = 12.sp)
                                 Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                             }
                         }

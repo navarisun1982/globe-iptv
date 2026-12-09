@@ -1,5 +1,6 @@
 package com.globeiptv.feature.player
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.globeiptv.core.database.CatalogDao
@@ -77,6 +78,8 @@ class PlayerViewModel @Inject constructor(
     fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
 
     fun selectTrack(option: TrackOption) = controller.selectTrack(option)
+
+    fun loadExternalSubtitle(uri: Uri, label: String) = controller.loadExternalSubtitle(uri, label)
 
     fun disableSubtitles() = controller.disableSubtitles()
 
