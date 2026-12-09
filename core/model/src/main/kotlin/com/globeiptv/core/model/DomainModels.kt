@@ -251,4 +251,5 @@ sealed interface PairingPayload {
     data class PlaylistUrl(val name: String, val url: String) : PairingPayload
     data class PlaylistFile(val name: String, val filePath: String) : PairingPayload
     data class ProvidersJson(val rawJson: String) : PairingPayload
+    data class ProvidersUrl(val url: String) : PairingPayload
 }

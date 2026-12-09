@@ -54,6 +54,7 @@ class PlaylistsViewModel @Inject constructor(
                     is PairingPayload.PlaylistUrl -> addAndImportPlaylist(payload.name, payload.url)
                     is PairingPayload.PlaylistFile -> addAndImportPlaylist(payload.name, payload.filePath)
                     is PairingPayload.ProvidersJson -> importProvidersJson(payload.rawJson)
+                    is PairingPayload.ProvidersUrl -> importProvidersFromUrl(payload.url)
                 }
             }
         }
@@ -102,6 +103,15 @@ class PlaylistsViewModel @Inject constructor(
             runCatching { scraperRepository.importProvidersJson(rawJson) }
                 .onSuccess { count -> _statusMessage.value = "Loaded $count JSON scraper provider(s)" }
                 .onFailure { err -> _statusMessage.value = "Invalid providers.json: ${err.message}" }
+        }
+    }
+
+    fun importProvidersFromUrl(url: String) {
+        viewModelScope.launch {
+            _statusMessage.value = "Fetching providers.json from URL..."
+            scraperRepository.importProvidersFromUrl(url)
+                .onSuccess { count -> _statusMessage.value = "Loaded $count provider(s) from URL" }
+                .onFailure { err -> _statusMessage.value = "URL import failed: ${err.message}" }
         }
     }
 

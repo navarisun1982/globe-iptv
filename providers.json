@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "updatedAtUtc": "2026-12-09T04:50:00Z",
+  "providers": [
+    {
+      "id": "notorrent_stremio",
+      "name": "NoTorrent (Stremio)",
+      "enabled": true,
+      "priority": 1,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://addon.notorrent2.workers.dev",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/catalog/series/netflix.json",
+        "resultSelector": "metas[*]"
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamSelector": "streams[*]",
+        "regexFallback": "\"(https?://[^\"]+)\""
+      }
+    },
+    {
+      "id": "hdhub_stremio",
+      "name": "HdHub (Stremio)",
+      "enabled": true,
+      "priority": 2,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://hdhub.thevolecitor.qzz.io/eyJ0b3...YyJ9",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/catalog/movie/top.json",
+        "resultSelector": "metas[*]"
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamSelector": "streams[*]",
+        "regexFallback": "\"(https?://[^\"]+)\""
+      }
+    },
+    {
+      "id": "allmovieland_now",
+      "name": "AllMovieLand Now",
+      "enabled": true,
+      "priority": 3,
+      "supports": ["movie"],
+      "baseUrl": "https://allmovieland.now",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href*='/movies/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "movies123_pk",
+      "name": "Movies123.pk",
+      "enabled": true,
+      "priority": 4,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://movies123.pk",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href*='/movie/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "7movies_ws",
+      "name": "7Movies.ws",
+      "enabled": true,
+      "priority": 5,
+      "supports": ["movie"],
+      "baseUrl": "https://7movies.ws",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href^='/movie/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "gogoanime_is",
+      "name": "GogoAnime.is (Anime)",
+      "enabled": true,
+      "priority": 6,
+      "supports": ["series"],
+      "baseUrl": "https://www.gogoanime.is",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?search={titleEncoded}",
+        "resultSelector": "a[href*='/category/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "vidsrc_to",
+      "name": "Vidsrc.to (Embed)",
+      "enabled": true,
+      "priority": 7,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://vidsrc.to",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/embed/movie/{imdbId}",
+        "resultSelector": "iframe[src]"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "autoembed_me",
+      "name": "AutoEmbed.me (Embed)",
+      "enabled": true,
+      "priority": 8,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://autoembed.me",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/movie/imdb/{imdbId}",
+        "resultSelector": "iframe[src]"
+      },
+      "extract": {
+        "mode": "css",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    }
+  ]
+}

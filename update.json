@@ -1,10 +1,10 @@
 {
-  "versionCode": 5,
-  "versionName": "1.3.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.0/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.0/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.0: Scraper Engine v2 (Stremio Addon, JSON API, CSS modes), Settings-only Scraper Providers Manager (URL import, ON/OFF, Test, Delete), Season/Episode picker on Series details, and cleaner Detail screens.",
-  "changelogAr": "الإصدار 1.3.0: محرك Scraper v2 (دعم Stremio Addon و JSON API و CSS)، إدارة المصادر بالكامل داخل الإعدادات فقط (استيراد برابط URL، تشغيل/إيقاف، اختبار، حذف)، ومُختار الموسم والحلقة في تفاصيل المسلسلات.",
+  "versionCode": 6,
+  "versionName": "1.3.1",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.1/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.1/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.1: Direct providers.json URL import in Android TV Settings & QR Pairing page, plus Local .json File Picker + URL + Paste JSON on Mobile, and cleaner Detail screens.",
+  "changelogAr": "الإصدار 1.3.1: إضافة استيراد providers.json عبر رابط URL مباشرة داخل إعدادات التلفزيون وصفحة الـ QR Code، بالإضافة إلى اختيار ملف .json محلي + رابط URL + لصق JSON على الموبايل.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

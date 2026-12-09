@@ -92,6 +92,12 @@ class TvPairingServer @Inject constructor() {
                     }
                     val mode = params["mode"] ?: "m3u"
                     when (mode) {
+                        "providers_url" -> {
+                            val jsonUrl = params["providers_url"]?.trim().orEmpty()
+                            if (jsonUrl.isNotEmpty()) {
+                                _payloads.tryEmit(PairingPayload.ProvidersUrl(jsonUrl))
+                            }
+                        }
                         "providers" -> {
                             val rawJson = params["providers_json"]?.trim().orEmpty()
                             if (rawJson.isNotEmpty()) {
@@ -177,10 +183,18 @@ class TvPairingServer @Inject constructor() {
             <hr style="border-color:#282834;margin:24px 0;" />
             <form method="post" action="/submit">
               <input type="hidden" name="t" value="$token" />
+              <input type="hidden" name="mode" value="providers_url" />
+              <label>providers.json URL (from Internet)</label>
+              <input name="providers_url" placeholder="https://example.com/providers.json" required />
+              <button type="submit">Send JSON URL to TV</button>
+            </form>
+            <hr style="border-color:#282834;margin:24px 0;" />
+            <form method="post" action="/submit">
+              <input type="hidden" name="t" value="$token" />
               <input type="hidden" name="mode" value="providers" />
-              <label>Or paste providers.json (Scraper Configs)</label>
+              <label>Or paste providers.json (Raw JSON)</label>
               <textarea name="providers_json" rows="4" placeholder='[{"id":"src1",...}]'></textarea>
-              <button type="submit">Send providers.json to TV</button>
+              <button type="submit">Send Raw JSON to TV</button>
             </form>
           </div>
         </body>

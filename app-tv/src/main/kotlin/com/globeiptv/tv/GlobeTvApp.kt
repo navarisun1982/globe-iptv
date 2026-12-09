@@ -1681,6 +1681,7 @@ private fun TvSettingsScreen(
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    var providersUrl by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1797,13 +1798,48 @@ private fun TvSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("JSON SCRAPER MANAGER (${providers.size})", fontSize = 16.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
-                Text("Send providers.json from your phone via Playlists & QR, or add the free Public-Domain demo below.", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                Text("Enter a providers.json URL from the internet, send it from your phone via QR Code, or add the free demo.", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(GlobeColors.SurfaceContainerLow)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    if (providersUrl.isEmpty()) {
+                        Text("https://example.com/providers.json", color = GlobeColors.OnSurfaceVariant, fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = providersUrl,
+                        onValueChange = { providersUrl = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = GlobeColors.OnSurface, fontSize = 14.sp),
+                        cursorBrush = SolidColor(GlobeColors.ElectricCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = viewModel::installPublicDomainDemo) {
-                        Text("Add Free Public-Domain Demo")
+                    Button(
+                        onClick = {
+                            if (providersUrl.isNotBlank()) {
+                                viewModel.importProvidersFromUrl(providersUrl)
+                                providersUrl = ""
+                            }
+                        },
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                            focusedContainerColor = GlobeColors.ElectricCyan,
+                            focusedContentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        Text("Import JSON URL", fontWeight = FontWeight.Bold)
                     }
                     Button(onClick = onOpenPlaylists) {
-                        Text("Import via Phone QR Code")
+                        Text("Send URL via Phone QR")
+                    }
+                    Button(onClick = viewModel::installPublicDomainDemo) {
+                        Text("Add Free Demo")
                     }
                 }
                 providers.forEach { p ->

@@ -12,7 +12,9 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.Abs
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -2084,6 +2086,17 @@ private fun MobileSettingsScreen(
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
     var omdbKey by remember(settings.optionalOmdbApiKey) { mutableStateOf(settings.optionalOmdbApiKey) }
     var userNameInput by remember(settings.signedInUserName) { mutableStateOf(settings.signedInUserName) }
+    val context = LocalContext.current
+    val jsonFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!raw.isNullOrBlank()) {
+                viewModel.importProvidersJson(raw)
+            }
+        }
+    }
     var providersUrl by remember { mutableStateOf("") }
     var providersJson by remember { mutableStateOf("") }
 
@@ -2342,24 +2355,34 @@ private fun MobileSettingsScreen(
                     OutlinedTextField(
                         value = providersUrl,
                         onValueChange = { providersUrl = it },
-                        label = { Text("Import providers.json from URL") },
+                        label = { Text("providers.json URL (from Internet)") },
+                        placeholder = { Text("https://example.com/providers.json") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (providersUrl.isNotBlank()) {
-                                    viewModel.importProvidersFromUrl(providersUrl)
-                                    providersUrl = ""
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
-                        ) {
-                            Text("Import URL", fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            Button(
+                                onClick = {
+                                    if (providersUrl.isNotBlank()) {
+                                        viewModel.importProvidersFromUrl(providersUrl)
+                                        providersUrl = ""
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            ) {
+                                Text("Import URL", fontWeight = FontWeight.Bold)
+                            }
                         }
-                        OutlinedButton(onClick = viewModel::installPublicDomainDemo) {
-                            Text("Add Free Demo", color = GlobeColors.ElectricCyan)
+                        item {
+                            OutlinedButton(onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                                Text("Pick .json File", color = GlobeColors.OnSurface)
+                            }
+                        }
+                        item {
+                            OutlinedButton(onClick = viewModel::installPublicDomainDemo) {
+                                Text("Add Free Demo", color = GlobeColors.ElectricCyan)
+                            }
                         }
                     }
                     OutlinedTextField(value = providersJson, onValueChange = { providersJson = it }, label = { Text("Or paste providers.json array") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
