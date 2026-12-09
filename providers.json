@@ -1,13 +1,16 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-09T04:50:00Z",
+  "updatedAtUtc": "2026-12-09T23:59:59Z",
   "providers": [
     {
       "id": "archive_public_domain",
       "name": "Archive.org (Public Domain)",
       "enabled": true,
       "priority": 1,
-      "supports": ["movie", "series"],
+      "supports": [
+        "movie",
+        "series"
+      ],
       "baseUrl": "https://archive.org",
       "headers": {
         "Accept": "application/json"
@@ -24,16 +27,21 @@
       "name": "NoTorrent (Stremio)",
       "enabled": true,
       "priority": 2,
-      "supports": ["movie", "series"],
+      "supports": [
+        "movie",
+        "series"
+      ],
       "baseUrl": "https://addon.notorrent2.workers.dev",
       "headers": {
         "Accept": "application/json"
       },
       "search": {
-        "urlTemplate": ""
+        "urlTemplate": "https://addon.notorrent2.workers.dev/stream/movie/{imdbId}.json"
       },
       "extract": {
-        "mode": "stremio_addon"
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
       }
     },
     {
@@ -41,14 +49,16 @@
       "name": "AllMovieLand Now",
       "enabled": true,
       "priority": 3,
-      "supports": ["movie"],
+      "supports": [
+        "movie"
+      ],
       "baseUrl": "https://allmovieland.now",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "urlTemplate": "{baseUrl}/index.php?do=search&subaction=search&story={titleEncoded}",
         "resultSelector": "a[href*='/movies/']",
         "hrefAttr": "href"
       },
@@ -64,7 +74,10 @@
       "name": "Movies123.pk",
       "enabled": true,
       "priority": 4,
-      "supports": ["movie", "series"],
+      "supports": [
+        "movie",
+        "series"
+      ],
       "baseUrl": "https://movies123.pk",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
@@ -72,7 +85,7 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href*='/movie/']",
+        "resultSelector": "article a[href]",
         "hrefAttr": "href"
       },
       "extract": {
@@ -87,7 +100,9 @@
       "name": "7Movies.ws",
       "enabled": true,
       "priority": 5,
-      "supports": ["movie"],
+      "supports": [
+        "movie"
+      ],
       "baseUrl": "https://7movies.ws",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
@@ -95,8 +110,8 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href^='/movie/']",
-        "hrefAttr": "href"
+        "resultSelector": "a[data-navigation-href]",
+        "hrefAttr": "data-navigation-href"
       },
       "extract": {
         "mode": "css",
@@ -110,15 +125,17 @@
       "name": "GogoAnime.is (Anime)",
       "enabled": true,
       "priority": 6,
-      "supports": ["series"],
+      "supports": [
+        "series"
+      ],
       "baseUrl": "https://www.gogoanime.is",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/?search={titleEncoded}",
-        "resultSelector": "a[href*='/category/']",
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href], div[id*='anime']",
         "hrefAttr": "href"
       },
       "extract": {
@@ -133,7 +150,10 @@
       "name": "Vidsrc.to (Embed)",
       "enabled": true,
       "priority": 7,
-      "supports": ["movie", "series"],
+      "supports": [
+        "movie",
+        "series"
+      ],
       "baseUrl": "https://vidsrc.to",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
@@ -155,7 +175,10 @@
       "name": "AutoEmbed.me (Embed)",
       "enabled": true,
       "priority": 8,
-      "supports": ["movie", "series"],
+      "supports": [
+        "movie",
+        "series"
+      ],
       "baseUrl": "https://autoembed.me",
       "headers": {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
