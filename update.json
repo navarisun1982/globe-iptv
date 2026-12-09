@@ -1,10 +1,10 @@
 {
-  "versionCode": 8,
-  "versionName": "1.3.3",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3: Fixed providers.json URL import on Mobile & TV with inline loading spinner and detailed error banner inside JSON Scraper Manager, explicit http/https & HTTP status validation, support for array/object/wrapped {\"providers\":[...]} JSON, and improved Android TV remote input focus.",
-  "changelogAr": "الإصدار 1.3.3: إصلاح استيراد providers.json عبر رابط URL في الموبايل والتلفزيون مع مؤشر تحميل ورسائل خطأ تفصيلية داخل بطاقة JSON Scraper Manager، والتحقق الصريح من الرابط وHTTP، ودعم صيغ JSON الثلاث (مصفوفة/كائن/providers)، وتحسين الإدخال بالريموت على Android TV.",
+  "versionCode": 9,
+  "versionName": "1.3.3.1",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.1/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.1/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.1: Fixed Archive.org direct MP4 streaming, Stremio /stream/ endpoint routing, iframe HTML filtering, detailed ExoPlayer error messages, and added Reinstall Latest button in Settings.",
+  "changelogAr": "الإصدار 1.3.3.1: إصلاح تشغيل MP4 المباشر من Archive.org، وإصلاح مسار Stremio /stream/، ومنع تمرير صفحات iframe HTML للمشغّل، وتحسين رسائل أخطاء ExoPlayer، وإضافة زر Reinstall Latest داخل التحديثات.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

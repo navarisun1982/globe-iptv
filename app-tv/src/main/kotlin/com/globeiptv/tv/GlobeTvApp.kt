@@ -2022,6 +2022,11 @@ private fun TvSettingsScreen(
                                 Text("Install Update Now")
                             }
                         }
+                        is UpdateState.UpToDate -> {
+                            Button(onClick = { updateViewModel.forceReinstallLatest(AppPlatform.TV) }) {
+                                Text("Reinstall Latest")
+                            }
+                        }
                         else -> Unit
                     }
                 }

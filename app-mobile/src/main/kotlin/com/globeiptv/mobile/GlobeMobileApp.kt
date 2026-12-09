@@ -2553,6 +2553,10 @@ private fun MobileSettingsScreen(
                             OutlinedButton(onClick = updateViewModel::openUpdateDialog) {
                                 Text("Update Now", color = Color(0xFFF5C518))
                             }
+                        } else if (updateState is UpdateState.UpToDate) {
+                            OutlinedButton(onClick = { updateViewModel.forceReinstallLatest(AppPlatform.MOBILE) }) {
+                                Text("Reinstall Latest", color = GlobeColors.ElectricCyan)
+                            }
                         }
                     }
                     when (val st = updateState) {

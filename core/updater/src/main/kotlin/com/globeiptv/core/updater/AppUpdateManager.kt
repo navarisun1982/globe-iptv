@@ -100,6 +100,7 @@ class AppUpdateManager @Inject constructor(
         manifestUrl: String = BuildConfig.UPDATE_MANIFEST_URL,
         currentVersionCode: Int = getInstalledVersionCode(),
         currentVersionName: String = getInstalledVersionName(),
+        allowSameVersionReinstall: Boolean = false,
     ): UpdateState = withContext(Dispatchers.IO) {
         val targetUrl = manifestUrl.trim().ifBlank { BuildConfig.UPDATE_MANIFEST_URL }
         if (targetUrl.isBlank()) {
@@ -118,7 +119,7 @@ class AppUpdateManager @Inject constructor(
                     return@withContext UpdateState.Error("Unable to check updates right now (HTTP ${resp.code})")
                 }
                 val body = resp.body?.string().orEmpty()
-                evaluateManifestJson(body, platform, currentVersionCode, currentVersionName)
+                evaluateManifestJson(body, platform, currentVersionCode, currentVersionName, allowSameVersionReinstall)
             }
         }.getOrElse { err ->
             UpdateState.Error(err.message ?: "Unable to reach update server")
@@ -130,13 +131,15 @@ class AppUpdateManager @Inject constructor(
         platform: AppPlatform,
         currentVersionCode: Int,
         currentVersionName: String,
+        allowSameVersionReinstall: Boolean = false,
     ): UpdateState {
         // Support both custom update.json AND GitHub Releases API (/releases/latest)
         val manifest = runCatching { json.decodeFromString<UpdateManifest>(rawJson) }.getOrNull()
             ?: parseGitHubReleaseAsManifest(rawJson, currentVersionCode)
             ?: return UpdateState.Error("Invalid update manifest format")
 
-        if (manifest.versionCode <= currentVersionCode &&
+        if (!allowSameVersionReinstall &&
+            manifest.versionCode <= currentVersionCode &&
             compareSemVer(manifest.versionName, currentVersionName) <= 0
         ) {
             return UpdateState.UpToDate(currentVersionName)

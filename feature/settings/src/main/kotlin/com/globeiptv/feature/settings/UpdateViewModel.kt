@@ -47,6 +47,20 @@ class UpdateViewModel @Inject constructor(
         }
     }
 
+    fun forceReinstallLatest(platform: AppPlatform) {
+        viewModelScope.launch {
+            _state.value = UpdateState.Checking
+            val result = updateManager.checkForUpdate(
+                platform = platform,
+                allowSameVersionReinstall = true,
+            )
+            _state.value = result
+            if (result is UpdateState.UpdateAvailable) {
+                startDownload()
+            }
+        }
+    }
+
     fun openUpdateDialog() {
         _showDialog.value = true
     }
