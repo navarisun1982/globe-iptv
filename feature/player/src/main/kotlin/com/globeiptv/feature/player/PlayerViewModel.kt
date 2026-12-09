@@ -10,6 +10,12 @@ import com.globeiptv.core.database.UserStateDao
 import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.AppSettings
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.SubtitleColorOption
+import com.globeiptv.core.model.SubtitleSizeOption
+import com.globeiptv.core.pairing.CastDevice
+import com.globeiptv.core.pairing.CastPlayRequest
+import com.globeiptv.core.pairing.GlobeCastConstants
+import com.globeiptv.core.pairing.GlobeCastSender
 import com.globeiptv.core.player.GlobePlayerController
 import com.globeiptv.core.player.OnlineSubtitle
 import com.globeiptv.core.player.PlaybackUiState
@@ -18,8 +24,10 @@ import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,12 +40,18 @@ class PlayerViewModel @Inject constructor(
     private val adultPinManager: AdultPinManager,
     private val metadataRepository: MetadataRepository,
     private val settingsRepository: AppSettingsRepository,
+    private val castSender: GlobeCastSender,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = controller.state
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlaybackUiState())
 
     val appSettings: StateFlow<AppSettings> = settingsRepository.settings
+
+    val castDevices: StateFlow<List<CastDevice>> = castSender.devices
+
+    private val _castStatus = MutableStateFlow<String?>(null)
+    val castStatus: StateFlow<String?> = _castStatus.asStateFlow()
 
     private var currentEntry: MediaEntryEntity? = null
     private var autoSubtitleJob: Job? = null
@@ -170,6 +184,68 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun playCastRequest(req: CastPlayRequest) {
+        currentEntry = null
+        req.subtitleColor?.let { colorName ->
+            runCatching { SubtitleColorOption.valueOf(colorName) }.getOrNull()?.let(::setSubtitleColor)
+        }
+        req.subtitleSize?.let { sizeName ->
+            runCatching { SubtitleSizeOption.valueOf(sizeName) }.getOrNull()?.let(::setSubtitleSize)
+        }
+        val s = settingsRepository.settings.value
+        controller.applySubtitleSettings(s.autoEnableSubtitles || !req.subtitleUrl.isNullOrBlank(), s.subtitleLanguage)
+        controller.playStream(
+            title = req.title,
+            streamUrl = req.streamUrl,
+            isLive = req.isLive,
+            resumePositionMs = req.positionMs,
+            subtitleUri = req.subtitleUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
+            subtitleLabel = req.subtitleLabel,
+        )
+    }
+
+    fun startCastDiscovery() {
+        _castStatus.value = null
+        castSender.startDiscovery()
+    }
+
+    fun stopCastDiscovery() {
+        castSender.stopDiscovery()
+    }
+
+    fun castCurrentStreamTo(host: String, port: Int = GlobeCastConstants.CAST_PORT) {
+        val cur = controller.state.value
+        if (cur.streamUrl.isBlank()) {
+            _castStatus.value = "No active video to cast"
+            return
+        }
+        val s = settingsRepository.settings.value
+        val subUrl = cur.externalSubtitleUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val subLabel = cur.externalSubtitleLabel
+        viewModelScope.launch {
+            _castStatus.value = "Connecting to TV ($host)..."
+            val req = CastPlayRequest(
+                title = cur.title,
+                streamUrl = cur.streamUrl,
+                isLive = cur.isLive,
+                positionMs = controller.currentPositionMs(),
+                subtitleUrl = subUrl,
+                subtitleLabel = subLabel,
+                subtitleColor = s.subtitleColor.name,
+                subtitleSize = s.subtitleSize.name,
+            )
+            castSender.castToDevice(host, port, req)
+                .onSuccess { devName ->
+                    if (cur.isPlaying) controller.togglePlayPause()
+                    val subNote = if (subUrl != null) " + Subtitles" else ""
+                    _castStatus.value = "✓ Casted to $devName$subNote"
+                }
+                .onFailure { err ->
+                    _castStatus.value = "Cast failed: ${err.message}"
+                }
+        }
+    }
+
     fun togglePlayPause() = controller.togglePlayPause()
 
     fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
@@ -183,6 +259,26 @@ class PlayerViewModel @Inject constructor(
     fun selectOnlineSubtitle(sub: OnlineSubtitle) = controller.selectOnlineSubtitle(sub)
 
     fun loadExternalSubtitle(uri: Uri, label: String) = controller.loadExternalSubtitle(uri, label)
+
+    fun setSubtitleSize(size: SubtitleSizeOption) {
+        settingsRepository.update { it.copy(subtitleSize = size) }
+    }
+
+    fun setSubtitleColor(color: SubtitleColorOption) {
+        settingsRepository.update { it.copy(subtitleColor = color) }
+    }
+
+    fun cycleSubtitleSize() {
+        val values = SubtitleSizeOption.entries
+        val next = values[(values.indexOf(settingsRepository.settings.value.subtitleSize) + 1) % values.size]
+        setSubtitleSize(next)
+    }
+
+    fun cycleSubtitleColor() {
+        val values = SubtitleColorOption.entries
+        val next = values[(values.indexOf(settingsRepository.settings.value.subtitleColor) + 1) % values.size]
+        setSubtitleColor(next)
+    }
 
     fun disableSubtitles() = controller.disableSubtitles()
 

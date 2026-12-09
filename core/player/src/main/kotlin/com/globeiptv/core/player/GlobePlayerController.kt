@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.extractor.DefaultExtractorsFactory
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -66,6 +67,7 @@ data class PlaybackUiState(
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
     val onlineSubtitles: List<OnlineSubtitle> = emptyList(),
+    val externalSubtitleUrl: String? = null,
     val externalSubtitleLabel: String? = null,
     val subtitleStatus: String? = null,
     val errorMessage: String? = null,
@@ -93,9 +95,8 @@ class GlobePlayerController @Inject constructor(
         exoPlayer?.let { return it }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 2_000, 4_000)
-            .setTargetBufferBytes(24 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
@@ -320,13 +321,20 @@ class GlobePlayerController @Inject constructor(
         }
         player.trackSelectionParameters = trackParams.build()
 
-        val dsFactory = OkHttpDataSource.Factory(okHttpClient).apply {
+        val streamClient = okHttpClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+        val dsFactory = OkHttpDataSource.Factory(streamClient).apply {
             val merged = buildMap {
                 put("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
                 putAll(headers)
             }
             setDefaultRequestProperties(merged)
         }
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
         if (subtitleUri != null) {
             val mimeType = inferSubtitleMimeType(subtitleLabel ?: subtitleUri.toString())
@@ -339,7 +347,7 @@ class GlobePlayerController @Inject constructor(
                 .build()
             mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
-        val mediaSource = DefaultMediaSourceFactory(dsFactory)
+        val mediaSource = DefaultMediaSourceFactory(dsFactory, extractorsFactory)
             .createMediaSource(mediaItemBuilder.build())
 
         _state.value = PlaybackUiState(
@@ -348,6 +356,7 @@ class GlobePlayerController @Inject constructor(
             isLive = isLive,
             isBuffering = true,
             onlineSubtitles = preserveOnlineSubs,
+            externalSubtitleUrl = subtitleUri?.toString(),
             externalSubtitleLabel = subtitleLabel,
         )
         player.setMediaSource(mediaSource)

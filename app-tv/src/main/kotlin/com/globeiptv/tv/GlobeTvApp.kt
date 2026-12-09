@@ -131,7 +131,10 @@ import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.model.SubtitleSizeOption
+import com.globeiptv.core.pairing.CastPlayRequest
+import com.globeiptv.core.pairing.GlobeCastReceiver
 import com.globeiptv.core.pairing.QrCodeGenerator
+import javax.inject.Inject
 import kotlinx.coroutines.delay
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
@@ -184,20 +187,30 @@ private val GlobeTvColorScheme = darkColorScheme(
 
 @AndroidEntryPoint
 class TvMainActivity : ComponentActivity() {
+    @Inject
+    lateinit var castReceiver: GlobeCastReceiver
+
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        castReceiver.start()
         setContent {
             MaterialTheme(colorScheme = GlobeTvColorScheme) {
-                GlobeTvRoot()
+                GlobeTvRoot(castReceiver = castReceiver)
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        castReceiver.stop()
     }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun GlobeTvRoot(
+    castReceiver: GlobeCastReceiver,
     homeViewModel: HomeViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
@@ -207,9 +220,19 @@ private fun GlobeTvRoot(
     val showRail = currentRoute in setOf("home", "favorites", "search", "playlists", "settings", "adult")
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    var activeCastRequest by remember { mutableStateOf<CastPlayRequest?>(null) }
 
     LaunchedEffect(Unit) {
         updateViewModel.checkForUpdate(AppPlatform.TV, silentOnError = true)
+    }
+
+    LaunchedEffect(castReceiver) {
+        castReceiver.incomingCast.collect { req ->
+            activeCastRequest = req
+            navController.navigate("player_cast") {
+                launchSingleTop = true
+            }
+        }
     }
 
     Row(
@@ -272,6 +295,7 @@ private fun GlobeTvRoot(
                 composable("settings") {
                     TvSettingsScreen(
                         updateViewModel = updateViewModel,
+                        castIpAddress = castReceiver.getLocalIpAddress(),
                         onOpenAdultPin = { navController.navigate("adult") },
                         onOpenPlaylists = { navController.navigate("playlists") },
                     )
@@ -347,6 +371,15 @@ private fun GlobeTvRoot(
                     val title = entry.arguments?.getString("title").orEmpty()
                     val url = entry.arguments?.getString("url").orEmpty()
                     TvPlayerScreen(entryId = null, directTitle = title, directUrl = url, onBack = { navController.popBackStack() })
+                }
+                composable("player_cast") {
+                    TvPlayerScreen(
+                        entryId = null,
+                        directTitle = null,
+                        directUrl = null,
+                        castRequest = activeCastRequest,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
             }
         }
@@ -1377,11 +1410,14 @@ private fun TvPlayerScreen(
     entryId: Long?,
     directTitle: String?,
     directUrl: String?,
+    castRequest: CastPlayRequest? = null,
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
-    LaunchedEffect(entryId, directUrl) {
-        if (entryId != null) {
+    LaunchedEffect(entryId, directUrl, castRequest) {
+        if (castRequest != null) {
+            viewModel.playCastRequest(castRequest)
+        } else if (entryId != null) {
             viewModel.playEntry(entryId)
         } else if (!directUrl.isNullOrBlank()) {
             viewModel.playDirectUrl(title = directTitle.orEmpty(), streamUrl = directUrl)
@@ -1398,6 +1434,27 @@ private fun TvPlayerScreen(
     }
     val subColorArgb = appSettings.subtitleColor.argb
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var tvPlayerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    LaunchedEffect(tvPlayerViewRef, aspectMode) {
+        tvPlayerViewRef?.resizeMode = aspectMode
+    }
+    LaunchedEffect(tvPlayerViewRef, subFractionalSize, subColorArgb) {
+        tvPlayerViewRef?.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setFractionalTextSize(subFractionalSize)
+            setStyle(
+                CaptionStyleCompat(
+                    subColorArgb,
+                    android.graphics.Color.argb(175, 0, 0, 0),
+                    android.graphics.Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    android.graphics.Color.BLACK,
+                    null,
+                ),
+            )
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -1436,25 +1493,10 @@ private fun TvPlayerScreen(
                             ),
                         )
                     }
+                    tvPlayerViewRef = this
                 }
             },
-            update = { view ->
-                view.resizeMode = aspectMode
-                view.subtitleView?.apply {
-                    setApplyEmbeddedStyles(false)
-                    setFractionalTextSize(subFractionalSize)
-                    setStyle(
-                        CaptionStyleCompat(
-                            subColorArgb,
-                            android.graphics.Color.argb(175, 0, 0, 0),
-                            android.graphics.Color.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                            android.graphics.Color.BLACK,
-                            null,
-                        ),
-                    )
-                }
-            },
+            update = { _ -> },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -1531,6 +1573,12 @@ private fun TvPlayerScreen(
                             else -> "CC: Off"
                         },
                     )
+                }
+                Button(onClick = viewModel::cycleSubtitleSize) {
+                    Text("Size: ${appSettings.subtitleSize.label}")
+                }
+                Button(onClick = viewModel::cycleSubtitleColor) {
+                    Text("Color: ${appSettings.subtitleColor.label}")
                 }
             }
         }
@@ -1804,6 +1852,7 @@ private fun TvFavoritePosterCard(
 @Composable
 private fun TvSettingsScreen(
     updateViewModel: UpdateViewModel,
+    castIpAddress: String,
     onOpenAdultPin: () -> Unit,
     onOpenPlaylists: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -2084,6 +2133,11 @@ private fun TvSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("App Updates (In-App Self-Updater)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
+                Text(
+                    "Globe Cast Receiver: Active on $castIpAddress:8795 (discoverable by Globe IPTV Mobile)",
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 13.sp,
+                )
                 Text(
                     "Installed: v${updateViewModel.installedVersionName} (code ${updateViewModel.installedVersionCode})",
                     color = GlobeColors.OnSurfaceVariant,

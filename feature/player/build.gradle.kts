@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:database"))
     implementation(project(":core:metadata"))
+    implementation(project(":core:pairing"))
     implementation(project(":core:player"))
     implementation(project(":core:security"))
     implementation(project(":feature:settings"))

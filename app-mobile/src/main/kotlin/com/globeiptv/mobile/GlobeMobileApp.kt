@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -152,6 +153,7 @@ import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
+import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
@@ -1587,11 +1589,38 @@ private fun MobilePlayerScreen(
         SubtitleSizeOption.EXTRA_LARGE -> 0.088f
     }
     val subColorArgb = appSettings.subtitleColor.argb
+    val castDevices by viewModel.castDevices.collectAsStateWithLifecycle()
+    val castStatus by viewModel.castStatus.collectAsStateWithLifecycle()
     var showControls by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var showTracksDialog by remember { mutableStateOf(false) }
+    var showCastDialog by remember { mutableStateOf(false) }
+    var manualTvIp by remember { mutableStateOf("") }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
+    LaunchedEffect(playerViewRef, aspectMode) {
+        playerViewRef?.resizeMode = aspectMode
+    }
+    LaunchedEffect(playerViewRef, subFractionalSize, subColorArgb) {
+        playerViewRef?.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setFractionalTextSize(subFractionalSize)
+            setStyle(
+                CaptionStyleCompat(
+                    subColorArgb,
+                    android.graphics.Color.argb(175, 0, 0, 0),
+                    android.graphics.Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    android.graphics.Color.BLACK,
+                    null,
+                ),
+            )
+        }
+    }
+    LaunchedEffect(showCastDialog) {
+        if (showCastDialog) viewModel.startCastDiscovery() else viewModel.stopCastDiscovery()
+    }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableStateOf(0L) }
     val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1646,6 +1675,40 @@ private fun MobilePlayerScreen(
                     item {
                         Spacer(Modifier.height(6.dp))
                         Text("Subtitles", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                    }
+                    item {
+                        Text("Font Size", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(SubtitleSizeOption.entries) { sz ->
+                                val selected = appSettings.subtitleSize == sz
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setSubtitleSize(sz) },
+                                    label = { Text(sz.label, fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GlobeColors.ElectricCyan,
+                                        selectedLabelColor = GlobeColors.OnPrimary,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Text("Font Color", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SubtitleColorOption.entries.forEach { col ->
+                                val selected = appSettings.subtitleColor == col
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setSubtitleColor(col) },
+                                    label = { Text(col.label, fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(col.argb),
+                                        selectedLabelColor = Color.Black,
+                                    ),
+                                )
+                            }
+                        }
                     }
                     item {
                         OutlinedButton(
@@ -1714,6 +1777,66 @@ private fun MobilePlayerScreen(
         )
     }
 
+    if (showCastDialog) {
+        AlertDialog(
+            onDismissRequest = { showCastDialog = false },
+            containerColor = GlobeColors.SurfaceContainer,
+            title = { Text("Cast to Globe TV (with Subtitles)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Make sure Globe IPTV is open on your Android TV on the same Wi-Fi. Active subtitles & position are transferred automatically.",
+                        color = GlobeColors.OnSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (castDevices.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
+                            Text("Searching Wi-Fi for Globe TV...", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        castDevices.forEach { dev ->
+                            Button(
+                                onClick = { viewModel.castCurrentStreamTo(dev.host, dev.port) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("${dev.name} (${dev.host})", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = manualTvIp,
+                        onValueChange = { manualTvIp = it },
+                        label = { Text("Or enter TV IP (shown in TV Settings)") },
+                        placeholder = { Text("192.168.1.50") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.castCurrentStreamTo(manualTvIp) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Cast to IP", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                    }
+                    castStatus?.let { st ->
+                        Text(
+                            st,
+                            color = if (st.startsWith("✓")) GlobeColors.ElectricCyan else GlobeColors.Error,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCastDialog = false }) {
+                    Text("Close", color = GlobeColors.ElectricCyan)
+                }
+            },
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1744,23 +1867,7 @@ private fun MobilePlayerScreen(
                     playerViewRef = this
                 }
             },
-            update = { view ->
-                view.resizeMode = aspectMode
-                view.subtitleView?.apply {
-                    setApplyEmbeddedStyles(false)
-                    setFractionalTextSize(subFractionalSize)
-                    setStyle(
-                        CaptionStyleCompat(
-                            subColorArgb,
-                            android.graphics.Color.argb(175, 0, 0, 0),
-                            android.graphics.Color.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                            android.graphics.Color.BLACK,
-                            null,
-                        ),
-                    )
-                }
-            },
+            update = { _ -> },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -1824,6 +1931,9 @@ private fun MobilePlayerScreen(
                         }
                         IconButton(onClick = { showTracksDialog = true }) {
                             Icon(Icons.Default.ClosedCaption, contentDescription = "Tracks", tint = Color.White)
+                        }
+                        IconButton(onClick = { showCastDialog = true }) {
+                            Icon(Icons.Default.Cast, contentDescription = "Cast to TV", tint = GlobeColors.ElectricCyan)
                         }
                         IconButton(onClick = {
                             if (state.streamUrl.isNotBlank()) {
