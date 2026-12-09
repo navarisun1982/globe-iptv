@@ -1,10 +1,10 @@
 {
-  "versionCode": 10,
-  "versionName": "1.3.3.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.2/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.2/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.2: Fixed player seek scrubbing (no more stuck buffering crash), fixed missing audio (AudioAttributes + audio focus + decoder fallback), added cinema subtitle styling and external .SRT/.VTT subtitle picker on Mobile, and added TV seek bar with -30s/+30s controls.",
-  "changelogAr": "الإصدار 1.3.3.2: إصلاح التقديم والترجيع (Seek) ومنع توقف البفرنج، إصلاح انقطاع الصوت (AudioFocus + Decoder Fallback)، تفعيل تنسيق الترجمة وتحميل ملفات .SRT/.VTT خارجية في الموبايل، وإضافة شريط التقدم وأزرار -30s/+30s في التلفزيون.",
+  "versionCode": 11,
+  "versionName": "1.3.3.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.3/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.3/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.3: Auto-Enable Subtitles now automatically fetches & loads matching online subtitles (Arabic / English / French per Settings) via OpenSubtitles v3 when playing movies & series, applies Settings Subtitle Size & Color live, and lists all online subtitles in the CC menu.",
+  "changelogAr": "الإصدار 1.3.3.3: تفعيل الترجمة التلقائية بالكامل حسب الإعدادات — عند تشغيل أي فيلم أو مسلسل يتم تلقائياً جلب وتشغيل الترجمة باللغة المختارة (العربية افتراضياً) من OpenSubtitles v3، مع تطبيق حجم ولون الترجمة من الإعدادات وعرض باقي الترجمات داخل قائمة CC.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

@@ -24,11 +24,16 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +44,14 @@ data class TrackOption(
     val label: String,
     val language: String?,
     val isSelected: Boolean,
+)
+
+data class OnlineSubtitle(
+    val id: String,
+    val lang: String,
+    val label: String,
+    val url: String,
+    val matchesPreferredLang: Boolean = false,
 )
 
 data class PlaybackUiState(
@@ -52,7 +65,9 @@ data class PlaybackUiState(
     val playbackSpeed: Float = 1.0f,
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
+    val onlineSubtitles: List<OnlineSubtitle> = emptyList(),
     val externalSubtitleLabel: String? = null,
+    val subtitleStatus: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -68,6 +83,8 @@ class GlobePlayerController @Inject constructor(
 ) {
     private var exoPlayer: ExoPlayer? = null
     private var currentHeaders: Map<String, String> = emptyMap()
+    private var autoEnableSubs: Boolean = true
+    private var preferredSubLanguage: String = "Arabic"
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -164,6 +181,118 @@ class GlobePlayerController @Inject constructor(
         return player
     }
 
+    fun applySubtitleSettings(autoEnable: Boolean, preferredLanguage: String) {
+        autoEnableSubs = autoEnable
+        preferredSubLanguage = preferredLanguage
+        val player = getOrCreatePlayer()
+        val langCodes = preferredLanguageCodes(preferredLanguage)
+        val builder = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !autoEnable)
+        if (autoEnable && langCodes.isNotEmpty()) {
+            builder.setPreferredTextLanguages(*langCodes.toTypedArray())
+            builder.setSelectUndeterminedTextLanguage(true)
+        }
+        player.trackSelectionParameters = builder.build()
+    }
+
+    fun preferredLanguageCodes(preferredLanguage: String): List<String> {
+        return when (preferredLanguage.lowercase(Locale.US)) {
+            "arabic", "العربية", "ar", "ara" -> listOf("ar", "ara", "arb")
+            "english", "en", "eng" -> listOf("en", "eng")
+            "french", "fr", "fre", "fra" -> listOf("fr", "fre", "fra")
+            else -> {
+                val sys = Locale.getDefault().language.lowercase(Locale.US)
+                when (sys) {
+                    "ar" -> listOf("ar", "ara", "arb")
+                    "fr" -> listOf("fr", "fre", "fra")
+                    else -> listOf("en", "eng")
+                }
+            }
+        }
+    }
+
+    suspend fun fetchOnlineSubtitles(
+        imdbId: String,
+        isSeries: Boolean,
+        season: Int?,
+        episode: Int?,
+        preferredLanguage: String,
+    ): List<OnlineSubtitle> = withContext(Dispatchers.IO) {
+        if (!imdbId.startsWith("tt")) return@withContext emptyList()
+        val endpoint = if (isSeries && season != null && episode != null) {
+            "https://opensubtitles-v3.strem.io/subtitles/series/$imdbId:$season:$episode.json"
+        } else {
+            "https://opensubtitles-v3.strem.io/subtitles/movie/$imdbId.json"
+        }
+        val req = Request.Builder()
+            .url(endpoint)
+            .header("User-Agent", "GlobeIPTV/1.3 (Android)")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val body = resp.body?.string().orEmpty()
+                val arr = JSONObject(body).optJSONArray("subtitles") ?: return@withContext emptyList()
+                val prefCodes = preferredLanguageCodes(preferredLanguage).toSet()
+                val parsed = mutableListOf<OnlineSubtitle>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val url = obj.optString("url").trim()
+                    if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) continue
+                    val lang = obj.optString("lang").trim().lowercase(Locale.US)
+                    val id = obj.optString("id").ifBlank { i.toString() }
+                    val fileName = obj.optString("subtitleFileName").trim()
+                    val matchesPref = lang in prefCodes || prefCodes.any { lang.startsWith(it) }
+                    val langDisplay = when {
+                        lang.startsWith("ar") -> "Arabic"
+                        lang.startsWith("en") -> "English"
+                        lang.startsWith("fr") -> "French"
+                        lang.isNotBlank() -> lang.uppercase(Locale.US)
+                        else -> "Sub"
+                    }
+                    val shortName = fileName.takeIf { it.isNotBlank() }?.take(34) ?: "OpenSubtitles #${i + 1}"
+                    parsed.add(
+                        OnlineSubtitle(
+                            id = id,
+                            lang = lang,
+                            label = "$langDisplay • $shortName",
+                            url = url,
+                            matchesPreferredLang = matchesPref,
+                        ),
+                    )
+                }
+                val preferred = parsed.filter { it.matchesPreferredLang }.take(6)
+                val others = parsed.filterNot { it.matchesPreferredLang }
+                    .sortedBy { if (it.lang.startsWith("en")) 0 else 1 }
+                    .take(6)
+                (preferred + others).distinctBy { it.url }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setOnlineSubtitles(subs: List<OnlineSubtitle>, status: String? = null) {
+        _state.update { it.copy(onlineSubtitles = subs, subtitleStatus = status) }
+    }
+
+    fun selectOnlineSubtitle(sub: OnlineSubtitle) {
+        val cur = _state.value
+        if (cur.streamUrl.isBlank()) return
+        val resumeAt = currentPositionMs()
+        playStream(
+            title = cur.title,
+            streamUrl = cur.streamUrl,
+            isLive = cur.isLive,
+            headers = currentHeaders,
+            resumePositionMs = resumeAt,
+            subtitleUri = Uri.parse(sub.url),
+            subtitleLabel = sub.label,
+            preserveOnlineSubs = cur.onlineSubtitles,
+        )
+    }
+
     fun playStream(
         title: String,
         streamUrl: String,
@@ -172,6 +301,7 @@ class GlobePlayerController @Inject constructor(
         resumePositionMs: Long = 0L,
         subtitleUri: Uri? = null,
         subtitleLabel: String? = null,
+        preserveOnlineSubs: List<OnlineSubtitle> = emptyList(),
     ) {
         val player = getOrCreatePlayer()
         currentHeaders = headers
@@ -179,11 +309,16 @@ class GlobePlayerController @Inject constructor(
         player.stop()
         player.clearMediaItems()
         player.volume = 1.0f
-        player.trackSelectionParameters = player.trackSelectionParameters
+        val langCodes = preferredLanguageCodes(preferredSubLanguage)
+        val trackParams = player.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .build()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(autoEnableSubs || subtitleUri != null))
+        if (langCodes.isNotEmpty()) {
+            trackParams.setPreferredTextLanguages(*langCodes.toTypedArray())
+            trackParams.setSelectUndeterminedTextLanguage(true)
+        }
+        player.trackSelectionParameters = trackParams.build()
 
         val dsFactory = OkHttpDataSource.Factory(okHttpClient).apply {
             val merged = buildMap {
@@ -195,9 +330,10 @@ class GlobePlayerController @Inject constructor(
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
         if (subtitleUri != null) {
             val mimeType = inferSubtitleMimeType(subtitleLabel ?: subtitleUri.toString())
+            val subLang = preferredLanguageCodes(preferredSubLanguage).firstOrNull() ?: "ar"
             val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(subtitleUri)
                 .setMimeType(mimeType)
-                .setLanguage("und")
+                .setLanguage(subLang)
                 .setLabel(subtitleLabel ?: "External Subtitle")
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
                 .build()
@@ -211,6 +347,7 @@ class GlobePlayerController @Inject constructor(
             streamUrl = streamUrl,
             isLive = isLive,
             isBuffering = true,
+            onlineSubtitles = preserveOnlineSubs,
             externalSubtitleLabel = subtitleLabel,
         )
         player.setMediaSource(mediaSource)
@@ -233,6 +370,7 @@ class GlobePlayerController @Inject constructor(
             resumePositionMs = resumeAt,
             subtitleUri = uri,
             subtitleLabel = label,
+            preserveOnlineSubs = cur.onlineSubtitles,
         )
     }
 

@@ -130,6 +130,7 @@ import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
+import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.pairing.QrCodeGenerator
 import kotlinx.coroutines.delay
 import com.globeiptv.core.updater.AppPlatform
@@ -1388,6 +1389,14 @@ private fun TvPlayerScreen(
     }
     DisposableEffect(Unit) { onDispose { viewModel.saveProgressAndStop() } }
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val subFractionalSize = when (appSettings.subtitleSize) {
+        SubtitleSizeOption.SMALL -> 0.044f
+        SubtitleSizeOption.MEDIUM -> 0.058f
+        SubtitleSizeOption.LARGE -> 0.072f
+        SubtitleSizeOption.EXTRA_LARGE -> 0.088f
+    }
+    val subColorArgb = appSettings.subtitleColor.argb
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
     LaunchedEffect(Unit) {
@@ -1415,10 +1424,10 @@ private fun TvPlayerScreen(
                     keepScreenOn = true
                     subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
-                        setFractionalTextSize(0.056f)
+                        setFractionalTextSize(subFractionalSize)
                         setStyle(
                             CaptionStyleCompat(
-                                android.graphics.Color.WHITE,
+                                subColorArgb,
                                 android.graphics.Color.argb(175, 0, 0, 0),
                                 android.graphics.Color.TRANSPARENT,
                                 CaptionStyleCompat.EDGE_TYPE_OUTLINE,
@@ -1429,7 +1438,23 @@ private fun TvPlayerScreen(
                     }
                 }
             },
-            update = { it.resizeMode = aspectMode },
+            update = { view ->
+                view.resizeMode = aspectMode
+                view.subtitleView?.apply {
+                    setApplyEmbeddedStyles(false)
+                    setFractionalTextSize(subFractionalSize)
+                    setStyle(
+                        CaptionStyleCompat(
+                            subColorArgb,
+                            android.graphics.Color.argb(175, 0, 0, 0),
+                            android.graphics.Color.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            null,
+                        ),
+                    )
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -1482,11 +1507,30 @@ private fun TvPlayerScreen(
                     }
                 }
                 Button(onClick = {
-                    val next = state.subtitleTracks.firstOrNull { !it.isSelected }
-                    if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                    val online = state.onlineSubtitles
+                    if (online.isNotEmpty()) {
+                        val curIdx = online.indexOfFirst { it.label == state.externalSubtitleLabel }
+                        val nextIdx = curIdx + 1
+                        if (nextIdx < online.size) {
+                            viewModel.selectOnlineSubtitle(online[nextIdx])
+                        } else {
+                            viewModel.disableSubtitles()
+                        }
+                    } else {
+                        val next = state.subtitleTracks.firstOrNull { !it.isSelected }
+                        if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                    }
                 }) {
-                    val activeSub = state.subtitleTracks.firstOrNull { it.isSelected }?.label
-                    Text(if (activeSub != null) "CC: $activeSub" else if (state.subtitleTracks.isEmpty()) "CC: None" else "CC: Off")
+                    val activeLabel = state.externalSubtitleLabel
+                        ?: state.subtitleTracks.firstOrNull { it.isSelected }?.label
+                    Text(
+                        when {
+                            activeLabel != null -> "CC: ${activeLabel.take(18)}"
+                            state.onlineSubtitles.isNotEmpty() -> "CC: ${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
+                            state.subtitleTracks.isEmpty() -> "CC: None"
+                            else -> "CC: Off"
+                        },
+                    )
                 }
             }
         }

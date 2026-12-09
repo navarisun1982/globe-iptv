@@ -152,6 +152,7 @@ import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
+import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
 import com.globeiptv.feature.catalog.DetailViewModel
@@ -1578,6 +1579,14 @@ private fun MobilePlayerScreen(
     }
     val context = LocalContext.current
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val subFractionalSize = when (appSettings.subtitleSize) {
+        SubtitleSizeOption.SMALL -> 0.044f
+        SubtitleSizeOption.MEDIUM -> 0.058f
+        SubtitleSizeOption.LARGE -> 0.072f
+        SubtitleSizeOption.EXTRA_LARGE -> 0.088f
+    }
+    val subColorArgb = appSettings.subtitleColor.argb
     var showControls by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
@@ -1649,9 +1658,14 @@ private fun MobilePlayerScreen(
                             Text("Load .SRT / .VTT Subtitle File", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                         }
                     }
+                    state.subtitleStatus?.let { st ->
+                        item {
+                            Text(st, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     state.externalSubtitleLabel?.let { extLabel ->
                         item {
-                            Text("Loaded: $extLabel", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                            Text("Active: ✓ $extLabel", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         }
                     }
                     item {
@@ -1659,10 +1673,24 @@ private fun MobilePlayerScreen(
                             Text("Off (Disable Subtitles)", color = GlobeColors.OnSurfaceVariant)
                         }
                     }
-                    if (state.subtitleTracks.isEmpty() && state.externalSubtitleLabel == null) {
+                    if (state.onlineSubtitles.isNotEmpty()) {
+                        item {
+                            Text("Online Subtitles (${appSettings.subtitleLanguage} first)", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        items(state.onlineSubtitles) { sub ->
+                            val isActive = state.externalSubtitleLabel == sub.label
+                            TextButton(onClick = { viewModel.selectOnlineSubtitle(sub); showTracksDialog = false }) {
+                                Text(
+                                    text = if (isActive) "✓ ${sub.label}" else sub.label,
+                                    color = if (isActive) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                                )
+                            }
+                        }
+                    }
+                    if (state.subtitleTracks.isEmpty() && state.onlineSubtitles.isEmpty() && state.externalSubtitleLabel == null) {
                         item {
                             Text(
-                                "No embedded subtitles in this stream. Tap 'Load .SRT / .VTT Subtitle File' above to attach one.",
+                                "No embedded or online subtitles found. Tap 'Load .SRT / .VTT Subtitle File' above to attach one.",
                                 color = GlobeColors.OnSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -1701,10 +1729,10 @@ private fun MobilePlayerScreen(
                     keepScreenOn = true
                     subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
-                        setFractionalTextSize(0.056f)
+                        setFractionalTextSize(subFractionalSize)
                         setStyle(
                             CaptionStyleCompat(
-                                android.graphics.Color.WHITE,
+                                subColorArgb,
                                 android.graphics.Color.argb(175, 0, 0, 0),
                                 android.graphics.Color.TRANSPARENT,
                                 CaptionStyleCompat.EDGE_TYPE_OUTLINE,
@@ -1718,6 +1746,20 @@ private fun MobilePlayerScreen(
             },
             update = { view ->
                 view.resizeMode = aspectMode
+                view.subtitleView?.apply {
+                    setApplyEmbeddedStyles(false)
+                    setFractionalTextSize(subFractionalSize)
+                    setStyle(
+                        CaptionStyleCompat(
+                            subColorArgb,
+                            android.graphics.Color.argb(175, 0, 0, 0),
+                            android.graphics.Color.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            null,
+                        ),
+                    )
+                }
             },
             modifier = Modifier.fillMaxSize(),
         )
