@@ -12,9 +12,18 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFram
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +43,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.ChildCare
@@ -56,16 +67,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -1703,9 +1722,17 @@ private fun TvSettingsScreen(
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var providersUrl by remember { mutableStateOf("") }
+    var isUrlFieldFocused by remember { mutableStateOf(false) }
+    val urlFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(scraperImportState.successSeq) {
+        if (scraperImportState.successSeq > 0) {
+            providersUrl = ""
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1822,12 +1849,18 @@ private fun TvSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("JSON SCRAPER MANAGER (${providers.size})", fontSize = 16.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
-                Text("Enter a providers.json URL from the internet, send it from your phone via QR Code, or add the free demo.", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                Text("Enter a providers.json URL (array, object, or {\"providers\":[...]}), send via Phone QR, or add the free demo.", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(GlobeColors.SurfaceContainerLow)
+                        .border(
+                            width = if (isUrlFieldFocused) 2.dp else 1.dp,
+                            color = if (isUrlFieldFocused) GlobeColors.ElectricCyan else GlobeColors.OutlineVariant,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .clickable { urlFocusRequester.requestFocus() }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     if (providersUrl.isEmpty()) {
@@ -1837,19 +1870,31 @@ private fun TvSettingsScreen(
                         value = providersUrl,
                         onValueChange = { providersUrl = it },
                         singleLine = true,
+                        enabled = !scraperImportState.isLoading,
                         textStyle = TextStyle(color = GlobeColors.OnSurface, fontSize = 14.sp),
                         cursorBrush = SolidColor(GlobeColors.ElectricCyan),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { viewModel.importProvidersFromUrl(providersUrl) },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(urlFocusRequester)
+                            .onFocusChanged { isUrlFieldFocused = it.isFocused },
                     )
                 }
+                Text(
+                    "Press OK on the box to type with remote, then press Done or select Import JSON URL.",
+                    color = GlobeColors.OnSurfaceVariant,
+                    fontSize = 12.sp,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
-                        onClick = {
-                            if (providersUrl.isNotBlank()) {
-                                viewModel.importProvidersFromUrl(providersUrl)
-                                providersUrl = ""
-                            }
-                        },
+                        onClick = { viewModel.importProvidersFromUrl(providersUrl) },
+                        enabled = !scraperImportState.isLoading,
                         colors = ButtonDefaults.colors(
                             containerColor = GlobeColors.ElectricCyan,
                             contentColor = GlobeColors.OnPrimary,
@@ -1857,13 +1902,58 @@ private fun TvSettingsScreen(
                             focusedContentColor = GlobeColors.OnPrimary,
                         ),
                     ) {
-                        Text("Import JSON URL", fontWeight = FontWeight.Bold)
+                        if (scraperImportState.isLoading) {
+                            TvLoadingSpinner(color = GlobeColors.OnPrimary, size = 16.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Importing...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Import JSON URL", fontWeight = FontWeight.Bold)
+                        }
                     }
-                    Button(onClick = onOpenPlaylists) {
+                    Button(
+                        onClick = onOpenPlaylists,
+                        enabled = !scraperImportState.isLoading,
+                    ) {
                         Text("Send URL via Phone QR")
                     }
-                    Button(onClick = viewModel::installPublicDomainDemo) {
+                    Button(
+                        onClick = viewModel::installPublicDomainDemo,
+                        enabled = !scraperImportState.isLoading,
+                    ) {
                         Text("Add Free Demo")
+                    }
+                }
+                if (scraperImportState.isLoading || scraperImportState.message != null) {
+                    val bannerBg = if (scraperImportState.isError) {
+                        GlobeColors.Error.copy(alpha = 0.16f)
+                    } else {
+                        GlobeColors.ElectricCyan.copy(alpha = 0.14f)
+                    }
+                    val bannerBorder = if (scraperImportState.isError) {
+                        GlobeColors.Error.copy(alpha = 0.65f)
+                    } else {
+                        GlobeColors.ElectricCyan.copy(alpha = 0.55f)
+                    }
+                    val textColor = if (scraperImportState.isError) GlobeColors.Error else GlobeColors.ElectricCyan
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(bannerBg)
+                            .border(1.dp, bannerBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (scraperImportState.isLoading) {
+                            TvLoadingSpinner(color = GlobeColors.ElectricCyan, size = 18.dp)
+                        }
+                        Text(
+                            text = scraperImportState.message.orEmpty(),
+                            color = textColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
                 providers.forEach { p ->
@@ -2023,5 +2113,38 @@ private fun TvAdultPinScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvLoadingSpinner(
+    color: Color,
+    size: Dp = 18.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "tv_spinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "tv_spinner_angle",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        drawArc(
+            color = color.copy(alpha = 0.25f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+        )
+        drawArc(
+            color = color,
+            startAngle = angle,
+            sweepAngle = 220f,
+            useCenter = false,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+        )
     }
 }

@@ -36,6 +36,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -114,6 +116,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2110,6 +2114,7 @@ private fun MobileSettingsScreen(
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
@@ -2128,6 +2133,12 @@ private fun MobileSettingsScreen(
     }
     var providersUrl by remember { mutableStateOf("") }
     var providersJson by remember { mutableStateOf("") }
+    LaunchedEffect(scraperImportState.successSeq) {
+        if (scraperImportState.successSeq > 0) {
+            providersUrl = ""
+            providersJson = ""
+        }
+    }
 
     val aspectLabel = when (settings.preferredAspectMode) {
         1 -> "Fill Screen"
@@ -2387,41 +2398,99 @@ private fun MobileSettingsScreen(
                         label = { Text("providers.json URL (from Internet)") },
                         placeholder = { Text("https://example.com/providers.json") },
                         singleLine = true,
+                        enabled = !scraperImportState.isLoading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { viewModel.importProvidersFromUrl(providersUrl) },
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             Button(
-                                onClick = {
-                                    if (providersUrl.isNotBlank()) {
-                                        viewModel.importProvidersFromUrl(providersUrl)
-                                        providersUrl = ""
-                                    }
-                                },
+                                onClick = { viewModel.importProvidersFromUrl(providersUrl) },
+                                enabled = !scraperImportState.isLoading,
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text("Import URL", fontWeight = FontWeight.Bold)
+                                if (scraperImportState.isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = GlobeColors.OnPrimary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Importing...", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("Import URL", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         item {
-                            OutlinedButton(onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                            OutlinedButton(
+                                onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                enabled = !scraperImportState.isLoading,
+                            ) {
                                 Text("Pick .json File", color = GlobeColors.OnSurface)
                             }
                         }
                         item {
-                            OutlinedButton(onClick = viewModel::installPublicDomainDemo) {
+                            OutlinedButton(
+                                onClick = viewModel::installPublicDomainDemo,
+                                enabled = !scraperImportState.isLoading,
+                            ) {
                                 Text("Add Free Demo", color = GlobeColors.ElectricCyan)
                             }
                         }
                     }
-                    OutlinedTextField(value = providersJson, onValueChange = { providersJson = it }, label = { Text("Or paste providers.json array") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                    Button(
-                        onClick = {
-                            if (providersJson.isNotBlank()) {
-                                viewModel.importProvidersJson(providersJson)
-                                providersJson = ""
+                    if (scraperImportState.isLoading || scraperImportState.message != null) {
+                        val bannerBg = when {
+                            scraperImportState.isError -> GlobeColors.Error.copy(alpha = 0.14f)
+                            else -> GlobeColors.ElectricCyan.copy(alpha = 0.12f)
+                        }
+                        val bannerBorder = when {
+                            scraperImportState.isError -> GlobeColors.Error.copy(alpha = 0.6f)
+                            else -> GlobeColors.ElectricCyan.copy(alpha = 0.5f)
+                        }
+                        val textColor = if (scraperImportState.isError) GlobeColors.Error else GlobeColors.ElectricCyan
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(bannerBg)
+                                .border(1.dp, bannerBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (scraperImportState.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = GlobeColors.ElectricCyan,
+                                )
                             }
-                        },
+                            Text(
+                                text = scraperImportState.message.orEmpty(),
+                                color = textColor,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = providersJson,
+                        onValueChange = { providersJson = it },
+                        label = { Text("Or paste providers.json ([...], {...}, or {\"providers\":[...]})") },
+                        maxLines = 3,
+                        enabled = !scraperImportState.isLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { viewModel.importProvidersJson(providersJson) },
+                        enabled = !scraperImportState.isLoading,
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
                     ) {
                         Text("Import Pasted JSON")

@@ -24,9 +24,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -47,11 +49,53 @@ import javax.inject.Singleton
 class JsonScraperEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
     private val concurrencyGate = Semaphore(MAX_CONCURRENT_PROVIDERS)
 
     fun parseProvidersJson(rawJson: String): List<ScraperProviderConfig> {
-        return json.decodeFromString<List<ScraperProviderConfig>>(rawJson)
+        val cleaned = rawJson.removePrefix("\uFEFF").trim()
+        if (cleaned.isEmpty()) {
+            throw IllegalArgumentException("Empty JSON content")
+        }
+        if (cleaned.startsWith("<")) {
+            throw IllegalArgumentException("Content is HTML, not JSON (use a direct raw JSON URL)")
+        }
+
+        val root = try {
+            json.parseToJsonElement(cleaned)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid JSON syntax: ${conciseReason(e)}", e)
+        }
+
+        return try {
+            when (root) {
+                is JsonArray -> json.decodeFromJsonElement<List<ScraperProviderConfig>>(root)
+                is JsonObject -> {
+                    val wrapped = root["providers"]
+                    when (wrapped) {
+                        is JsonArray -> json.decodeFromJsonElement<List<ScraperProviderConfig>>(wrapped)
+                        is JsonObject -> listOf(json.decodeFromJsonElement<ScraperProviderConfig>(wrapped))
+                        null -> listOf(json.decodeFromJsonElement<ScraperProviderConfig>(root))
+                        else -> throw IllegalArgumentException("\"providers\" must be a JSON array or provider object")
+                    }
+                }
+                else -> throw IllegalArgumentException(
+                    "Expected a JSON array [...], a single provider object {...}, or {\"providers\": [...]}",
+                )
+            }
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid provider schema: ${conciseReason(e)}", e)
+        }
+    }
+
+    private fun conciseReason(error: Throwable): String {
+        val msg = error.message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+        return if (msg.length > 140) msg.take(137) + "..." else msg.ifBlank { error::class.simpleName ?: "Parse error" }
     }
 
     suspend fun resolveStreams(
@@ -374,8 +418,10 @@ class ScraperRepository @Inject constructor(
     }
 
     suspend fun importProvidersJson(rawJson: String): Int = withContext(Dispatchers.IO) {
-        val parsed = runCatching { engine.parseProvidersJson(rawJson) }.getOrDefault(emptyList())
-        if (parsed.isEmpty()) return@withContext 0
+        val parsed = engine.parseProvidersJson(rawJson)
+        if (parsed.isEmpty()) {
+            throw IllegalArgumentException("No providers found in JSON")
+        }
         val entities = parsed.map { cfg ->
             ScraperProviderEntity(
                 id = cfg.id,
@@ -391,18 +437,35 @@ class ScraperRepository @Inject constructor(
 
     suspend fun importProvidersFromUrl(url: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            val trimmed = url.trim()
+            if (trimmed.isEmpty()) {
+                throw IllegalArgumentException("Please enter a providers.json URL")
+            }
+            if (!trimmed.startsWith("http://", ignoreCase = true) &&
+                !trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                throw IllegalArgumentException("URL must start with http:// or https://")
+            }
+            val parsedUrl = trimmed.toHttpUrlOrNull()
+                ?: throw IllegalArgumentException("Malformed URL: check spelling and protocol")
+
             val req = Request.Builder()
-                .url(url.trim())
-                .header("User-Agent", "GlobeIPTV/1.2 (Android)")
+                .url(parsedUrl)
+                .header("User-Agent", "GlobeIPTV/1.3 (Android)")
+                .header("Accept", "application/json, text/plain, */*")
                 .get()
                 .build()
             val body = okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                if (!resp.isSuccessful) {
+                    val reason = resp.message.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                    throw IllegalStateException("HTTP ${resp.code}$reason")
+                }
                 resp.body?.string().orEmpty()
             }
-            val count = importProvidersJson(body)
-            if (count == 0) error("No valid providers found in JSON")
-            count
+            if (body.isBlank()) {
+                throw IllegalStateException("Server returned an empty response")
+            }
+            importProvidersJson(body)
         }
     }
 

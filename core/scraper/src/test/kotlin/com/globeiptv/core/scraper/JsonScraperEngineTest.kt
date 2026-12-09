@@ -185,4 +185,45 @@ class JsonScraperEngineTest {
         assertEquals("https://cdn.example/s01e02_4k.mp4", success.candidates.first().streamUrl)
         assertEquals("4K", success.candidates.first().qualityLabel)
     }
+
+    @Test
+    fun parsesProvidersJsonArraySingleObjectAndWrappedFormats() {
+        val singleObj = """
+            {
+              "id": "demo_one",
+              "name": "Demo One",
+              "baseUrl": "https://example.com",
+              "search": { "urlTemplate": "{baseUrl}/search?q={titleEncoded}" },
+              "extract": { "mode": "stremio_addon" }
+            }
+        """.trimIndent()
+
+        val fromSingle = engine.parseProvidersJson(singleObj)
+        assertEquals(1, fromSingle.size)
+        assertEquals("demo_one", fromSingle.first().id)
+
+        val fromArray = engine.parseProvidersJson("[$singleObj]")
+        assertEquals(1, fromArray.size)
+        assertEquals("demo_one", fromArray.first().id)
+
+        val wrapped = """
+            {
+              "schemaVersion": 1,
+              "updatedAtUtc": "2026-12-09T04:50:00Z",
+              "providers": [$singleObj]
+            }
+        """.trimIndent()
+        val fromWrapped = engine.parseProvidersJson(wrapped)
+        assertEquals(1, fromWrapped.size)
+        assertEquals("demo_one", fromWrapped.first().id)
+    }
+
+    @Test
+    fun reportsClearErrorForHtmlOrMalformedJson() {
+        val htmlErr = runCatching { engine.parseProvidersJson("<!DOCTYPE html><html><body>404</body></html>") }.exceptionOrNull()
+        assertTrue(htmlErr != null && htmlErr.message!!.contains("HTML", ignoreCase = true))
+
+        val syntaxErr = runCatching { engine.parseProvidersJson("{broken json") }.exceptionOrNull()
+        assertTrue(syntaxErr != null && syntaxErr.message!!.contains("Invalid JSON", ignoreCase = true))
+    }
 }

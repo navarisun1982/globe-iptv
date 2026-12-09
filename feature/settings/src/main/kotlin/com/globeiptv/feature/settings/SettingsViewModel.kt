@@ -130,6 +130,14 @@ class AppSettingsRepository @Inject constructor(
     }
 }
 
+data class ScraperImportUiState(
+    val isLoading: Boolean = false,
+    val message: String? = null,
+    val isError: Boolean = false,
+    val lastSuccessCount: Int = 0,
+    val successSeq: Int = 0,
+)
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: AppSettingsRepository,
@@ -148,6 +156,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _providerTestResults = MutableStateFlow<Map<String, String>>(emptyMap())
     val providerTestResults: StateFlow<Map<String, String>> = _providerTestResults.asStateFlow()
+
+    private val _scraperImportState = MutableStateFlow(ScraperImportUiState())
+    val scraperImportState: StateFlow<ScraperImportUiState> = _scraperImportState.asStateFlow()
 
     val isPinConfigured: Boolean
         get() = adultPinManager.isPinConfigured()
@@ -249,30 +260,132 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun importProvidersJson(rawJson: String) {
+        if (rawJson.isBlank()) {
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = false,
+                message = "Please paste JSON content or pick a .json file first.",
+                isError = true,
+            )
+            return
+        }
         viewModelScope.launch {
-            val count = scraperRepository.importProvidersJson(rawJson)
-            _statusMessage.value = if (count > 0) {
-                "Imported $count JSON scraper provider(s)"
-            } else {
-                "Invalid or empty providers.json"
-            }
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = true,
+                message = "Parsing providers.json...",
+                isError = false,
+                successSeq = _scraperImportState.value.successSeq,
+            )
+            runCatching { scraperRepository.importProvidersJson(rawJson) }
+                .onSuccess { count ->
+                    val msg = "✓ Imported $count JSON scraper provider(s)"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = msg,
+                        isError = false,
+                        lastSuccessCount = count,
+                        successSeq = _scraperImportState.value.successSeq + 1,
+                    )
+                    _statusMessage.value = msg
+                }
+                .onFailure { err ->
+                    val reason = err.message ?: "Invalid or empty providers.json"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = "JSON parse failed: $reason",
+                        isError = true,
+                        successSeq = _scraperImportState.value.successSeq,
+                    )
+                    _statusMessage.value = "JSON parse failed: $reason"
+                }
         }
     }
 
     fun importProvidersFromUrl(url: String) {
-        if (url.isBlank()) return
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = false,
+                message = "Please enter a providers.json URL (http:// or https://).",
+                isError = true,
+                successSeq = _scraperImportState.value.successSeq,
+            )
+            return
+        }
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = false,
+                message = "Invalid URL: must start with http:// or https://",
+                isError = true,
+                successSeq = _scraperImportState.value.successSeq,
+            )
+            return
+        }
         viewModelScope.launch {
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = true,
+                message = "Fetching & validating providers.json...",
+                isError = false,
+                successSeq = _scraperImportState.value.successSeq,
+            )
             _statusMessage.value = "Fetching providers.json..."
-            scraperRepository.importProvidersFromUrl(url)
-                .onSuccess { count -> _statusMessage.value = "Imported $count provider(s) from URL" }
-                .onFailure { err -> _statusMessage.value = "Import failed: ${err.message}" }
+            scraperRepository.importProvidersFromUrl(trimmed)
+                .onSuccess { count ->
+                    val msg = "✓ Imported $count provider(s) from URL"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = msg,
+                        isError = false,
+                        lastSuccessCount = count,
+                        successSeq = _scraperImportState.value.successSeq + 1,
+                    )
+                    _statusMessage.value = msg
+                }
+                .onFailure { err ->
+                    val reason = err.message ?: err::class.simpleName ?: "Unknown network/JSON error"
+                    val msg = "Import failed: $reason"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = msg,
+                        isError = true,
+                        successSeq = _scraperImportState.value.successSeq,
+                    )
+                    _statusMessage.value = msg
+                }
         }
     }
 
     fun installPublicDomainDemo() {
         viewModelScope.launch {
-            val count = scraperRepository.installPublicDomainDemoProvider()
-            _statusMessage.value = if (count > 0) "Installed Public-Domain demo provider" else "Failed to install demo"
+            _scraperImportState.value = ScraperImportUiState(
+                isLoading = true,
+                message = "Installing Public-Domain demo provider...",
+                isError = false,
+                successSeq = _scraperImportState.value.successSeq,
+            )
+            runCatching { scraperRepository.installPublicDomainDemoProvider() }
+                .onSuccess { count ->
+                    val msg = "✓ Installed Public-Domain demo provider ($count)"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = msg,
+                        isError = false,
+                        lastSuccessCount = count,
+                        successSeq = _scraperImportState.value.successSeq + 1,
+                    )
+                    _statusMessage.value = msg
+                }
+                .onFailure { err ->
+                    val msg = "Failed to install demo: ${err.message ?: "Unknown error"}"
+                    _scraperImportState.value = ScraperImportUiState(
+                        isLoading = false,
+                        message = msg,
+                        isError = true,
+                        successSeq = _scraperImportState.value.successSeq,
+                    )
+                    _statusMessage.value = msg
+                }
         }
     }
 
