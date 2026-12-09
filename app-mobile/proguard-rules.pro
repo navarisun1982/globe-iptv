@@ -1,0 +1,3 @@
+-keep class com.globeiptv.core.model.** { *; }
+-dontwarn io.ktor.**
+-dontwarn org.jsoup.**

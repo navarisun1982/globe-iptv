@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Globe IPTV TV</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_playlists">Playlists &amp; QR</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_adult">Adult PIN</string>
+    <string name="tab_all">All</string>
+    <string name="tab_movies">Movies</string>
+    <string name="tab_series">TV Series</string>
+    <string name="tab_kdrama">K-Drama</string>
+    <string name="tab_kids">Kids</string>
+    <string name="tab_live">Live TV</string>
+</resources>

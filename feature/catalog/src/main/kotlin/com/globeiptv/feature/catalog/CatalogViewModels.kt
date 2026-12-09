@@ -1,0 +1,604 @@
+package com.globeiptv.feature.catalog
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
+import com.globeiptv.core.database.CatalogDao
+import com.globeiptv.core.database.FavoriteDao
+import com.globeiptv.core.database.FavoriteItemEntity
+import com.globeiptv.core.database.MediaEntryEntity
+import com.globeiptv.core.database.PlaylistDao
+import com.globeiptv.core.database.PlaylistEntity
+import com.globeiptv.core.database.SeriesDao
+import com.globeiptv.core.database.SeriesSummaryEntity
+import com.globeiptv.core.database.UserStateDao
+import com.globeiptv.core.database.WatchedDao
+import com.globeiptv.core.database.WatchedItemEntity
+import com.globeiptv.core.metadata.DiscoveryCatalogRepository
+import com.globeiptv.core.metadata.MetadataRepository
+import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoveryCategory
+import com.globeiptv.core.model.DiscoveryItem
+import com.globeiptv.core.model.MetadataRecord
+import com.globeiptv.core.model.ProviderResult
+import com.globeiptv.core.model.StreamCandidate
+import com.globeiptv.core.parser.TitleNormalizer
+import com.globeiptv.core.scraper.ScraperRepository
+import com.globeiptv.core.security.AdultPinManager
+import com.globeiptv.feature.settings.AppSettingsRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+enum class HomeTab {
+    ALL,
+    MOVIES,
+    TV_SERIES,
+    KOREAN_DRAMA,
+    KIDS_ANIMATION,
+    LIVE_TV,
+}
+
+data class DiscoveryState(
+    val movies: List<DiscoveryItem> = emptyList(),
+    val series: List<DiscoveryItem> = emptyList(),
+    val koreanDrama: List<DiscoveryItem> = emptyList(),
+    val kidsAnimation: List<DiscoveryItem> = emptyList(),
+    val isLoading: Boolean = true,
+    val error: String? = null,
+)
+
+data class HomeUiState(
+    val selectedTab: HomeTab = HomeTab.ALL,
+    val playlists: List<PlaylistEntity> = emptyList(),
+    val continueWatching: List<MediaEntryEntity> = emptyList(),
+    val livePreview: List<MediaEntryEntity> = emptyList(),
+    val moviesPreview: List<MediaEntryEntity> = emptyList(),
+    val seriesPreview: List<SeriesSummaryEntity> = emptyList(),
+    val discovery: DiscoveryState = DiscoveryState(),
+    val isAdultUnlocked: Boolean = false,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    playlistDao: PlaylistDao,
+    private val catalogDao: CatalogDao,
+    private val seriesDao: SeriesDao,
+    private val userStateDao: UserStateDao,
+    private val watchedDao: WatchedDao,
+    private val settingsRepository: AppSettingsRepository,
+    private val discoveryRepository: DiscoveryCatalogRepository,
+    adultPinManager: AdultPinManager,
+) : ViewModel() {
+
+    private val _selectedTab = MutableStateFlow(HomeTab.ALL)
+    private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
+
+    init {
+        loadDiscovery(forceRefresh = false)
+    }
+
+    fun selectTab(tab: HomeTab) {
+        _selectedTab.value = tab
+    }
+
+    fun refreshDiscovery() {
+        loadDiscovery(forceRefresh = true)
+    }
+
+    private fun loadDiscovery(forceRefresh: Boolean) {
+        viewModelScope.launch {
+            _discovery.value = _discovery.value.copy(isLoading = true, error = null)
+            runCatching {
+                coroutineScope {
+                    val moviesDef = async { discoveryRepository.getCategory(DiscoveryCategory.MOVIES, forceRefresh) }
+                    val seriesDef = async { discoveryRepository.getCategory(DiscoveryCategory.TV_SERIES, forceRefresh) }
+                    val kdramaDef = async { discoveryRepository.getCategory(DiscoveryCategory.KOREAN_DRAMA, forceRefresh) }
+                    val kidsDef = async { discoveryRepository.getCategory(DiscoveryCategory.KIDS_ANIMATION, forceRefresh) }
+
+                    DiscoveryState(
+                        movies = moviesDef.await(),
+                        series = seriesDef.await(),
+                        koreanDrama = kdramaDef.await(),
+                        kidsAnimation = kidsDef.await(),
+                        isLoading = false,
+                        error = null,
+                    )
+                }
+            }.onSuccess { loaded ->
+                _discovery.value = loaded
+            }.onFailure { err ->
+                _discovery.value = _discovery.value.copy(
+                    isLoading = false,
+                    error = err.message ?: "Unable to load free catalog",
+                )
+            }
+        }
+    }
+
+    private val localCatalogFlow = adultPinManager.isAdultUnlocked.flatMapLatest { unlocked ->
+        val flag = if (unlocked) 1 else 0
+        combine(
+            playlistDao.observePlaylists(),
+            userStateDao.observeContinueWatching(flag),
+            catalogDao.observePreviewByType(ContentType.LIVE.name, flag),
+            catalogDao.observePreviewByType(ContentType.MOVIE.name, flag),
+            seriesDao.observePreviewSeries(flag),
+        ) { playlists, cw, live, movies, series ->
+            LocalCatalogSnapshot(
+                playlists = playlists,
+                continueWatching = cw,
+                livePreview = live,
+                moviesPreview = movies,
+                seriesPreview = series,
+                isAdultUnlocked = unlocked,
+            )
+        }
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        _selectedTab,
+        localCatalogFlow,
+        _discovery,
+        watchedDao.observeWatchedKeys(),
+        settingsRepository.settings,
+    ) { tab, local, disc, watchedList, settings ->
+        val watchedSet = watchedList.toSet()
+        val hideWatched = settings.hideWatchedItems
+        fun List<DiscoveryItem>.filterWatched(): List<DiscoveryItem> {
+            if (!hideWatched || watchedSet.isEmpty()) return this
+            return filterNot { item -> "disc_${item.id}" in watchedSet }
+        }
+        val filteredMovies = if (!hideWatched || watchedSet.isEmpty()) {
+            local.moviesPreview
+        } else {
+            local.moviesPreview.filterNot { entry -> "m3u_${entry.contentKey}" in watchedSet }
+        }
+        HomeUiState(
+            selectedTab = tab,
+            playlists = local.playlists,
+            continueWatching = local.continueWatching,
+            livePreview = local.livePreview,
+            moviesPreview = filteredMovies,
+            seriesPreview = local.seriesPreview,
+            discovery = disc.copy(
+                movies = disc.movies.filterWatched(),
+                series = disc.series.filterWatched(),
+                koreanDrama = disc.koreanDrama.filterWatched(),
+                kidsAnimation = disc.kidsAnimation.filterWatched(),
+            ),
+            isAdultUnlocked = local.isAdultUnlocked,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    private data class LocalCatalogSnapshot(
+        val playlists: List<PlaylistEntity>,
+        val continueWatching: List<MediaEntryEntity>,
+        val livePreview: List<MediaEntryEntity>,
+        val moviesPreview: List<MediaEntryEntity>,
+        val seriesPreview: List<SeriesSummaryEntity>,
+        val isAdultUnlocked: Boolean,
+    )
+}
+
+@HiltViewModel
+class FavoritesViewModel @Inject constructor(
+    private val favoriteDao: FavoriteDao,
+    private val discoveryRepository: DiscoveryCatalogRepository,
+) : ViewModel() {
+
+    val favorites: StateFlow<List<FavoriteItemEntity>> = favoriteDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun ensureRegisteredForDetail(fav: FavoriteItemEntity): String? {
+        if (!fav.isDiscovery) return null
+        val discId = fav.discoveryId ?: fav.favKey
+        val existing = discoveryRepository.getItemById(discId)
+        if (existing == null) {
+            discoveryRepository.registerItem(
+                DiscoveryItem(
+                    id = discId,
+                    title = fav.title,
+                    posterUrl = fav.posterUrl,
+                    backdropUrl = fav.backdropUrl ?: fav.posterUrl,
+                    year = fav.year,
+                    rating = fav.rating,
+                    synopsis = fav.synopsis,
+                    contentType = runCatching { ContentType.valueOf(fav.contentType) }.getOrDefault(ContentType.MOVIE),
+                    category = runCatching { DiscoveryCategory.valueOf(fav.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                    imdbId = fav.imdbId,
+                ),
+            )
+        }
+        return discId
+    }
+
+    fun removeFavorite(favKey: String) {
+        viewModelScope.launch {
+            favoriteDao.deleteByKey(favKey)
+        }
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@HiltViewModel
+class SearchViewModel @Inject constructor(
+    private val catalogDao: CatalogDao,
+    private val adultPinManager: AdultPinManager,
+) : ViewModel() {
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+
+    val results: Flow<PagingData<MediaEntryEntity>> = combine(
+        _query.debounce(250),
+        adultPinManager.isAdultUnlocked,
+    ) { q, unlocked -> q to unlocked }.flatMapLatest { (rawQuery, unlocked) ->
+        val normalized = TitleNormalizer.normalizeForSearch(rawQuery)
+        if (normalized.length < 2) {
+            flowOf(PagingData.empty())
+        } else {
+            val ftsQuery = normalized.split(" ").filter { it.isNotBlank() }.joinToString(" ") { "$it*" }
+            Pager(
+                config = PagingConfig(pageSize = 60, maxSize = 240, enablePlaceholders = false),
+                pagingSourceFactory = {
+                    catalogDao.searchFts(
+                        ftsQuery = ftsQuery,
+                        playlistId = null,
+                        isAdultUnlocked = if (unlocked) 1 else 0,
+                    )
+                },
+            ).flow
+        }
+    }.cachedIn(viewModelScope)
+
+    fun onQueryChanged(value: String) {
+        _query.value = value
+    }
+}
+
+data class DetailUiState(
+    val entry: MediaEntryEntity? = null,
+    val discoveryItem: DiscoveryItem? = null,
+    val episodes: List<MediaEntryEntity> = emptyList(),
+    val metadata: MetadataRecord? = null,
+    val franchiseItems: List<DiscoveryItem> = emptyList(),
+    val similarItems: List<DiscoveryItem> = emptyList(),
+    val isFavorite: Boolean = false,
+    val isWatched: Boolean = false,
+    val isLoadingMetadata: Boolean = false,
+    val isResolvingScrapers: Boolean = false,
+    val streamCandidates: List<StreamCandidate> = emptyList(),
+    val providerStatusNotes: List<String> = emptyList(),
+)
+
+@HiltViewModel
+class DetailViewModel @Inject constructor(
+    private val catalogDao: CatalogDao,
+    private val favoriteDao: FavoriteDao,
+    private val watchedDao: WatchedDao,
+    private val settingsRepository: AppSettingsRepository,
+    private val discoveryRepository: DiscoveryCatalogRepository,
+    private val metadataRepository: MetadataRepository,
+    private val scraperRepository: ScraperRepository,
+    private val adultPinManager: AdultPinManager,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DetailUiState())
+    val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+
+    fun loadEntry(entryId: Long) {
+        viewModelScope.launch {
+            val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
+            val entry = catalogDao.getById(entryId, flag) ?: return@launch
+            val episodes = if (!entry.seriesKey.isNullOrBlank()) {
+                catalogDao.getEpisodesForSeries(entry.seriesKey!!, flag)
+            } else {
+                emptyList()
+            }
+            val favKey = "m3u_${entry.contentKey}"
+            val isFav = favoriteDao.getByKey(favKey) != null
+            val isWatched = watchedDao.isWatched(favKey)
+
+            val directCandidate = StreamCandidate(
+                sourceName = "M3U Direct",
+                streamUrl = entry.streamUrl,
+                headers = buildMap {
+                    entry.httpUserAgent?.let { put("User-Agent", it) }
+                    entry.httpReferrer?.let { put("Referer", it) }
+                },
+                isDirectM3u = true,
+            )
+
+            _uiState.value = DetailUiState(
+                entry = entry,
+                episodes = episodes,
+                isFavorite = isFav,
+                isWatched = isWatched,
+                isLoadingMetadata = true,
+                streamCandidates = listOf(directCandidate),
+            )
+
+            val contentType = runCatching { ContentType.valueOf(entry.contentType) }.getOrDefault(ContentType.MOVIE)
+            val meta = metadataRepository.resolveMetadata(
+                normalizedTitle = entry.seriesKey ?: entry.searchTitle,
+                displayTitle = entry.title,
+                year = entry.year,
+                contentType = contentType,
+            )
+            val category = if (contentType == ContentType.MOVIE) DiscoveryCategory.MOVIES else DiscoveryCategory.TV_SERIES
+            val franchise = metadataRepository.findFranchiseRelated(
+                title = meta?.displayTitle ?: entry.title,
+                currentImdbId = meta?.imdbId,
+                contentType = contentType,
+                category = category,
+            )
+            discoveryRepository.registerAll(franchise)
+            val similar = discoveryRepository.findSimilarItems(
+                currentId = favKey,
+                currentImdbId = meta?.imdbId,
+                category = category,
+                genres = meta?.genres.orEmpty(),
+                excludeIds = franchise.map { it.id }.toSet(),
+            )
+
+            _uiState.value = _uiState.value.copy(
+                metadata = meta,
+                franchiseItems = franchise,
+                similarItems = similar,
+                isLoadingMetadata = false,
+            )
+        }
+    }
+
+    fun loadDiscoveryItem(discoveryId: String) {
+        viewModelScope.launch {
+            val item = discoveryRepository.getItemById(discoveryId)
+                ?: favoriteDao.getByKey("disc_$discoveryId")?.let { fav ->
+                    DiscoveryItem(
+                        id = discoveryId,
+                        title = fav.title,
+                        posterUrl = fav.posterUrl,
+                        backdropUrl = fav.backdropUrl ?: fav.posterUrl,
+                        year = fav.year,
+                        rating = fav.rating,
+                        synopsis = fav.synopsis,
+                        contentType = runCatching { ContentType.valueOf(fav.contentType) }.getOrDefault(ContentType.MOVIE),
+                        category = runCatching { DiscoveryCategory.valueOf(fav.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                        imdbId = fav.imdbId,
+                    )
+                }
+                ?: return@launch
+
+            val favKey = "disc_${item.id}"
+            val isFav = favoriteDao.getByKey(favKey) != null
+            val isWatched = watchedDao.isWatched(favKey)
+
+            val normalized = TitleNormalizer.normalizeForSearch(item.title)
+            val initialMeta = MetadataRecord(
+                cacheKey = "$normalized|${item.year ?: 0}|${item.contentType.name}",
+                normalizedTitle = normalized,
+                year = item.year,
+                contentType = item.contentType,
+                displayTitle = item.title,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl ?: item.posterUrl,
+                rating = item.rating,
+                imdbRating = if (item.imdbId != null) item.rating else null,
+                genres = item.genres,
+                synopsisEn = item.synopsis,
+                tvmazeId = item.tvmazeId,
+                imdbId = item.imdbId,
+                attribution = item.attribution,
+                fetchedAt = System.currentTimeMillis(),
+            )
+
+            _uiState.value = DetailUiState(
+                discoveryItem = item,
+                metadata = initialMeta,
+                isFavorite = isFav,
+                isWatched = isWatched,
+                isLoadingMetadata = true,
+            )
+
+            // Enrich with IMDb/Cinemeta (IMDb rating, cast, director, writer, runtime, trailer, awards) + Arabic Wikipedia
+            val enriched = metadataRepository.resolveMetadata(
+                normalizedTitle = normalized,
+                displayTitle = item.title,
+                year = item.year,
+                contentType = item.contentType,
+                knownImdbId = item.imdbId,
+            )
+            val merged = if (enriched != null) {
+                initialMeta.copy(
+                    posterUrl = initialMeta.posterUrl ?: enriched.posterUrl,
+                    backdropUrl = enriched.backdropUrl ?: initialMeta.backdropUrl,
+                    rating = enriched.imdbRating ?: enriched.rating ?: initialMeta.rating,
+                    imdbRating = enriched.imdbRating ?: initialMeta.imdbRating,
+                    genres = enriched.genres.ifEmpty { initialMeta.genres },
+                    cast = enriched.cast.ifEmpty { initialMeta.cast },
+                    castMembers = enriched.castMembers.ifEmpty { initialMeta.castMembers },
+                    director = enriched.director ?: initialMeta.director,
+                    writers = enriched.writers.ifEmpty { initialMeta.writers },
+                    runtime = enriched.runtime ?: initialMeta.runtime,
+                    awards = enriched.awards ?: initialMeta.awards,
+                    trailerYoutubeId = enriched.trailerYoutubeId ?: initialMeta.trailerYoutubeId,
+                    synopsisAr = enriched.synopsisAr,
+                    synopsisEn = enriched.synopsisEn ?: initialMeta.synopsisEn,
+                    imdbId = enriched.imdbId ?: initialMeta.imdbId,
+                    wikidataId = enriched.wikidataId,
+                    tmdbId = enriched.tmdbId,
+                    attribution = enriched.attribution.ifBlank { initialMeta.attribution },
+                )
+            } else {
+                initialMeta
+            }
+
+            val franchise = metadataRepository.findFranchiseRelated(
+                title = merged.displayTitle,
+                currentImdbId = merged.imdbId,
+                contentType = item.contentType,
+                category = item.category,
+            )
+            discoveryRepository.registerAll(franchise)
+            val similar = discoveryRepository.findSimilarItems(
+                currentId = item.id,
+                currentImdbId = merged.imdbId,
+                category = item.category,
+                genres = merged.genres,
+                excludeIds = franchise.map { it.id }.toSet(),
+            )
+
+            _uiState.value = _uiState.value.copy(
+                metadata = merged,
+                franchiseItems = franchise,
+                similarItems = similar,
+                isLoadingMetadata = false,
+            )
+        }
+    }
+
+    fun toggleFavorite() {
+        val current = _uiState.value
+        val entry = current.entry
+        val disc = current.discoveryItem
+        if (entry == null && disc == null) return
+
+        viewModelScope.launch {
+            val favKey = if (entry != null) "m3u_${entry.contentKey}" else "disc_${disc!!.id}"
+            if (current.isFavorite) {
+                favoriteDao.deleteByKey(favKey)
+                _uiState.value = _uiState.value.copy(isFavorite = false)
+            } else {
+                val meta = current.metadata
+                val favEntity = if (entry != null) {
+                    FavoriteItemEntity(
+                        favKey = favKey,
+                        isDiscovery = false,
+                        entryId = entry.id,
+                        title = meta?.displayTitle ?: entry.title,
+                        posterUrl = meta?.posterUrl ?: entry.logoUrl,
+                        backdropUrl = meta?.backdropUrl ?: entry.logoUrl,
+                        year = meta?.year ?: entry.year,
+                        rating = meta?.imdbRating ?: meta?.rating,
+                        imdbId = meta?.imdbId,
+                        contentType = entry.contentType,
+                        category = entry.groupName,
+                        synopsis = meta?.synopsisAr ?: meta?.synopsisEn,
+                    )
+                } else {
+                    val item = disc!!
+                    FavoriteItemEntity(
+                        favKey = favKey,
+                        isDiscovery = true,
+                        discoveryId = item.id,
+                        title = meta?.displayTitle ?: item.title,
+                        posterUrl = meta?.posterUrl ?: item.posterUrl,
+                        backdropUrl = meta?.backdropUrl ?: item.backdropUrl,
+                        year = meta?.year ?: item.year,
+                        rating = meta?.imdbRating ?: meta?.rating ?: item.rating,
+                        imdbId = meta?.imdbId ?: item.imdbId,
+                        contentType = item.contentType.name,
+                        category = item.category.name,
+                        synopsis = meta?.synopsisAr ?: meta?.synopsisEn ?: item.synopsis,
+                    )
+                }
+                favoriteDao.upsert(favEntity)
+                _uiState.value = _uiState.value.copy(isFavorite = true)
+            }
+        }
+    }
+
+    fun toggleWatched() {
+        val current = _uiState.value
+        val entry = current.entry
+        val disc = current.discoveryItem
+        if (entry == null && disc == null) return
+
+        viewModelScope.launch {
+            val itemKey = if (entry != null) "m3u_${entry.contentKey}" else "disc_${disc!!.id}"
+            if (current.isWatched) {
+                watchedDao.unmarkWatched(itemKey)
+                _uiState.value = _uiState.value.copy(isWatched = false)
+            } else {
+                val title = current.metadata?.displayTitle ?: entry?.title ?: disc?.title.orEmpty()
+                watchedDao.markWatched(
+                    WatchedItemEntity(
+                        itemKey = itemKey,
+                        title = title,
+                        imdbId = current.metadata?.imdbId ?: disc?.imdbId,
+                        userName = settingsRepository.settings.value.signedInUserName,
+                    ),
+                )
+                _uiState.value = _uiState.value.copy(isWatched = true)
+            }
+        }
+    }
+
+    fun resolveScraperSources(season: Int? = null, episode: Int? = null) {
+        val current = _uiState.value
+        val entry = current.entry
+        val disc = current.discoveryItem
+        if (entry == null && disc == null) return
+
+        val meta = current.metadata ?: run {
+            val title = entry?.title ?: disc?.title.orEmpty()
+            val year = entry?.year ?: disc?.year
+            val contentType = entry?.let { runCatching { ContentType.valueOf(it.contentType) }.getOrDefault(ContentType.MOVIE) }
+                ?: disc?.contentType
+                ?: ContentType.MOVIE
+            val normalized = entry?.seriesKey ?: entry?.searchTitle ?: TitleNormalizer.normalizeForSearch(title)
+            MetadataRecord(
+                cacheKey = "$normalized|${year ?: 0}|${contentType.name}",
+                normalizedTitle = normalized,
+                year = year,
+                contentType = contentType,
+                displayTitle = title,
+            )
+        }
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isResolvingScrapers = true)
+            val results = scraperRepository.resolveForMetadata(meta, season ?: entry?.season, episode ?: entry?.episode)
+            val addedStreams = mutableListOf<StreamCandidate>()
+            val notes = mutableListOf<String>()
+
+            if (results.isEmpty()) {
+                notes.add("No providers.json configured yet — import one in Settings or Playlists.")
+            } else {
+                results.forEach { res ->
+                    when (res) {
+                        is ProviderResult.Success -> addedStreams.addAll(res.candidates)
+                        is ProviderResult.Blocked -> notes.add("${res.providerId}: Blocked (${res.reason})")
+                        is ProviderResult.Error -> notes.add("${res.providerId}: ${res.message}")
+                        is ProviderResult.Empty -> notes.add("${res.providerId}: No match")
+                    }
+                }
+            }
+
+            _uiState.value = _uiState.value.copy(
+                isResolvingScrapers = false,
+                streamCandidates = (_uiState.value.streamCandidates + addedStreams).distinctBy { it.streamUrl },
+                providerStatusNotes = notes,
+            )
+        }
+    }
+}

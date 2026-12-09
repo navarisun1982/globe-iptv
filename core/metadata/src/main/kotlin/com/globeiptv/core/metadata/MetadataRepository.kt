@@ -1,0 +1,220 @@
+package com.globeiptv.core.metadata
+
+import com.globeiptv.core.database.MetadataCacheDao
+import com.globeiptv.core.database.MetadataCacheEntity
+import com.globeiptv.core.model.CastMember
+import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoveryCategory
+import com.globeiptv.core.model.DiscoveryItem
+import com.globeiptv.core.model.MetadataRecord
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Lazy, series-deduplicated free metadata provider chain:
+ * 1. Local Room cache (30-day TTL)
+ * 2. IMDb + Cinemeta (real IMDb rating, IMDb ID, cast, director, runtime, awards, synopsis)
+ * 3. TVmaze (keyless, Series/Episodes/K-Drama)
+ * 4. Wikipedia / Wikidata (keyless, Arabic + English summaries)
+ */
+@Singleton
+class MetadataRepository @Inject constructor(
+    private val cacheDao: MetadataCacheDao,
+    private val imdbCinemetaClient: ImdbCinemetaClient,
+    private val tvMazeClient: TvMazeClient,
+    private val wikidataClient: WikidataClient,
+) {
+    private val inflight = ConcurrentHashMap<String, Deferred<MetadataRecord?>>()
+
+    suspend fun resolveMetadata(
+        normalizedTitle: String,
+        displayTitle: String,
+        year: Int?,
+        contentType: ContentType,
+        knownImdbId: String? = null,
+    ): MetadataRecord? = coroutineScope {
+        val cacheKey = "$normalizedTitle|${year ?: 0}|${contentType.name}"
+
+        // 1. Check local Room cache (only return cached if it already has IMDb info or is fresh)
+        cacheDao.getByKey(cacheKey)?.let { cached ->
+            if (System.currentTimeMillis() - cached.fetchedAt < CACHE_TTL_MS &&
+                (!cached.imdbId.isNullOrBlank() || cached.rating != null)
+            ) {
+                return@coroutineScope cached.toDomain()
+            }
+        }
+
+        // 2. Coalesce concurrent requests for the same title/series
+        val deferred = inflight.computeIfAbsent(cacheKey) {
+            async {
+                if (contentType == ContentType.LIVE) return@async null
+
+                val imdbDef = async {
+                    imdbCinemetaClient.lookupImdbMetadata(
+                        cacheKey = cacheKey,
+                        normalizedTitle = normalizedTitle,
+                        queryTitle = displayTitle,
+                        year = year,
+                        contentType = contentType,
+                        knownImdbId = knownImdbId,
+                    )
+                }
+                val tvMazeDef = async {
+                    if (contentType == ContentType.SERIES_EPISODE) {
+                        tvMazeClient.searchShow(cacheKey, normalizedTitle, displayTitle, year)
+                    } else {
+                        null
+                    }
+                }
+                val wikiDef = async {
+                    wikidataClient.lookupSummary(cacheKey, normalizedTitle, displayTitle, year, contentType)
+                }
+
+                val imdb = imdbDef.await()
+                val tvmaze = tvMazeDef.await()
+                val wiki = wikiDef.await()
+                val tvMazeCast = tvmaze?.tvmazeId?.let { tvMazeClient.fetchShowCast(it) }.orEmpty()
+
+                val base = imdb ?: tvmaze ?: wiki ?: return@async null
+                val combinedCastMembers = buildList {
+                    val existingNames = mutableSetOf<String>()
+                    // Put Director & Writers first
+                    imdb?.castMembers
+                        ?.filter { it.role == "Director" || it.role == "Writer" }
+                        ?.forEach { m ->
+                            if (existingNames.add(m.name.lowercase())) add(m)
+                        }
+                    // Add TVmaze cast with real actor photos if available
+                    tvMazeCast.forEach { m ->
+                        if (existingNames.add(m.name.lowercase())) add(m)
+                    }
+                    // Fill remaining actors from IMDb/Cinemeta
+                    imdb?.castMembers
+                        ?.filter { it.role != "Director" && it.role != "Writer" }
+                        ?.forEach { m ->
+                            if (existingNames.add(m.name.lowercase())) add(m)
+                        }
+                }
+
+                val merged = base.copy(
+                    displayTitle = imdb?.displayTitle ?: tvmaze?.displayTitle ?: wiki?.displayTitle ?: displayTitle,
+                    year = imdb?.year ?: tvmaze?.year ?: year,
+                    posterUrl = imdb?.posterUrl ?: tvmaze?.posterUrl ?: wiki?.posterUrl,
+                    backdropUrl = imdb?.backdropUrl ?: tvmaze?.backdropUrl ?: wiki?.backdropUrl,
+                    rating = imdb?.imdbRating ?: imdb?.rating ?: tvmaze?.rating,
+                    imdbRating = imdb?.imdbRating ?: imdb?.rating,
+                    genres = imdb?.genres?.ifEmpty { tvmaze?.genres.orEmpty() } ?: tvmaze?.genres.orEmpty(),
+                    cast = imdb?.cast.orEmpty(),
+                    castMembers = combinedCastMembers,
+                    director = imdb?.director,
+                    writers = imdb?.writers.orEmpty(),
+                    runtime = imdb?.runtime,
+                    awards = imdb?.awards,
+                    trailerYoutubeId = imdb?.trailerYoutubeId,
+                    synopsisAr = wiki?.synopsisAr,
+                    synopsisEn = imdb?.synopsisEn ?: tvmaze?.synopsisEn ?: wiki?.synopsisEn,
+                    imdbId = imdb?.imdbId ?: tvmaze?.imdbId ?: knownImdbId,
+                    tvmazeId = tvmaze?.tvmazeId,
+                    wikidataId = wiki?.wikidataId,
+                    tmdbId = imdb?.tmdbId,
+                    attribution = listOfNotNull(
+                        imdb?.attribution?.takeIf { it.isNotBlank() },
+                        tvmaze?.attribution?.takeIf { it.isNotBlank() },
+                        wiki?.attribution?.takeIf { it.isNotBlank() },
+                    ).distinct().joinToString(" • "),
+                    fetchedAt = System.currentTimeMillis(),
+                )
+
+                cacheDao.upsert(merged.toEntity())
+                merged
+            }
+        }
+
+        try {
+            deferred.await()
+        } finally {
+            inflight.remove(cacheKey, deferred)
+        }
+    }
+
+    suspend fun findFranchiseRelated(
+        title: String,
+        currentImdbId: String?,
+        contentType: ContentType,
+        category: DiscoveryCategory,
+    ): List<DiscoveryItem> {
+        return imdbCinemetaClient.findFranchiseRelated(title, currentImdbId, contentType, category)
+    }
+
+    suspend fun clearCache() {
+        cacheDao.clearAll()
+    }
+
+    private fun MetadataCacheEntity.toDomain(): MetadataRecord {
+        val castList = castCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val builtMembers = buildList {
+            director?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?.forEach { add(CastMember(name = it, role = "Director")) }
+            castList.forEach { add(CastMember(name = it, role = "Actor")) }
+        }
+        return MetadataRecord(
+            cacheKey = cacheKey,
+            normalizedTitle = normalizedTitle,
+            year = year,
+            contentType = runCatching { ContentType.valueOf(contentType) }.getOrDefault(ContentType.MOVIE),
+            displayTitle = displayTitle,
+            posterUrl = posterUrl,
+            backdropUrl = backdropUrl,
+            rating = rating,
+            imdbRating = rating,
+            genres = genresCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            cast = castList,
+            castMembers = builtMembers,
+            director = director,
+            runtime = runtime,
+            awards = awards,
+            trailerYoutubeId = trailerYoutubeId,
+            synopsisAr = synopsisAr,
+            synopsisEn = synopsisEn,
+            tvmazeId = tvmazeId,
+            wikidataId = wikidataId,
+            imdbId = imdbId,
+            tmdbId = tmdbId,
+            attribution = attribution,
+            fetchedAt = fetchedAt,
+        )
+    }
+
+    private fun MetadataRecord.toEntity() = MetadataCacheEntity(
+        cacheKey = cacheKey,
+        normalizedTitle = normalizedTitle,
+        year = year,
+        contentType = contentType.name,
+        displayTitle = displayTitle,
+        posterUrl = posterUrl,
+        backdropUrl = backdropUrl,
+        rating = imdbRating ?: rating,
+        genresCsv = genres.joinToString(","),
+        castCsv = cast.joinToString(","),
+        director = director,
+        runtime = runtime,
+        awards = awards,
+        trailerYoutubeId = trailerYoutubeId,
+        synopsisAr = synopsisAr,
+        synopsisEn = synopsisEn,
+        tvmazeId = tvmazeId,
+        wikidataId = wikidataId,
+        imdbId = imdbId,
+        tmdbId = tmdbId,
+        attribution = attribution,
+        fetchedAt = fetchedAt,
+    )
+
+    companion object {
+        private const val CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+    }
+}

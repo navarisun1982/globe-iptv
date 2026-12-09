@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">جلوب IPTV للتلفزيون</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_favorites">المفضلة</string>
+    <string name="nav_search">البحث</string>
+    <string name="nav_playlists">الاشتراكات و QR</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="nav_adult">قسم الكبار</string>
+    <string name="tab_all">الكل</string>
+    <string name="tab_movies">أفلام</string>
+    <string name="tab_series">مسلسلات</string>
+    <string name="tab_kdrama">دراما كورية</string>
+    <string name="tab_kids">أطفال وأنيميشن</string>
+    <string name="tab_live">بث مباشر</string>
+</resources>
