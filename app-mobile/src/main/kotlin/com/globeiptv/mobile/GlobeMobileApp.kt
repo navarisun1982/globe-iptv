@@ -1,9 +1,13 @@
 package com.globeiptv.mobile
 
+import android.annotation.SuppressLint
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -28,31 +32,42 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Theaters
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +76,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -172,14 +190,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GlobeMobileRoot(
+    homeViewModel: HomeViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
-    val showBottomBar = currentRoute in setOf("home", "favorites", "search", "playlists", "settings")
+    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val showUpdateDialog by updateViewModel.showDialog.collectAsStateWithLifecycle()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = true)
@@ -194,126 +215,223 @@ private fun GlobeMobileRoot(
         )
     }
 
-    Scaffold(
-        containerColor = GlobeColors.NearBlack,
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(containerColor = GlobeColors.SurfaceContainer) {
-                    val items = listOf(
-                        Triple("home", stringResource(R.string.nav_home), Icons.Default.Home),
-                        Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
-                        Triple("search", stringResource(R.string.nav_search), Icons.Default.Search),
-                        Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
-                        Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
+    fun openDrawer() {
+        scope.launch { drawerState.open() }
+    }
+
+    fun selectCategoryFromDrawer(tab: HomeTab) {
+        homeViewModel.selectTab(tab)
+        scope.launch { drawerState.close() }
+        if (currentRoute != "home") {
+            navController.navigate("home") {
+                launchSingleTop = true
+                popUpTo("home") { inclusive = false }
+            }
+        }
+    }
+
+    fun navigateFromDrawer(route: String) {
+        scope.launch { drawerState.close() }
+        navController.navigate(route) {
+            launchSingleTop = true
+            popUpTo("home") { saveState = true }
+            restoreState = true
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = currentRoute in setOf("home", "favorites", "search", "playlists", "settings", "adult"),
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = GlobeColors.SurfaceContainerLow,
+                drawerContentColor = GlobeColors.OnSurface,
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
+                    Text(
+                        text = "GLOBE IPTV",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                        color = GlobeColors.ElectricCyan,
                     )
-                    items.forEach { (route, label, icon) ->
-                        NavigationBarItem(
-                            selected = currentRoute == route,
-                            onClick = {
-                                navController.navigate(route) {
-                                    launchSingleTop = true
-                                    popUpTo("home") { saveState = true }
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = GlobeColors.ElectricCyan,
-                                selectedTextColor = GlobeColors.ElectricCyan,
-                                unselectedIconColor = GlobeColors.OnSurfaceVariant,
-                                unselectedTextColor = GlobeColors.OnSurfaceVariant,
-                                indicatorColor = GlobeColors.PrimaryContainer,
-                            ),
-                        )
-                    }
+                    Text(
+                        text = "Dark Cinema • v${updateViewModel.installedVersionName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlobeColors.OnSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = GlobeColors.OutlineVariant)
+                Spacer(Modifier.height(8.dp))
+
+                val categoryItems = listOf(
+                    Triple(HomeTab.ALL, stringResource(R.string.nav_home), Icons.Default.Home),
+                    Triple(HomeTab.MOVIES, stringResource(R.string.tab_movies), Icons.Default.Movie),
+                    Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
+                    Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
+                    Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
+                    Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
+                )
+                categoryItems.forEach { (tab, label, icon) ->
+                    val selected = currentRoute == "home" && homeState.selectedTab == tab
+                    NavigationDrawerItem(
+                        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                        selected = selected,
+                        onClick = { selectCategoryFromDrawer(tab) },
+                        icon = { Icon(icon, contentDescription = label) },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = GlobeColors.PrimaryContainer,
+                            selectedIconColor = GlobeColors.ElectricCyan,
+                            selectedTextColor = GlobeColors.ElectricCyan,
+                            unselectedContainerColor = Color.Transparent,
+                            unselectedIconColor = GlobeColors.OnSurfaceVariant,
+                            unselectedTextColor = GlobeColors.OnSurface,
+                        ),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = GlobeColors.OutlineVariant)
+                Spacer(Modifier.height(8.dp))
+
+                val utilityItems = listOf(
+                    Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
+                    Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
+                    Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
+                    Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
+                )
+                utilityItems.forEach { (route, label, icon) ->
+                    val selected = currentRoute == route
+                    NavigationDrawerItem(
+                        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                        selected = selected,
+                        onClick = { navigateFromDrawer(route) },
+                        icon = { Icon(icon, contentDescription = label) },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = GlobeColors.PrimaryContainer,
+                            selectedIconColor = GlobeColors.ElectricCyan,
+                            selectedTextColor = GlobeColors.ElectricCyan,
+                            unselectedContainerColor = Color.Transparent,
+                            unselectedIconColor = GlobeColors.OnSurfaceVariant,
+                            unselectedTextColor = GlobeColors.OnSurface,
+                        ),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
                 }
             }
         },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = "home",
-            modifier = Modifier.padding(innerPadding),
-        ) {
-            composable("home") {
-                MobileHomeScreen(
-                    updateState = updateState,
-                    onOpenUpdateDialog = updateViewModel::openUpdateDialog,
-                    onOpenDetail = { id -> navController.navigate("detail/$id") },
-                    onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
-                    onOpenPlayer = { id -> navController.navigate("player/$id") },
-                    onOpenPlaylists = { navController.navigate("playlists") },
-                )
-            }
-            composable("favorites") {
-                MobileFavoritesScreen(
-                    onOpenEntry = { id -> navController.navigate("detail/$id") },
-                    onOpenDiscovery = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
-                )
-            }
-            composable("search") {
-                MobileSearchScreen(onOpenDetail = { id -> navController.navigate("detail/$id") })
-            }
-            composable("playlists") {
-                MobilePlaylistsScreen()
-            }
-            composable("settings") {
-                MobileSettingsScreen(
-                    updateViewModel = updateViewModel,
-                    onOpenAdultPin = { navController.navigate("adult") },
-                )
-            }
-            composable("adult") {
-                MobileAdultPinScreen()
-            }
-            composable(
-                route = "detail/{entryId}",
-                arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
-            ) { entry ->
-                val id = entry.arguments?.getLong("entryId") ?: return@composable
-                MobileDetailScreen(
-                    entryId = id,
-                    discoveryId = null,
-                    onPlayEntry = { playId -> navController.navigate("player/$playId") },
-                    onPlayDirectUrl = { title, url ->
-                        navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
-                    },
-                    onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
-                )
-            }
-            composable(
-                route = "discover_detail/{discoveryId}",
-                arguments = listOf(navArgument("discoveryId") { type = NavType.StringType }),
-            ) { entry ->
-                val discId = entry.arguments?.getString("discoveryId") ?: return@composable
-                MobileDetailScreen(
-                    entryId = null,
-                    discoveryId = discId,
-                    onPlayEntry = { playId -> navController.navigate("player/$playId") },
-                    onPlayDirectUrl = { title, url ->
-                        navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
-                    },
-                    onOpenDiscoveryDetail = { nextDiscId -> navController.navigate("discover_detail/${Uri.encode(nextDiscId)}") },
-                )
-            }
-            composable(
-                route = "player/{entryId}",
-                arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
-            ) { entry ->
-                val id = entry.arguments?.getLong("entryId") ?: return@composable
-                MobilePlayerScreen(entryId = id, directTitle = null, directUrl = null)
-            }
-            composable(
-                route = "player_url?title={title}&url={url}",
-                arguments = listOf(
-                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
-                    navArgument("url") { type = NavType.StringType; defaultValue = "" },
-                ),
-            ) { entry ->
-                val title = entry.arguments?.getString("title").orEmpty()
-                val url = entry.arguments?.getString("url").orEmpty()
-                MobilePlayerScreen(entryId = null, directTitle = title, directUrl = url)
+    ) {
+        Scaffold(containerColor = GlobeColors.NearBlack) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = "home",
+                modifier = Modifier.padding(innerPadding),
+            ) {
+                composable("home") {
+                    MobileHomeScreen(
+                        viewModel = homeViewModel,
+                        updateState = updateState,
+                        onOpenMenu = ::openDrawer,
+                        onOpenSearch = { navController.navigate("search") },
+                        onOpenSettings = { navController.navigate("settings") },
+                        onOpenUpdateDialog = updateViewModel::openUpdateDialog,
+                        onOpenDetail = { id -> navController.navigate("detail/$id") },
+                        onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                        onOpenPlayer = { id -> navController.navigate("player/$id") },
+                        onOpenPlaylists = { navController.navigate("playlists") },
+                    )
+                }
+                composable("favorites") {
+                    MobileFavoritesScreen(
+                        onOpenMenu = ::openDrawer,
+                        onOpenEntry = { id -> navController.navigate("detail/$id") },
+                        onOpenDiscovery = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                    )
+                }
+                composable("search") {
+                    MobileSearchScreen(onOpenDetail = { id -> navController.navigate("detail/$id") })
+                }
+                composable("playlists") {
+                    MobilePlaylistsScreen()
+                }
+                composable("settings") {
+                    MobileSettingsScreen(
+                        updateViewModel = updateViewModel,
+                        onOpenAdultPin = { navController.navigate("adult") },
+                    )
+                }
+                composable("adult") {
+                    MobileAdultPinScreen()
+                }
+                composable(
+                    route = "detail/{entryId}",
+                    arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
+                ) { entry ->
+                    val id = entry.arguments?.getLong("entryId") ?: return@composable
+                    MobileDetailScreen(
+                        entryId = id,
+                        discoveryId = null,
+                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        onPlayDirectUrl = { title, url ->
+                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                        },
+                        onPlayTrailer = { ytId, title ->
+                            navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
+                        },
+                        onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                    )
+                }
+                composable(
+                    route = "discover_detail/{discoveryId}",
+                    arguments = listOf(navArgument("discoveryId") { type = NavType.StringType }),
+                ) { entry ->
+                    val discId = entry.arguments?.getString("discoveryId") ?: return@composable
+                    MobileDetailScreen(
+                        entryId = null,
+                        discoveryId = discId,
+                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        onPlayDirectUrl = { title, url ->
+                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                        },
+                        onPlayTrailer = { ytId, title ->
+                            navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
+                        },
+                        onOpenDiscoveryDetail = { nextDiscId -> navController.navigate("discover_detail/${Uri.encode(nextDiscId)}") },
+                    )
+                }
+                composable(
+                    route = "trailer?ytId={ytId}&title={title}",
+                    arguments = listOf(
+                        navArgument("ytId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { entry ->
+                    val ytId = entry.arguments?.getString("ytId").orEmpty()
+                    val title = entry.arguments?.getString("title").orEmpty()
+                    MobileTrailerScreen(
+                        youtubeId = ytId,
+                        title = title,
+                        onClose = { navController.popBackStack() },
+                    )
+                }
+                composable(
+                    route = "player/{entryId}",
+                    arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
+                ) { entry ->
+                    val id = entry.arguments?.getLong("entryId") ?: return@composable
+                    MobilePlayerScreen(entryId = id, directTitle = null, directUrl = null)
+                }
+                composable(
+                    route = "player_url?title={title}&url={url}",
+                    arguments = listOf(
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { entry ->
+                    val title = entry.arguments?.getString("title").orEmpty()
+                    val url = entry.arguments?.getString("url").orEmpty()
+                    MobilePlayerScreen(entryId = null, directTitle = title, directUrl = url)
+                }
             }
         }
     }
@@ -321,13 +439,16 @@ private fun GlobeMobileRoot(
 
 @Composable
 private fun MobileHomeScreen(
+    viewModel: HomeViewModel,
     updateState: UpdateState,
+    onOpenMenu: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onOpenDetail: (Long) -> Unit,
     onOpenDiscoveryDetail: (String) -> Unit,
     onOpenPlayer: (Long) -> Unit,
     onOpenPlaylists: () -> Unit,
-    viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val tabs = listOf(
@@ -339,246 +460,363 @@ private fun MobileHomeScreen(
         HomeTab.LIVE_TV to stringResource(R.string.tab_live),
     )
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(GlobeColors.NearBlack),
-        contentPadding = PaddingValues(GlobeMetrics.MobilePagePadding),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Brand Header
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            // Full-bleed Hero Banner on ALL tab, or compact header on specific category tabs
+            val featured = state.discovery.movies.firstOrNull() ?: state.discovery.series.firstOrNull()
+            if (state.selectedTab == HomeTab.ALL && featured != null) {
+                item {
+                    MobileFullBleedHero(
+                        item = featured,
+                        onClick = { onOpenDiscoveryDetail(featured.id) },
+                    )
+                }
+            } else {
+                item {
+                    Spacer(Modifier.height(74.dp))
                     Text(
-                        text = "GLOBE IPTV",
+                        text = tabs.firstOrNull { it.first == state.selectedTab }?.second ?: "GLOBE IPTV",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black,
                         color = GlobeColors.ElectricCyan,
-                    )
-                    Text(
-                        text = "${state.playlists.size} M3U • Free Live Catalog",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GlobeColors.OnSurfaceVariant,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (updateState is UpdateState.UpdateAvailable || updateState is UpdateState.Downloading || updateState is UpdateState.ReadyToInstall) {
-                        Button(
-                            onClick = onOpenUpdateDialog,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF5C518),
-                                contentColor = Color(0xFF0A0A0F),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = "Update", modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = when (updateState) {
-                                    is UpdateState.Downloading -> "${updateState.progressPercent}%"
-                                    is UpdateState.ReadyToInstall -> "Install"
-                                    else -> "Update"
-                                },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Black,
-                            )
-                        }
-                    }
-                    IconButton(onClick = viewModel::refreshDiscovery) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = GlobeColors.ElectricCyan)
-                    }
-                }
-            }
-        }
-
-        // Category Tabs (All / Movies / TV Series / Korean Drama / Kids / Live TV)
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(tabs, key = { it.first.name }) { (tab, label) ->
-                    val selected = state.selectedTab == tab
-                    FilterChip(
-                        selected = selected,
-                        onClick = { viewModel.selectTab(tab) },
-                        label = {
-                            Text(
-                                text = label,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = GlobeColors.ElectricCyan,
-                            selectedLabelColor = GlobeColors.OnPrimary,
-                            containerColor = GlobeColors.SurfaceContainer,
-                            labelColor = GlobeColors.OnSurface,
-                        ),
+                        modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
                     )
                 }
             }
-        }
 
-        if (state.discovery.isLoading && state.discovery.movies.isEmpty() && state.discovery.series.isEmpty()) {
+            // Quick Category Pills
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = GlobeMetrics.MobilePagePadding),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = GlobeColors.ElectricCyan)
-                        Spacer(Modifier.height(12.dp))
-                        Text("Loading Movies, Series, K-Drama & Kids...", color = GlobeColors.OnSurfaceVariant)
+                    items(tabs, key = { it.first.name }) { (tab, label) ->
+                        val selected = state.selectedTab == tab
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.selectTab(tab) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GlobeColors.ElectricCyan,
+                                selectedLabelColor = GlobeColors.OnPrimary,
+                                containerColor = GlobeColors.SurfaceContainer,
+                                labelColor = GlobeColors.OnSurface,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            if (state.discovery.isLoading && state.discovery.movies.isEmpty() && state.discovery.series.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Loading Movies, Series, K-Drama & Kids...", color = GlobeColors.OnSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            when (state.selectedTab) {
+                HomeTab.ALL -> {
+                    if (state.livePreview.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                SectionRow(stringResource(R.string.tab_live), state.livePreview, onClick = { onOpenPlayer(it.id) })
+                            }
+                        }
+                    }
+                    if (state.discovery.movies.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_movies),
+                                    itemsList = state.discovery.movies,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.discovery.series.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_series),
+                                    itemsList = state.discovery.series,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.discovery.koreanDrama.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_kdrama),
+                                    itemsList = state.discovery.koreanDrama,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.discovery.kidsAnimation.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_kids),
+                                    itemsList = state.discovery.kidsAnimation,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.moviesPreview.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                SectionRow("My M3U Movies", state.moviesPreview, onClick = { onOpenDetail(it.id) })
+                            }
+                        }
+                    }
+                }
+
+                HomeTab.MOVIES -> {
+                    items(state.discovery.movies.chunked(3)) { rowItems ->
+                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                }
+
+                HomeTab.TV_SERIES -> {
+                    items(state.discovery.series.chunked(3)) { rowItems ->
+                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                }
+
+                HomeTab.KOREAN_DRAMA -> {
+                    items(state.discovery.koreanDrama.chunked(3)) { rowItems ->
+                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                }
+
+                HomeTab.KIDS_ANIMATION -> {
+                    items(state.discovery.kidsAnimation.chunked(3)) { rowItems ->
+                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                }
+
+                HomeTab.LIVE_TV -> {
+                    if (state.livePreview.isEmpty()) {
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+                                shape = RoundedCornerShape(GlobeMetrics.CardCornerRadius),
+                                modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                            ) {
+                                Column(Modifier.padding(20.dp)) {
+                                    Text("No M3U Live Channels yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Add your M3U / M3U8 subscription in Playlists to watch Live TV channels.",
+                                        color = GlobeColors.OnSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = onOpenPlaylists,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GlobeColors.ElectricCyan,
+                                            contentColor = GlobeColors.OnPrimary,
+                                        ),
+                                    ) {
+                                        Text("Open Playlists")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(state.livePreview, key = { it.id }) { channel ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                    .clickable { onOpenPlayer(channel.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    AsyncImage(
+                                        model = channel.logoUrl,
+                                        contentDescription = channel.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(GlobeColors.SurfaceContainerHigh),
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(channel.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(channel.groupName, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                    }
+                                    Text("LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        when (state.selectedTab) {
-            HomeTab.ALL -> {
-                val featured = state.discovery.movies.firstOrNull() ?: state.discovery.series.firstOrNull()
-                if (featured != null) {
-                    item {
-                        MobileFeaturedHeroCard(
-                            item = featured,
-                            onClick = { onOpenDiscoveryDetail(featured.id) },
-                        )
-                    }
-                }
-                if (state.livePreview.isNotEmpty()) {
-                    item { SectionRow(stringResource(R.string.tab_live), state.livePreview, onClick = { onOpenPlayer(it.id) }) }
-                }
-                if (state.discovery.movies.isNotEmpty()) {
-                    item {
-                        DiscoverySectionRow(
-                            title = stringResource(R.string.tab_movies),
-                            itemsList = state.discovery.movies,
-                            onClick = { onOpenDiscoveryDetail(it.id) },
-                        )
-                    }
-                }
-                if (state.discovery.series.isNotEmpty()) {
-                    item {
-                        DiscoverySectionRow(
-                            title = stringResource(R.string.tab_series),
-                            itemsList = state.discovery.series,
-                            onClick = { onOpenDiscoveryDetail(it.id) },
-                        )
-                    }
-                }
-                if (state.discovery.koreanDrama.isNotEmpty()) {
-                    item {
-                        DiscoverySectionRow(
-                            title = stringResource(R.string.tab_kdrama),
-                            itemsList = state.discovery.koreanDrama,
-                            onClick = { onOpenDiscoveryDetail(it.id) },
-                        )
-                    }
-                }
-                if (state.discovery.kidsAnimation.isNotEmpty()) {
-                    item {
-                        DiscoverySectionRow(
-                            title = stringResource(R.string.tab_kids),
-                            itemsList = state.discovery.kidsAnimation,
-                            onClick = { onOpenDiscoveryDetail(it.id) },
-                        )
-                    }
-                }
-                if (state.moviesPreview.isNotEmpty()) {
-                    item { SectionRow("My M3U Movies", state.moviesPreview, onClick = { onOpenDetail(it.id) }) }
-                }
+        // Floating Translucent Top Overlay Bar (Burger Menu on left, Update / Settings / Search on right)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(GlobeColors.NearBlack.copy(alpha = 0.58f)),
+            ) {
+                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color.White)
             }
 
-            HomeTab.MOVIES -> {
-                val rows = state.discovery.movies.chunked(3)
-                items(rows) { rowItems ->
-                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.TV_SERIES -> {
-                val rows = state.discovery.series.chunked(3)
-                items(rows) { rowItems ->
-                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.KOREAN_DRAMA -> {
-                val rows = state.discovery.koreanDrama.chunked(3)
-                items(rows) { rowItems ->
-                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.KIDS_ANIMATION -> {
-                val rows = state.discovery.kidsAnimation.chunked(3)
-                items(rows) { rowItems ->
-                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.LIVE_TV -> {
-                if (state.livePreview.isEmpty()) {
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
-                            shape = RoundedCornerShape(GlobeMetrics.CardCornerRadius),
-                        ) {
-                            Column(Modifier.padding(20.dp)) {
-                                Text("No M3U Live Channels yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Add your M3U / M3U8 subscription in the Playlists tab to watch Live TV channels.",
-                                    color = GlobeColors.OnSurfaceVariant,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = onOpenPlaylists,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = GlobeColors.ElectricCyan,
-                                        contentColor = GlobeColors.OnPrimary,
-                                    ),
-                                ) {
-                                    Text("Open Playlists")
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    items(state.livePreview, key = { it.id }) { channel ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenPlayer(channel.id) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                AsyncImage(
-                                    model = channel.logoUrl,
-                                    contentDescription = channel.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(GlobeColors.SurfaceContainerHigh),
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(channel.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(channel.groupName, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                                }
-                                Text("LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (updateState is UpdateState.UpdateAvailable || updateState is UpdateState.Downloading || updateState is UpdateState.ReadyToInstall) {
+                    IconButton(
+                        onClick = onOpenUpdateDialog,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF5C518)),
+                    ) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color(0xFF0A0A0F))
                     }
                 }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(GlobeColors.NearBlack.copy(alpha = 0.58f)),
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White)
+                }
+                IconButton(
+                    onClick = onOpenSearch,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(GlobeColors.NearBlack.copy(alpha = 0.58f)),
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileFullBleedHero(
+    item: DiscoveryItem,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .background(GlobeColors.SurfaceContainer)
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = item.backdropUrl ?: item.posterUrl,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            GlobeColors.NearBlack.copy(alpha = 0.35f),
+                            Color.Transparent,
+                            GlobeColors.NearBlack.copy(alpha = 0.96f),
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = item.title,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val metaLine = listOfNotNull(
+                item.rating?.let { "IMDb ★ $it" },
+                item.year?.toString(),
+                item.genres.take(2).joinToString(" • ").takeIf { it.isNotBlank() },
+            ).joinToString("  •  ")
+            if (metaLine.isNotBlank()) {
+                Text(metaLine, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = onClick,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF0A0A0F),
+                ),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp),
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Watch", fontWeight = FontWeight.Black)
             }
         }
     }
@@ -833,6 +1071,7 @@ private fun MobileDetailScreen(
     discoveryId: String?,
     onPlayEntry: (Long) -> Unit,
     onPlayDirectUrl: (String, String) -> Unit,
+    onPlayTrailer: (String?, String) -> Unit,
     onOpenDiscoveryDetail: (String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
@@ -843,22 +1082,12 @@ private fun MobileDetailScreen(
             viewModel.loadDiscoveryItem(discoveryId)
         }
     }
-    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
 
     fun openTrailer() {
-        val ytId = state.metadata?.trailerYoutubeId
-        val uri = if (!ytId.isNullOrBlank()) {
-            Uri.parse("https://www.youtube.com/watch?v=$ytId")
-        } else {
-            val q = Uri.encode("$title ${state.metadata?.year ?: ""} official trailer".trim())
-            Uri.parse("https://www.youtube.com/results?search_query=$q")
-        }
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        onPlayTrailer(state.metadata?.trailerYoutubeId, "$title ${state.metadata?.year ?: ""}".trim())
     }
 
     LazyColumn(
@@ -1261,8 +1490,90 @@ private fun MobilePlaylistsScreen(
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun MobileTrailerScreen(
+    youtubeId: String,
+    title: String,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                            // Keep trailer playback strictly inside our app — never launch external YouTube app
+                            return false
+                        }
+                    }
+                    if (youtubeId.isNotBlank()) {
+                        val embedHtml = """
+                            <!DOCTYPE html>
+                            <html>
+                            <head>
+                              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                              <style>
+                                html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
+                                iframe { width:100%; height:100%; border:0; }
+                              </style>
+                            </head>
+                            <body>
+                              <iframe src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&rel=0&playsinline=1&modestbranding=1"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                                allowfullscreen></iframe>
+                            </body>
+                            </html>
+                        """.trimIndent()
+                        loadDataWithBaseURL("https://www.youtube-nocookie.com", embedHtml, "text/html", "UTF-8", null)
+                    } else {
+                        val q = Uri.encode("$title official trailer".trim())
+                        loadUrl("https://m.youtube.com/results?search_query=$q")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(GlobeColors.NearBlack.copy(alpha = 0.75f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Text(
+                    text = if (title.isNotBlank()) "$title — Trailer" else "Trailer",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = GlobeColors.ElectricCyan)
+            }
+        }
+    }
+}
+
 @Composable
 private fun MobileFavoritesScreen(
+    onOpenMenu: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     onOpenDiscovery: (String) -> Unit,
     viewModel: FavoritesViewModel = hiltViewModel(),
@@ -1277,17 +1588,24 @@ private fun MobileFavoritesScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text(
-                text = stringResource(R.string.nav_favorites),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black,
-                color = GlobeColors.ElectricCyan,
-            )
-            Text(
-                text = "${favorites.size} saved title(s)",
-                style = MaterialTheme.typography.bodySmall,
-                color = GlobeColors.OnSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconButton(onClick = onOpenMenu) {
+                    Icon(Icons.Default.Menu, contentDescription = "Menu", tint = GlobeColors.ElectricCyan)
+                }
+                Column {
+                    Text(
+                        text = stringResource(R.string.nav_favorites),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black,
+                        color = GlobeColors.ElectricCyan,
+                    )
+                    Text(
+                        text = "${favorites.size} saved title(s)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlobeColors.OnSurfaceVariant,
+                    )
+                }
+            }
         }
         if (favorites.isEmpty()) {
             item {

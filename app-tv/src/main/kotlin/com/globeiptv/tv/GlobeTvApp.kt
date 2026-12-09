@@ -1,9 +1,13 @@
 package com.globeiptv.tv
 
+import android.annotation.SuppressLint
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -30,11 +34,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Theaters
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -159,12 +168,14 @@ class TvMainActivity : ComponentActivity() {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun GlobeTvRoot(
+    homeViewModel: HomeViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
     val showRail = currentRoute in setOf("home", "favorites", "search", "playlists", "settings", "adult")
+    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -179,7 +190,17 @@ private fun GlobeTvRoot(
         if (showRail) {
             TvNavRail(
                 currentRoute = currentRoute,
-                onSelect = { route ->
+                selectedHomeTab = homeState.selectedTab,
+                onSelectCategory = { tab ->
+                    homeViewModel.selectTab(tab)
+                    if (currentRoute != "home") {
+                        navController.navigate("home") {
+                            launchSingleTop = true
+                            popUpTo("home") { inclusive = false }
+                        }
+                    }
+                },
+                onSelectRoute = { route ->
                     navController.navigate(route) {
                         launchSingleTop = true
                         popUpTo("home") { saveState = true }
@@ -193,6 +214,7 @@ private fun GlobeTvRoot(
             NavHost(navController = navController, startDestination = "home") {
                 composable("home") {
                     TvHomeScreen(
+                        viewModel = homeViewModel,
                         updateState = updateState,
                         onDownloadUpdate = updateViewModel::startDownload,
                         onInstallUpdate = updateViewModel::installDownloadedApk,
@@ -236,6 +258,9 @@ private fun GlobeTvRoot(
                         onPlayDirectUrl = { title, url ->
                             navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
+                        onPlayTrailer = { ytId, title ->
+                            navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
+                        },
                         onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
                     )
                 }
@@ -251,7 +276,25 @@ private fun GlobeTvRoot(
                         onPlayDirectUrl = { title, url ->
                             navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
+                        onPlayTrailer = { ytId, title ->
+                            navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
+                        },
                         onOpenDiscoveryDetail = { nextDiscId -> navController.navigate("discover_detail/${Uri.encode(nextDiscId)}") },
+                    )
+                }
+                composable(
+                    route = "trailer?ytId={ytId}&title={title}",
+                    arguments = listOf(
+                        navArgument("ytId") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { entry ->
+                    val ytId = entry.arguments?.getString("ytId").orEmpty()
+                    val title = entry.arguments?.getString("title").orEmpty()
+                    TvTrailerScreen(
+                        youtubeId = ytId,
+                        title = title,
+                        onClose = { navController.popBackStack() },
                     )
                 }
                 composable(
@@ -281,49 +324,72 @@ private fun GlobeTvRoot(
 @Composable
 private fun TvNavRail(
     currentRoute: String,
-    onSelect: (String) -> Unit,
+    selectedHomeTab: HomeTab,
+    onSelectCategory: (HomeTab) -> Unit,
+    onSelectRoute: (String) -> Unit,
 ) {
-    val destinations = listOf(
-        Triple("home", stringResource(R.string.nav_home), Icons.Default.Home),
+    val categoryIcons = listOf(
+        Triple(HomeTab.ALL, stringResource(R.string.nav_home), Icons.Default.Home),
+        Triple(HomeTab.MOVIES, stringResource(R.string.tab_movies), Icons.Default.Movie),
+        Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
+        Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
+        Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
+        Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
+    )
+    val utilityIcons = listOf(
         Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
         Triple("search", stringResource(R.string.nav_search), Icons.Default.Search),
         Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
         Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
         Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
     )
-    Column(
+
+    LazyColumn(
         modifier = Modifier
             .width(72.dp)
             .fillMaxHeight()
             .background(GlobeColors.SurfaceContainerLow)
-            .padding(vertical = 24.dp),
+            .padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = "G",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Black,
-            color = GlobeColors.ElectricCyan,
-        )
-        Spacer(Modifier.height(8.dp))
-        destinations.forEach { (route, label, icon) ->
-            val selected = currentRoute == route
+        item {
+            Text(
+                text = "G",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Black,
+                color = GlobeColors.ElectricCyan,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        items(categoryIcons, key = { it.first.name }) { (tab, label, icon) ->
+            val selected = currentRoute == "home" && selectedHomeTab == tab
             IconButton(
-                onClick = { onSelect(route) },
+                onClick = { onSelectCategory(tab) },
                 colors = IconButtonDefaults.colors(
                     containerColor = if (selected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
                     contentColor = if (selected) GlobeColors.OnPrimary else GlobeColors.OnSurfaceVariant,
                     focusedContainerColor = GlobeColors.ElectricCyan,
                     focusedContentColor = GlobeColors.OnPrimary,
                 ),
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(44.dp),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    modifier = Modifier.size(24.dp),
-                )
+                Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(22.dp))
+            }
+        }
+        items(utilityIcons, key = { it.first }) { (route, label, icon) ->
+            val selected = currentRoute == route
+            IconButton(
+                onClick = { onSelectRoute(route) },
+                colors = IconButtonDefaults.colors(
+                    containerColor = if (selected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
+                    contentColor = if (selected) GlobeColors.OnPrimary else GlobeColors.OnSurfaceVariant,
+                    focusedContainerColor = GlobeColors.ElectricCyan,
+                    focusedContentColor = GlobeColors.OnPrimary,
+                ),
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -332,6 +398,7 @@ private fun TvNavRail(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvHomeScreen(
+    viewModel: HomeViewModel,
     updateState: UpdateState,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -339,7 +406,6 @@ private fun TvHomeScreen(
     onOpenDiscoveryDetail: (String) -> Unit,
     onOpenPlayer: (Long) -> Unit,
     onOpenPlaylists: () -> Unit,
-    viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val tabs = listOf(
@@ -820,6 +886,7 @@ private fun TvDetailScreen(
     discoveryId: String?,
     onPlayEntry: (Long) -> Unit,
     onPlayDirectUrl: (String, String) -> Unit,
+    onPlayTrailer: (String?, String) -> Unit,
     onOpenDiscoveryDetail: (String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
@@ -830,22 +897,12 @@ private fun TvDetailScreen(
             viewModel.loadDiscoveryItem(discoveryId)
         }
     }
-    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
 
     fun openTrailer() {
-        val ytId = state.metadata?.trailerYoutubeId
-        val uri = if (!ytId.isNullOrBlank()) {
-            Uri.parse("https://www.youtube.com/watch?v=$ytId")
-        } else {
-            val q = Uri.encode("$title ${state.metadata?.year ?: ""} official trailer".trim())
-            Uri.parse("https://www.youtube.com/results?search_query=$q")
-        }
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        onPlayTrailer(state.metadata?.trailerYoutubeId, "$title ${state.metadata?.year ?: ""}".trim())
     }
 
     LazyColumn(
@@ -1079,6 +1136,82 @@ private fun TvCastingRow(members: List<CastMember>) {
                         fontSize = 11.sp,
                     )
                 }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvTrailerScreen(
+    youtubeId: String,
+    title: String,
+    onClose: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = false
+                    }
+                    if (youtubeId.isNotBlank()) {
+                        val embedHtml = """
+                            <!DOCTYPE html>
+                            <html>
+                            <head>
+                              <style>
+                                html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
+                                iframe { width:100%; height:100%; border:0; }
+                              </style>
+                            </head>
+                            <body>
+                              <iframe src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&rel=0&playsinline=1&modestbranding=1"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                                allowfullscreen></iframe>
+                            </body>
+                            </html>
+                        """.trimIndent()
+                        loadDataWithBaseURL("https://www.youtube-nocookie.com", embedHtml, "text/html", "UTF-8", null)
+                    } else {
+                        val q = Uri.encode("$title official trailer".trim())
+                        loadUrl("https://m.youtube.com/results?search_query=$q")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(GlobeColors.NearBlack.copy(alpha = 0.78f))
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (title.isNotBlank()) "$title — Trailer" else "Trailer",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Button(
+                onClick = onClose,
+                colors = ButtonDefaults.colors(
+                    containerColor = GlobeColors.ElectricCyan,
+                    contentColor = GlobeColors.OnPrimary,
+                    focusedContainerColor = GlobeColors.ElectricCyan,
+                    focusedContentColor = GlobeColors.OnPrimary,
+                ),
+            ) {
+                Text("Close Trailer", fontWeight = FontWeight.Bold)
             }
         }
     }

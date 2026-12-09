@@ -1,10 +1,10 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.0.0/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.0.0/app-tv-universal-debug.apk",
-  "changelogEn": "Globe IPTV v1.0.0 — Free IMDb/Cinemeta/TVmaze catalog, Casting, Trailers, Franchise & More Like This, Favorites, Watched filter, Settings, QR Pairing, Adult PIN, and 1M-entry M3U engine.",
-  "changelogAr": "الإصدار 1.0.0: كتالوج مجاني للأفلام والمسلسلات والدراما الكورية والأطفال مع تقييمات IMDb وطاقم العمل والتريلر وأجزاء السلسلة وأعمال مشابهة والمفضلة وإخفاء المشاهَد والإعدادات وربط التلفزيون بالـ QR وقفل قسم الكبار.",
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.0/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.0/app-tv-universal-debug.apk",
+  "changelogEn": "v1.1.0: Mobile Burger Menu & Full-Bleed Hero UI, Android TV compact Icons-Only rail with all categories (Movies, TV Series, K-Drama, Kids, Live TV), and In-App YouTube Trailer player!",
+  "changelogAr": "الإصدار 1.1.0: قائمة برجر جانبية وواجهة هيرو سينمائية للموبايل، قائمة أيقونات مدمجة للتلفزيون تضم كل الأقسام (أفلام، مسلسلات، دراما كورية، أطفال، بث مباشر)، وتشغيل التريلر مباشرة داخل التطبيق بدون الخروج ليوتيوب!",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""
