@@ -271,11 +271,35 @@ class FavoritesViewModel @Inject constructor(
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val catalogDao: CatalogDao,
+    private val discoveryRepository: DiscoveryCatalogRepository,
     private val adultPinManager: AdultPinManager,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+
+    private val _onlineResults = MutableStateFlow<List<DiscoveryItem>>(emptyList())
+    val onlineResults: StateFlow<List<DiscoveryItem>> = _onlineResults.asStateFlow()
+
+    private val _isSearchingOnline = MutableStateFlow(false)
+    val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _query.debounce(350).collect { raw ->
+                val cleaned = raw.trim()
+                if (cleaned.length < 2) {
+                    _onlineResults.value = emptyList()
+                    _isSearchingOnline.value = false
+                } else {
+                    _isSearchingOnline.value = true
+                    _onlineResults.value = runCatching { discoveryRepository.searchOnline(cleaned) }
+                        .getOrDefault(emptyList())
+                    _isSearchingOnline.value = false
+                }
+            }
+        }
+    }
 
     val results: Flow<PagingData<MediaEntryEntity>> = combine(
         _query.debounce(250),

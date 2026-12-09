@@ -141,6 +141,7 @@ import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.designsystem.GlobeColors
 import com.globeiptv.core.designsystem.GlobeMetrics
 import com.globeiptv.core.designsystem.LtrTemporalBox
+import com.globeiptv.core.designsystem.StreamingServiceLogo
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
@@ -371,7 +372,10 @@ private fun GlobeMobileRoot(
                     )
                 }
                 composable("search") {
-                    MobileSearchScreen(onOpenDetail = { id -> navController.navigate("detail/$id") })
+                    MobileSearchScreen(
+                        onOpenDetail = { id -> navController.navigate("detail/$id") },
+                        onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                    )
                 }
                 composable("playlists") {
                     MobilePlaylistsScreen()
@@ -841,15 +845,6 @@ private fun MobilePopularServicesRow(
         ) {
             items(StreamingService.entries, key = { it.name }) { service ->
                 val isSelected = selectedService == service
-                val brandColor = when (service) {
-                    StreamingService.NETFLIX -> Color(0xFFE50914)
-                    StreamingService.DISNEY_PLUS -> Color(0xFF0063E5)
-                    StreamingService.PRIME_VIDEO -> Color(0xFF00A8E1)
-                    StreamingService.APPLE_TV -> Color(0xFF111111)
-                    StreamingService.MAX -> Color(0xFF002BE7)
-                    StreamingService.HULU -> Color(0xFF0FA958)
-                    StreamingService.PARAMOUNT -> Color(0xFF0064FF)
-                }
                 Box(
                     modifier = Modifier
                         .width(126.dp)
@@ -864,13 +859,7 @@ private fun MobilePopularServicesRow(
                         .clickable { onSelectService(service) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = service.displayName,
-                        color = if (isSelected) Color(0xFF0A0A0F) else brandColor,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                    )
+                    StreamingServiceLogo(service = service, isSelected = isSelected)
                 }
             }
         }
@@ -1155,9 +1144,12 @@ private fun SectionRow(
 @Composable
 private fun MobileSearchScreen(
     onOpenDetail: (Long) -> Unit,
+    onOpenDiscoveryDetail: (String) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
+    val onlineResults by viewModel.onlineResults.collectAsStateWithLifecycle()
+    val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
     val results = viewModel.results.collectAsLazyPagingItems()
 
     Column(
@@ -1169,24 +1161,58 @@ private fun MobileSearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = viewModel::onQueryChanged,
-            label = { Text("Search 1M+ channels, movies, series...") },
+            label = { Text("Search movies, series, K-Drama, or M3U...") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(results.itemCount) { index ->
-                val item = results[index] ?: return@items
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenDetail(item.id) },
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(item.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
-                        Text(item.groupName, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        if (isSearchingOnline && onlineResults.isEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+            }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (onlineResults.isNotEmpty()) {
+                item {
+                    Text(
+                        "Movies & TV Series (${onlineResults.size})",
+                        color = GlobeColors.ElectricCyan,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                items(onlineResults.chunked(3)) { rowItems ->
+                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                }
+            }
+            if (results.itemCount > 0) {
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "My M3U Subscriptions",
+                        color = GlobeColors.ElectricCyan,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                items(results.itemCount) { index ->
+                    val item = results[index] ?: return@items
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenDetail(item.id) },
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(item.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+                            Text(item.groupName, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
+                }
+            }
+            if (!isSearchingOnline && query.trim().length >= 2 && onlineResults.isEmpty() && results.itemCount == 0) {
+                item {
+                    Text("No results found for \"$query\".", color = GlobeColors.OnSurfaceVariant)
                 }
             }
         }
@@ -1931,11 +1957,14 @@ private fun MobileTrailerScreen(
                 AndroidView(
                     factory = { ctx ->
                         YouTubePlayerView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                             enableAutomaticInitialization = false
                             lifecycleOwner.lifecycle.addObserver(this)
                             val options = IFramePlayerOptions.Builder(ctx)
                                 .controls(1)
                                 .rel(0)
+                                .ivLoadPolicy(3)
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {

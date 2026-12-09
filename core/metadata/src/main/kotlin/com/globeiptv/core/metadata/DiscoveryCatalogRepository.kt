@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,20 +48,9 @@ class FreeDiscoveryClient @Inject constructor(
 
     /**
      * Fetches real titles belonging to a specific streaming service (Netflix, Disney+, Prime Video,
-     * Apple TV+, Max, Hulu, Paramount+) via TVmaze public shows + web schedule endpoints.
+     * Apple TV+, Max, Hulu, Paramount+) via TVmaze live web schedule + parallel flagship catalog search.
      */
     suspend fun fetchByService(service: StreamingService): List<DiscoveryItem> = coroutineScope {
-        val pages = listOf(0, 1, 2)
-        val pageDefs = pages.map { page ->
-            async(Dispatchers.IO) {
-                val body = getString("$tvMazeBaseUrl/shows?page=$page") ?: return@async emptyList()
-                parseTvMazeShowsArray(body, DiscoveryCategory.TV_SERIES) { showObj ->
-                    val webChannel = showObj["webChannel"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
-                    val network = showObj["network"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
-                    service.matchKeywords.any { kw -> webChannel.contains(kw) || network.contains(kw) }
-                }
-            }
-        }
         val webSchedDef = async(Dispatchers.IO) {
             val body = getString("$tvMazeBaseUrl/schedule/web") ?: return@async emptyList()
             val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return@async emptyList()
@@ -74,10 +64,109 @@ class FreeDiscoveryClient @Inject constructor(
             parseShowObjects(matchedShows, DiscoveryCategory.TV_SERIES) { true }
         }
 
+        val flagshipQueries = when (service) {
+            StreamingService.NETFLIX -> listOf(
+                "Stranger Things", "Wednesday", "Squid Game", "Black Mirror", "The Witcher",
+                "Money Heist", "Dark", "Bridgerton", "Arcane", "One Piece", "Ozark", "Narcos",
+            )
+            StreamingService.DISNEY_PLUS -> listOf(
+                "The Mandalorian", "Loki", "Andor", "WandaVision", "Ahsoka",
+                "Percy Jackson", "Moon Knight", "Hawkeye", "Daredevil", "X-Men 97", "What If", "Obi-Wan Kenobi",
+            )
+            StreamingService.PRIME_VIDEO -> listOf(
+                "The Boys", "Fallout", "Reacher", "Rings of Power", "Invincible",
+                "Jack Ryan", "Gen V", "Upload", "Citadel", "The Expanse", "Good Omens", "The Terminal List",
+            )
+            StreamingService.APPLE_TV -> listOf(
+                "Severance", "Ted Lasso", "Silo", "Slow Horses", "Foundation",
+                "The Morning Show", "For All Mankind", "Dark Matter", "Monarch Legacy of Monsters", "Pachinko", "Shrinking", "See",
+            )
+            StreamingService.MAX -> listOf(
+                "House of the Dragon", "The Last of Us", "The White Lotus", "Euphoria", "Succession",
+                "The Penguin", "True Detective", "Chernobyl", "Game of Thrones", "The Sopranos", "The Wire", "Westworld",
+            )
+            StreamingService.HULU -> listOf(
+                "Only Murders in the Building", "The Bear", "Shogun", "The Handmaid's Tale", "Fargo",
+                "Abbott Elementary", "Solar Opposites", "Nine Perfect Strangers", "Dopesick", "Reservation Dogs",
+            )
+            StreamingService.PARAMOUNT -> listOf(
+                "Yellowstone", "Tulsa King", "1923", "Lioness", "Mayor of Kingstown",
+                "Halo", "Strange New Worlds", "Landman", "1883", "Evil", "Seal Team", "Tracker",
+            )
+        }
+
+        val searchDefs = flagshipQueries.map { title ->
+            async(Dispatchers.IO) {
+                val url = "$tvMazeBaseUrl/singlesearch/shows".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", title)
+                    .build()
+                val body = getString(url.toString()) ?: return@async null
+                val showObj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@async null
+                parseShowObjects(listOf(showObj), DiscoveryCategory.TV_SERIES) { true }.firstOrNull()
+            }
+        }
+
         buildList {
+            searchDefs.awaitAll().filterNotNull().forEach { add(it) }
             addAll(webSchedDef.await())
-            pageDefs.awaitAll().forEach { addAll(it) }
         }.distinctBy { it.id }.take(36)
+    }
+
+    /**
+     * Live free online search across IMDb public suggestions (Movies + Series) and TVmaze (Series + K-Drama + Anime).
+     */
+    suspend fun searchOnline(query: String): List<DiscoveryItem> = coroutineScope {
+        val cleaned = query.trim()
+        if (cleaned.length < 2) return@coroutineScope emptyList()
+
+        val imdbDef = async(Dispatchers.IO) {
+            val slug = URLEncoder.encode(cleaned.lowercase().replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim(), "UTF-8")
+                .replace("+", "_")
+            if (slug.isBlank()) return@async emptyList()
+            val body = getString("https://v3.sg.media-imdb.com/suggestion/x/$slug.json") ?: return@async emptyList()
+            parseImdbSearchItems(body)
+        }
+
+        val tvMazeDef = async(Dispatchers.IO) {
+            val url = "$tvMazeBaseUrl/search/shows".toHttpUrl().newBuilder()
+                .addQueryParameter("q", cleaned)
+                .build()
+            val body = getString(url.toString()) ?: return@async emptyList()
+            parseTvMazeSearchResults(body, DiscoveryCategory.TV_SERIES) { true }
+        }
+
+        buildList {
+            addAll(imdbDef.await())
+            addAll(tvMazeDef.await())
+        }.distinctBy { it.imdbId ?: it.id }.take(30)
+    }
+
+    private fun parseImdbSearchItems(rawJson: String): List<DiscoveryItem> {
+        return runCatching {
+            val arr = json.parseToJsonElement(rawJson).jsonObject["d"]?.jsonArray ?: return emptyList()
+            arr.mapNotNull { elem ->
+                val obj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                if (!id.startsWith("tt")) return@mapNotNull null
+                val qid = obj["qid"]?.jsonPrimitive?.content.orEmpty()
+                if (qid !in setOf("movie", "tvSeries", "tvMiniSeries", "tvMovie")) return@mapNotNull null
+                val title = obj["l"]?.jsonPrimitive?.content?.trim() ?: return@mapNotNull null
+                val poster = obj["i"]?.jsonObject?.get("imageUrl")?.jsonPrimitive?.content
+                val year = obj["y"]?.jsonPrimitive?.intOrNull
+                val isMovie = qid == "movie" || qid == "tvMovie"
+                DiscoveryItem(
+                    id = "imdb_$id",
+                    title = title,
+                    posterUrl = poster,
+                    backdropUrl = poster,
+                    year = year,
+                    contentType = if (isMovie) ContentType.MOVIE else ContentType.SERIES_EPISODE,
+                    category = if (isMovie) DiscoveryCategory.MOVIES else DiscoveryCategory.TV_SERIES,
+                    imdbId = id,
+                    attribution = "Search via IMDb",
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun fetchMovies(): List<DiscoveryItem> = withContext(Dispatchers.IO) {
@@ -370,6 +459,12 @@ class DiscoveryCatalogRepository @Inject constructor(
             fetched.forEach { itemsById[it.id] = it }
         }
         return serviceCache[service].orEmpty()
+    }
+
+    suspend fun searchOnline(query: String): List<DiscoveryItem> {
+        val found = client.searchOnline(query)
+        found.forEach { itemsById[it.id] = it }
+        return found
     }
 
     fun getItemById(id: String): DiscoveryItem? = itemsById[id]

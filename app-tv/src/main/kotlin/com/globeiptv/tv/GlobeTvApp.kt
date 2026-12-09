@@ -104,6 +104,7 @@ import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.designsystem.GlobeColors
 import com.globeiptv.core.designsystem.GlobeMetrics
 import com.globeiptv.core.designsystem.LtrTemporalBox
+import com.globeiptv.core.designsystem.StreamingServiceLogo
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
@@ -239,7 +240,10 @@ private fun GlobeTvRoot(
                     )
                 }
                 composable("search") {
-                    TvSearchScreen(onOpenDetail = { id -> navController.navigate("detail/$id") })
+                    TvSearchScreen(
+                        onOpenDetail = { id -> navController.navigate("detail/$id") },
+                        onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                    )
                 }
                 composable("playlists") {
                     TvPlaylistsAndQrScreen()
@@ -670,15 +674,6 @@ private fun TvPopularServicesRow(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(StreamingService.entries, key = { it.name }) { service ->
                 val isSelected = selectedService == service
-                val brandColor = when (service) {
-                    StreamingService.NETFLIX -> Color(0xFFE50914)
-                    StreamingService.DISNEY_PLUS -> Color(0xFF0063E5)
-                    StreamingService.PRIME_VIDEO -> Color(0xFF00A8E1)
-                    StreamingService.APPLE_TV -> Color(0xFF111111)
-                    StreamingService.MAX -> Color(0xFF002BE7)
-                    StreamingService.HULU -> Color(0xFF0FA958)
-                    StreamingService.PARAMOUNT -> Color(0xFF0064FF)
-                }
                 Card(
                     onClick = { onSelectService(service) },
                     border = CardDefaults.border(
@@ -696,12 +691,7 @@ private fun TvPopularServicesRow(
                             .background(if (isSelected) GlobeColors.ElectricCyan else Color.White),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = service.displayName,
-                            color = if (isSelected) Color(0xFF0A0A0F) else brandColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black,
-                        )
+                        StreamingServiceLogo(service = service, isSelected = isSelected)
                     }
                 }
             }
@@ -929,9 +919,12 @@ private fun TvMediaRow(
 @Composable
 private fun TvSearchScreen(
     onOpenDetail: (Long) -> Unit,
+    onOpenDiscoveryDetail: (String) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
+    val onlineResults by viewModel.onlineResults.collectAsStateWithLifecycle()
+    val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
     val results = viewModel.results.collectAsLazyPagingItems()
 
     Column(
@@ -939,7 +932,7 @@ private fun TvSearchScreen(
             .fillMaxSize()
             .padding(GlobeMetrics.TvOverscanPadding),
     ) {
-        Text("Search Catalog (FTS5)", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
+        Text("Search Movies, Series & Channels", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
         Spacer(Modifier.height(12.dp))
         Box(
             modifier = Modifier
@@ -948,6 +941,9 @@ private fun TvSearchScreen(
                 .background(GlobeColors.SurfaceContainer)
                 .padding(14.dp),
         ) {
+            if (query.isEmpty()) {
+                Text("Type a movie, TV series, K-Drama, or channel name...", color = GlobeColors.OnSurfaceVariant, fontSize = 18.sp)
+            }
             BasicTextField(
                 value = query,
                 onValueChange = viewModel::onQueryChanged,
@@ -958,14 +954,35 @@ private fun TvSearchScreen(
             )
         }
         Spacer(Modifier.height(16.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(results.itemCount) { index ->
-                val item = results[index] ?: return@items
-                Button(
-                    onClick = { onOpenDetail(item.id) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("${item.title}  •  ${item.groupName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (isSearchingOnline && onlineResults.isEmpty()) {
+            Text("Searching IMDb & TVmaze...", color = GlobeColors.ElectricCyan, fontSize = 16.sp)
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (onlineResults.isNotEmpty()) {
+                item {
+                    Text("Movies & TV Series (${onlineResults.size})", color = GlobeColors.ElectricCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                items(onlineResults.chunked(5)) { rowItems ->
+                    TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                }
+            }
+            if (results.itemCount > 0) {
+                item {
+                    Text("My M3U Subscriptions", color = GlobeColors.ElectricCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                items(results.itemCount) { index ->
+                    val item = results[index] ?: return@items
+                    Button(
+                        onClick = { onOpenDetail(item.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("${item.title}  •  ${item.groupName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (!isSearchingOnline && query.trim().length >= 2 && onlineResults.isEmpty() && results.itemCount == 0) {
+                item {
+                    Text("No results found for \"$query\".", color = GlobeColors.OnSurfaceVariant, fontSize = 16.sp)
                 }
             }
         }
@@ -1302,11 +1319,18 @@ private fun TvTrailerScreen(
                 AndroidView(
                     factory = { ctx ->
                         YouTubePlayerView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
                             enableAutomaticInitialization = false
                             lifecycleOwner.lifecycle.addObserver(this)
                             val options = IFramePlayerOptions.Builder(ctx)
                                 .controls(1)
                                 .rel(0)
+                                .ivLoadPolicy(3)
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {
