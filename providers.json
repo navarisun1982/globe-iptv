@@ -3,43 +3,37 @@
   "updatedAtUtc": "2026-12-09T04:50:00Z",
   "providers": [
     {
+      "id": "archive_public_domain",
+      "name": "Archive.org (Public Domain)",
+      "enabled": true,
+      "priority": 1,
+      "supports": ["movie", "series"],
+      "baseUrl": "https://archive.org",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json"
+      },
+      "extract": {
+        "mode": "archive_org"
+      }
+    },
+    {
       "id": "notorrent_stremio",
       "name": "NoTorrent (Stremio)",
       "enabled": true,
-      "priority": 1,
+      "priority": 2,
       "supports": ["movie", "series"],
       "baseUrl": "https://addon.notorrent2.workers.dev",
       "headers": {
         "Accept": "application/json"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/catalog/series/netflix.json",
-        "resultSelector": "metas[*]"
+        "urlTemplate": ""
       },
       "extract": {
-        "mode": "stremio_addon",
-        "streamSelector": "streams[*]",
-        "regexFallback": "\"(https?://[^\"]+)\""
-      }
-    },
-    {
-      "id": "hdhub_stremio",
-      "name": "HdHub (Stremio)",
-      "enabled": true,
-      "priority": 2,
-      "supports": ["movie", "series"],
-      "baseUrl": "https://hdhub.thevolecitor.qzz.io/eyJ0b3...YyJ9",
-      "headers": {
-        "Accept": "application/json"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/catalog/movie/top.json",
-        "resultSelector": "metas[*]"
-      },
-      "extract": {
-        "mode": "stremio_addon",
-        "streamSelector": "streams[*]",
-        "regexFallback": "\"(https?://[^\"]+)\""
+        "mode": "stremio_addon"
       }
     },
     {

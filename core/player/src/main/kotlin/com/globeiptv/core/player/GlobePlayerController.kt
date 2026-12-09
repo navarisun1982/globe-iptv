@@ -9,11 +9,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -121,11 +123,24 @@ class GlobePlayerController @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    val cause = error.cause
+                    val detail = when (cause) {
+                        is HttpDataSource.InvalidResponseCodeException ->
+                            "Stream HTTP ${cause.responseCode} (blocked, expired, or unavailable)"
+                        is UnrecognizedInputFormatException ->
+                            "Not a playable video stream (URL returned HTML/unsupported format)"
+                        else -> {
+                            val rootMsg = cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: error.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: error.errorCodeName
+                            "$rootMsg (${error.errorCodeName})"
+                        }
+                    }
                     _state.update {
                         it.copy(
                             isBuffering = false,
                             isPlaying = false,
-                            errorMessage = error.localizedMessage ?: "Playback failed (${error.errorCodeName})",
+                            errorMessage = detail,
                         )
                     }
                 }

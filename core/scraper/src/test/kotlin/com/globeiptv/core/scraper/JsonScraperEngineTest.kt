@@ -226,4 +226,70 @@ class JsonScraperEngineTest {
         val syntaxErr = runCatching { engine.parseProvidersJson("{broken json") }.exceptionOrNull()
         assertTrue(syntaxErr != null && syntaxErr.message!!.contains("Invalid JSON", ignoreCase = true))
     }
+
+    @Test
+    fun resolvesArchiveOrgPublicDomainMp4Streams() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"response":{"docs":[{"identifier":"notld_1968","title":"Night of the Living Dead"}]}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":[{"name":"notld_1968.mp4","format":"MPEG4","height":"720"}]}""",
+            ),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "archive_test",
+            name = "Archive.org",
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/advancedsearch.php?q={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "archive_org"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "notld|1968|MOVIE",
+            normalizedTitle = "night of the living dead",
+            year = 1968,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Night of the Living Dead",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta)
+        val success = results.first() as ProviderResult.Success
+        assertEquals(1, success.candidates.size)
+        assertTrue(success.candidates.first().streamUrl.endsWith("/download/notld_1968/notld_1968.mp4"))
+        assertEquals("720p", success.candidates.first().qualityLabel)
+    }
+
+    @Test
+    fun rejectsRawHtmlIframeInsteadOfFeedingHtmlToExoPlayer() = runTest {
+        val iframeUrl = server.url("/embed/player").toString()
+        server.enqueue(
+            MockResponse().setBody("""<html><body><iframe src="$iframeUrl"></iframe></body></html>"""),
+        )
+        server.enqueue(
+            MockResponse().setBody("""<html><body><div id="js-only-player">no direct mp4</div></body></html>"""),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "embed_only",
+            name = "Embed Only",
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/movie/{imdbId}"),
+            extract = ScraperExtractConfig(mode = "css", streamSelector = "iframe[src]", streamAttr = "src"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "notld|1968|MOVIE",
+            normalizedTitle = "night of the living dead",
+            year = 1968,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Night of the Living Dead",
+            imdbId = "tt0063350",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta)
+        val err = results.first() as ProviderResult.Error
+        assertTrue(err.message.contains("iframe", ignoreCase = true))
+    }
 }

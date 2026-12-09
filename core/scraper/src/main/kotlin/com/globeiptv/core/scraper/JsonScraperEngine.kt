@@ -156,12 +156,84 @@ class JsonScraperEngine @Inject constructor(
         return runCatching {
             when (provider.extract.mode.lowercase()) {
                 "stremio_addon" -> runStremioAddon(provider, metadata, season, episode)
+                "archive_org" -> runArchiveOrg(provider, metadata)
                 "json_api" -> runJsonApi(provider, metadata, season, episode)
                 else -> runCssHtml(provider, metadata, season, episode)
             }
         }.getOrElse { t ->
             ProviderResult.Error(provider.id, t.message ?: "Provider execution failed")
         }
+    }
+
+    private fun runArchiveOrg(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+    ): ProviderResult {
+        val base = provider.baseUrl.trimEnd('/').ifBlank { "https://archive.org" }
+        val encodedTitle = URLEncoder.encode(metadata.displayTitle, "UTF-8")
+        val searchUrl = if (provider.search.urlTemplate.isNotBlank()) {
+            renderTemplate(provider.search.urlTemplate, base, metadata, null, null)
+        } else {
+            "$base/advancedsearch.php?q=title:($encodedTitle)+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json"
+        }
+
+        val searchBody = fetchBody(searchUrl, provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge")
+
+        val searchRoot = json.parseToJsonElement(searchBody).jsonObject
+        val docs = searchRoot["response"]?.jsonObject?.get("docs")?.jsonArray
+            ?: return ProviderResult.Empty(provider.id)
+
+        val candidates = mutableListOf<StreamCandidate>()
+        for (docElem in docs.take(3)) {
+            val docObj = runCatching { docElem.jsonObject }.getOrNull() ?: continue
+            val identifier = docObj["identifier"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() } ?: continue
+            val docTitle = docObj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+
+            val filesBody = runCatching { fetchBody("$base/metadata/$identifier/files", provider.headers) }.getOrNull()
+                ?: continue
+            val files = runCatching { json.parseToJsonElement(filesBody).jsonObject["result"]?.jsonArray }.getOrNull()
+                ?: continue
+
+            val videoFiles = files.mapNotNull { fElem ->
+                val fObj = runCatching { fElem.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val fileName = fObj["name"]?.jsonPrimitive?.content?.trim() ?: return@mapNotNull null
+                val lower = fileName.lowercase()
+                if (!lower.endsWith(".mp4") && !lower.endsWith(".m3u8") && !lower.endsWith(".mkv") && !lower.endsWith(".webm")) {
+                    return@mapNotNull null
+                }
+                if (lower.contains(".thumbs/") || lower.contains("preview") || lower.contains("sample")) {
+                    return@mapNotNull null
+                }
+                val height = fObj["height"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                val quality = when {
+                    height >= 2160 -> "4K"
+                    height >= 1080 -> "1080p"
+                    height >= 720 -> "720p"
+                    height >= 480 -> "480p"
+                    lower.endsWith(".m3u8") -> "HLS"
+                    else -> "MP4"
+                }
+                val encodedPath = fileName.split("/").joinToString("/") { seg ->
+                    URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+                }
+                val streamUrl = "$base/download/$identifier/$encodedPath"
+                Triple(height, quality, StreamCandidate(
+                    sourceName = if (docTitle.isNotBlank()) "${provider.name} • ${docTitle.take(36)}" else provider.name,
+                    streamUrl = streamUrl,
+                    qualityLabel = quality,
+                    headers = provider.headers,
+                    isDirectM3u = false,
+                ))
+            }.sortedByDescending { it.first }
+
+            videoFiles.take(2).forEach { candidates.add(it.third) }
+            if (candidates.size >= 4) break
+        }
+
+        val unique = candidates.distinctBy { it.streamUrl }
+        return if (unique.isEmpty()) ProviderResult.Empty(provider.id)
+        else ProviderResult.Success(provider.id, unique)
     }
 
     private fun runStremioAddon(
@@ -174,8 +246,13 @@ class JsonScraperEngine @Inject constructor(
             ?: return ProviderResult.Empty(provider.id)
 
         val base = provider.baseUrl.trimEnd('/').removeSuffix("/manifest.json")
-        val url = if (provider.search.urlTemplate.isNotBlank()) {
-            renderTemplate(provider.search.urlTemplate, base, metadata, season, episode)
+        val template = provider.search.urlTemplate.trim()
+        val useCustomTemplate = template.isNotBlank() &&
+            template.contains("/stream/", ignoreCase = true) &&
+            !template.contains("/catalog/", ignoreCase = true)
+
+        val url = if (useCustomTemplate) {
+            renderTemplate(template, base, metadata, season, episode)
         } else if (metadata.contentType == ContentType.MOVIE) {
             "$base/stream/movie/$imdbId.json"
         } else {
@@ -190,11 +267,15 @@ class JsonScraperEngine @Inject constructor(
         val root = json.parseToJsonElement(body).jsonObject
         val streams = root["streams"]?.jsonArray ?: return ProviderResult.Empty(provider.id)
 
+        var skippedTorrentOnly = 0
         val candidates = streams.mapNotNull { elem ->
             val obj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
             val streamUrl = obj["url"]?.jsonPrimitive?.content?.trim()
                 ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-                ?: return@mapNotNull null
+            if (streamUrl == null) {
+                if (obj["infoHash"] != null) skippedTorrentOnly++
+                return@mapNotNull null
+            }
             val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
             val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
             val labelText = listOf(name, title).filter { it.isNotBlank() }.joinToString(" • ")
@@ -219,8 +300,14 @@ class JsonScraperEngine @Inject constructor(
             )
         }.distinctBy { it.streamUrl }
 
-        return if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
-        else ProviderResult.Success(provider.id, candidates)
+        return when {
+            candidates.isNotEmpty() -> ProviderResult.Success(provider.id, candidates)
+            skippedTorrentOnly > 0 -> ProviderResult.Error(
+                provider.id,
+                "Addon returned $skippedTorrentOnly torrent/infoHash stream(s) only (no direct HTTP URL)",
+            )
+            else -> ProviderResult.Empty(provider.id)
+        }
     }
 
     private fun runJsonApi(
@@ -319,16 +406,40 @@ class JsonScraperEngine @Inject constructor(
         }
 
         val candidates = mutableListOf<StreamCandidate>()
+        val iframeUrlsToInspect = mutableListOf<String>()
         if (provider.extract.streamSelector.isNotBlank()) {
             val detailDoc = Jsoup.parse(targetHtml, provider.baseUrl)
             detailDoc.select(provider.extract.streamSelector).forEach { el ->
                 val url = el.absUrl(provider.extract.streamAttr).ifBlank { el.attr(provider.extract.streamAttr) }
                 if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                    val isIframe = el.tagName().equals("iframe", ignoreCase = true)
+                    if (isIframe && !isLikelyDirectMediaUrl(url)) {
+                        iframeUrlsToInspect.add(url)
+                    } else {
+                        candidates.add(
+                            StreamCandidate(
+                                sourceName = provider.name,
+                                streamUrl = url,
+                                qualityLabel = inferQualityLabel("${el.text()} $url"),
+                                headers = provider.headers,
+                                isDirectM3u = false,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        val fallbackRegex = provider.extract.regexFallback?.takeIf { it.isNotBlank() }?.let { Regex(it) }
+        if (candidates.isEmpty() && fallbackRegex != null) {
+            fallbackRegex.findAll(targetHtml).take(6).forEach { match ->
+                val matchedUrl = match.groupValues.getOrNull(1)?.takeIf { it.startsWith("http", true) } ?: match.value
+                if (isLikelyDirectMediaUrl(matchedUrl)) {
                     candidates.add(
                         StreamCandidate(
                             sourceName = provider.name,
-                            streamUrl = url,
-                            qualityLabel = inferQualityLabel("${el.text()} $url"),
+                            streamUrl = matchedUrl,
+                            qualityLabel = inferQualityLabel(matchedUrl),
                             headers = provider.headers,
                             isDirectM3u = false,
                         ),
@@ -337,23 +448,67 @@ class JsonScraperEngine @Inject constructor(
             }
         }
 
-        if (candidates.isEmpty() && !provider.extract.regexFallback.isNullOrBlank()) {
-            val regex = Regex(provider.extract.regexFallback!!)
-            regex.findAll(targetHtml).take(6).forEach { match ->
-                candidates.add(
-                    StreamCandidate(
-                        sourceName = provider.name,
-                        streamUrl = match.value,
-                        qualityLabel = inferQualityLabel(match.value),
-                        headers = provider.headers,
-                        isDirectM3u = false,
-                    ),
-                )
+        // If the page only exposed an <iframe> embed, inspect it cleanly (never feed raw HTML to ExoPlayer)
+        if (candidates.isEmpty() && iframeUrlsToInspect.isNotEmpty()) {
+            val mediaRegex = fallbackRegex ?: DIRECT_MEDIA_REGEX
+            for (iframeUrl in iframeUrlsToInspect.distinct().take(2)) {
+                val iframeHeaders = provider.headers + ("Referer" to provider.baseUrl)
+                val iframeHtml = runCatching { fetchBody(iframeUrl, iframeHeaders) }.getOrNull() ?: continue
+                val iframeDoc = Jsoup.parse(iframeHtml, iframeUrl)
+                iframeDoc.select("video source[src], video[src]").forEach { el ->
+                    val src = el.absUrl("src").ifBlank { el.attr("src") }
+                    if (src.startsWith("http://", true) || src.startsWith("https://", true)) {
+                        candidates.add(
+                            StreamCandidate(
+                                sourceName = provider.name,
+                                streamUrl = src,
+                                qualityLabel = inferQualityLabel(src),
+                                headers = iframeHeaders,
+                                isDirectM3u = false,
+                            ),
+                        )
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    mediaRegex.findAll(iframeHtml).take(4).forEach { match ->
+                        val matchedUrl = match.groupValues.getOrNull(1)?.takeIf { it.startsWith("http", true) } ?: match.value
+                        if (isLikelyDirectMediaUrl(matchedUrl)) {
+                            candidates.add(
+                                StreamCandidate(
+                                    sourceName = provider.name,
+                                    streamUrl = matchedUrl,
+                                    qualityLabel = inferQualityLabel(matchedUrl),
+                                    headers = iframeHeaders,
+                                    isDirectM3u = false,
+                                ),
+                            )
+                        }
+                    }
+                }
+                if (candidates.isNotEmpty()) break
             }
         }
 
-        return if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
-        else ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
+        return when {
+            candidates.isNotEmpty() -> ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
+            iframeUrlsToInspect.isNotEmpty() -> ProviderResult.Error(
+                provider.id,
+                "Embed iframe only (no direct MP4/HLS stream for ExoPlayer)",
+            )
+            else -> ProviderResult.Empty(provider.id)
+        }
+    }
+
+    internal fun isLikelyDirectMediaUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains(".m3u8") ||
+            lower.contains(".mp4") ||
+            lower.contains(".mkv") ||
+            lower.contains(".webm") ||
+            lower.contains(".mpd") ||
+            lower.contains(".ts") ||
+            lower.contains("/hls/") ||
+            lower.contains("master.txt")
     }
 
     private fun traverseJsonPath(root: JsonElement, dotPath: String): JsonElement? {
@@ -397,8 +552,9 @@ class JsonScraperEngine @Inject constructor(
     }
 
     companion object {
-        private const val PROVIDER_TIMEOUT_MS = 7_500L
+        private const val PROVIDER_TIMEOUT_MS = 10_000L
         private const val MAX_CONCURRENT_PROVIDERS = 4
+        private val DIRECT_MEDIA_REGEX = Regex("""https?://[^"'\s<>\\]+(?:\.m3u8|\.mp4|\.mkv|\.webm|\.mpd)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
     }
 }
 
@@ -478,17 +634,14 @@ class ScraperRepository @Inject constructor(
             id = "archive_public_domain",
             name = "Archive.org (Public Domain)",
             enabled = true,
-            priority = 10,
+            priority = 1,
             supports = listOf("movie", "series"),
             baseUrl = "https://archive.org",
             search = ScraperSearchConfig(
                 urlTemplate = "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json",
             ),
             extract = ScraperExtractConfig(
-                mode = "json_api",
-                streamSelector = "response.docs",
-                streamAttr = "identifier",
-                regexFallback = "https?://archive\\.org/download/[^\"\\s]+\\.mp4",
+                mode = "archive_org",
             ),
         )
         return importProvidersJson(json.encodeToString(listOf(demo)))
