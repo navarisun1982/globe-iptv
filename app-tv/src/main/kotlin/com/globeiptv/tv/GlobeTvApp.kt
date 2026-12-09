@@ -1,13 +1,12 @@
 package com.globeiptv.tv
 
-import android.annotation.SuppressLint
 import android.app.Application
 import android.net.Uri
 import android.os.Bundle
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -48,7 +47,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavType
@@ -1141,7 +1143,6 @@ private fun TvCastingRow(members: List<CastMember>) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvTrailerScreen(
@@ -1149,49 +1150,13 @@ private fun TvTrailerScreen(
     title: String,
     onClose: () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = false
-                    }
-                    if (youtubeId.isNotBlank()) {
-                        val embedHtml = """
-                            <!DOCTYPE html>
-                            <html>
-                            <head>
-                              <style>
-                                html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
-                                iframe { width:100%; height:100%; border:0; }
-                              </style>
-                            </head>
-                            <body>
-                              <iframe src="https://www.youtube-nocookie.com/embed/$youtubeId?autoplay=1&rel=0&playsinline=1&modestbranding=1"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                                allowfullscreen></iframe>
-                            </body>
-                            </html>
-                        """.trimIndent()
-                        loadDataWithBaseURL("https://www.youtube-nocookie.com", embedHtml, "text/html", "UTF-8", null)
-                    } else {
-                        val q = Uri.encode("$title official trailer".trim())
-                        loadUrl("https://m.youtube.com/results?search_query=$q")
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(GlobeColors.NearBlack.copy(alpha = 0.78f))
+                .background(GlobeColors.SurfaceContainerLow)
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -1212,6 +1177,48 @@ private fun TvTrailerScreen(
                 ),
             ) {
                 Text("Close Trailer", fontWeight = FontWeight.Bold)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (youtubeId.isBlank()) {
+                Text("No trailer available for this title yet.", color = GlobeColors.OnSurfaceVariant, fontSize = 18.sp)
+            } else {
+                var playerViewRef by remember { mutableStateOf<YouTubePlayerView?>(null) }
+                DisposableEffect(lifecycleOwner) {
+                    onDispose {
+                        playerViewRef?.let { view ->
+                            lifecycleOwner.lifecycle.removeObserver(view)
+                            view.release()
+                        }
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        YouTubePlayerView(ctx).apply {
+                            enableAutomaticInitialization = false
+                            lifecycleOwner.lifecycle.addObserver(this)
+                            val options = IFramePlayerOptions.Builder(ctx)
+                                .controls(1)
+                                .rel(0)
+                                .build()
+                            initialize(
+                                object : AbstractYouTubePlayerListener() {
+                                    override fun onReady(youTubePlayer: YouTubePlayer) {
+                                        youTubePlayer.loadVideo(youtubeId, 0f)
+                                    }
+                                },
+                                options,
+                            )
+                            playerViewRef = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
         }
     }

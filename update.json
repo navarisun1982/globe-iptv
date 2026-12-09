@@ -1,10 +1,10 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.0/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.0/app-tv-universal-debug.apk",
-  "changelogEn": "v1.1.0: Mobile Burger Menu & Full-Bleed Hero UI, Android TV compact Icons-Only rail with all categories (Movies, TV Series, K-Drama, Kids, Live TV), and In-App YouTube Trailer player!",
-  "changelogAr": "الإصدار 1.1.0: قائمة برجر جانبية وواجهة هيرو سينمائية للموبايل، قائمة أيقونات مدمجة للتلفزيون تضم كل الأقسام (أفلام، مسلسلات، دراما كورية، أطفال، بث مباشر)، وتشغيل التريلر مباشرة داخل التطبيق بدون الخروج ليوتيوب!",
+  "versionCode": 3,
+  "versionName": "1.1.1",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.1/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.1.1/app-tv-universal-debug.apk",
+  "changelogEn": "v1.1.1: Native In-App YouTube Trailer Player (android-youtube-player 13.1.0, fixes YouTube Error 153) + automatic trailer lookup for all Movies, TV Series, K-Dramas, and Kids titles.",
+  "changelogAr": "الإصدار 1.1.1: إصلاح تشغيل تريلر يوتيوب داخل التطبيق باستخدام مشغّل android-youtube-player 13.1.0 الأصلي مع جلب تلقائي لمعرّف التريلر لكل الأفلام والمسلسلات والدراما الكورية والأطفال.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

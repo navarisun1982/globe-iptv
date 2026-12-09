@@ -292,6 +292,30 @@ class ImdbCinemetaClient @Inject constructor(
             }.distinctBy { it.imdbId }.take(10)
         }.getOrDefault(emptyList())
     }
+
+    /**
+     * Fallback YouTube trailer videoId resolver when Cinemeta doesn't supply a trailer ID.
+     */
+    suspend fun searchYoutubeTrailerId(title: String, year: Int?): String? = withContext(Dispatchers.IO) {
+        val query = listOfNotNull(title.trim().takeIf { it.isNotBlank() }, year?.toString(), "official trailer")
+            .joinToString(" ")
+        if (query.isBlank()) return@withContext null
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "https://www.youtube.com/results?search_query=$encoded"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+        runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val html = resp.body?.string().orEmpty()
+                Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(html)?.groupValues?.getOrNull(1)
+            }
+        }.getOrNull()
+    }
 }
 
 /**

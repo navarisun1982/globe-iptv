@@ -78,6 +78,11 @@ class MetadataRepository @Inject constructor(
                 val tvmaze = tvMazeDef.await()
                 val wiki = wikiDef.await()
                 val tvMazeCast = tvmaze?.tvmazeId?.let { tvMazeClient.fetchShowCast(it) }.orEmpty()
+                val resolvedTrailerId = imdb?.trailerYoutubeId?.takeIf { it.isNotBlank() }
+                    ?: imdbCinemetaClient.searchYoutubeTrailerId(
+                        title = imdb?.displayTitle ?: tvmaze?.displayTitle ?: displayTitle,
+                        year = imdb?.year ?: tvmaze?.year ?: year,
+                    )
 
                 val base = imdb ?: tvmaze ?: wiki ?: return@async null
                 val combinedCastMembers = buildList {
@@ -114,7 +119,7 @@ class MetadataRepository @Inject constructor(
                     writers = imdb?.writers.orEmpty(),
                     runtime = imdb?.runtime,
                     awards = imdb?.awards,
-                    trailerYoutubeId = imdb?.trailerYoutubeId,
+                    trailerYoutubeId = resolvedTrailerId,
                     synopsisAr = wiki?.synopsisAr,
                     synopsisEn = imdb?.synopsisEn ?: tvmaze?.synopsisEn ?: wiki?.synopsisEn,
                     imdbId = imdb?.imdbId ?: tvmaze?.imdbId ?: knownImdbId,
