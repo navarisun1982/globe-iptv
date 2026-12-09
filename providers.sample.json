@@ -1,0 +1,58 @@
+[
+  {
+    "id": "stremio_addon_example",
+    "name": "My Stremio Addon",
+    "enabled": true,
+    "priority": 10,
+    "supports": ["movie", "series"],
+    "baseUrl": "https://your-stremio-addon.example.com",
+    "headers": {},
+    "search": {
+      "urlTemplate": ""
+    },
+    "extract": {
+      "mode": "stremio_addon"
+    }
+  },
+  {
+    "id": "json_api_example",
+    "name": "Custom JSON API Source",
+    "enabled": true,
+    "priority": 20,
+    "supports": ["movie", "series"],
+    "baseUrl": "https://api.example.com",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "search": {
+      "urlTemplate": "{baseUrl}/v1/streams?imdb={imdbId}&s={season}&e={episode}"
+    },
+    "extract": {
+      "mode": "json_api",
+      "streamSelector": "data.streams",
+      "streamAttr": "url"
+    }
+  },
+  {
+    "id": "html_css_example",
+    "name": "Custom HTML CSS Source",
+    "enabled": false,
+    "priority": 30,
+    "supports": ["movie", "series"],
+    "baseUrl": "https://watch.example.com",
+    "headers": {
+      "Referer": "https://watch.example.com/"
+    },
+    "search": {
+      "urlTemplate": "{baseUrl}/search?q={titleEncoded}&y={year}",
+      "resultSelector": ".movie-card a",
+      "hrefAttr": "href"
+    },
+    "extract": {
+      "mode": "css",
+      "streamSelector": "video source",
+      "streamAttr": "src",
+      "regexFallback": "https?://[^\"'\\s]+\\.m3u8"
+    }
+  }
+]

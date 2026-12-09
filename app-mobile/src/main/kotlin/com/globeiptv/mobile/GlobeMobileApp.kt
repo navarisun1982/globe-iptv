@@ -36,11 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
@@ -50,7 +52,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -140,6 +141,7 @@ import com.globeiptv.core.designsystem.GlobeMetrics
 import com.globeiptv.core.designsystem.LtrTemporalBox
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
+import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.updater.AppPlatform
@@ -1299,6 +1301,47 @@ private fun MobileDetailScreen(
                 Text("Awards: $awards", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
+        // Season / Episode Picker for Series & K-Drama before scraping
+        val isSeries = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
+            state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
+        if (isSeries) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Season", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = { viewModel.selectSeason(state.selectedSeason - 1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) { Text("-", color = GlobeColors.OnSurface) }
+                            Text("S${state.selectedSeason}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            OutlinedButton(
+                                onClick = { viewModel.selectSeason(state.selectedSeason + 1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) { Text("+", color = GlobeColors.OnSurface) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Ep", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) { Text("-", color = GlobeColors.OnSurface) }
+                            Text("E${state.selectedEpisode}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            OutlinedButton(
+                                onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            ) { Text("+", color = GlobeColors.OnSurface) }
+                        }
+                    }
+                }
+            }
+        }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val entry = state.entry
@@ -1332,17 +1375,6 @@ private fun MobileDetailScreen(
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
                         Text("Trailer")
-                    }
-                }
-                item {
-                    Button(
-                        onClick = { viewModel.resolveScraperSources() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GlobeColors.SurfaceContainerHigh,
-                            contentColor = GlobeColors.OnSurface,
-                        ),
-                    ) {
-                        Text(if (state.isResolvingScrapers) "Searching..." else "JSON Sources")
                     }
                 }
                 item {
@@ -1413,8 +1445,24 @@ private fun MobileDetailScreen(
                     },
             ) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(candidate.sourceName, color = GlobeColors.ElectricCyan, fontWeight = FontWeight.SemiBold)
-                    Text(candidate.streamUrl, maxLines = 1, overflow = TextOverflow.Ellipsis, color = GlobeColors.OnSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(candidate.sourceName, color = GlobeColors.ElectricCyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = candidate.qualityLabel,
+                            color = Color(0xFF0A0A0F),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(GlobeColors.ElectricCyan)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(candidate.streamUrl, maxLines = 1, overflow = TextOverflow.Ellipsis, color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                 }
             }
         }
@@ -1663,7 +1711,7 @@ private fun MobilePlayerScreen(
                                 runCatching { context.startActivity(Intent.createChooser(intent, "Open in External Player")) }
                             }
                         }) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = "External Player", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "External Player", tint = Color.White)
                         }
                         IconButton(onClick = { isLocked = true }) {
                             Icon(Icons.Default.LockOpen, contentDescription = "Lock", tint = Color.White)
@@ -2030,11 +2078,13 @@ private fun MobileSettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
+    val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
     var omdbKey by remember(settings.optionalOmdbApiKey) { mutableStateOf(settings.optionalOmdbApiKey) }
     var userNameInput by remember(settings.signedInUserName) { mutableStateOf(settings.signedInUserName) }
+    var providersUrl by remember { mutableStateOf("") }
     var providersJson by remember { mutableStateOf("") }
 
     val aspectLabel = when (settings.preferredAspectMode) {
@@ -2286,10 +2336,33 @@ private fun MobileSettingsScreen(
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("JSON Scraper (providers.json)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("JSON Scraper Manager (Stremio / JSON API / CSS)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                     Text("${providers.size} provider(s) configured", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(value = providersJson, onValueChange = { providersJson = it }, label = { Text("Paste providers.json array") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = providersUrl,
+                        onValueChange = { providersUrl = it },
+                        label = { Text("Import providers.json from URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (providersUrl.isNotBlank()) {
+                                    viewModel.importProvidersFromUrl(providersUrl)
+                                    providersUrl = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                        ) {
+                            Text("Import URL", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(onClick = viewModel::installPublicDomainDemo) {
+                            Text("Add Free Demo", color = GlobeColors.ElectricCyan)
+                        }
+                    }
+                    OutlinedTextField(value = providersJson, onValueChange = { providersJson = it }, label = { Text("Or paste providers.json array") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = {
                             if (providersJson.isNotBlank()) {
@@ -2299,7 +2372,37 @@ private fun MobileSettingsScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
                     ) {
-                        Text("Import providers.json")
+                        Text("Import Pasted JSON")
+                    }
+                    // Configured Providers List with ON/OFF, Test, Delete
+                    providers.forEach { p ->
+                        HorizontalDivider(color = GlobeColors.OutlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+                                Text("Mode: ${p.extract.mode} • ${p.baseUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                testResults[p.id]?.let { res ->
+                                    Text(res, color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { viewModel.testProvider(p) }) {
+                                    Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                }
+                                Switch(
+                                    checked = p.enabled,
+                                    onCheckedChange = { viewModel.toggleProviderEnabled(p.id, it) },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = GlobeColors.OnPrimary, checkedTrackColor = GlobeColors.ElectricCyan),
+                                )
+                                IconButton(onClick = { viewModel.deleteProvider(p.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = GlobeColors.Error)
+                                }
+                            }
+                        }
                     }
                 }
             }

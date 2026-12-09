@@ -7,6 +7,7 @@ import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.AppSettings
 import com.globeiptv.core.model.DefaultPlayerOption
+import com.globeiptv.core.model.ProviderResult
 import com.globeiptv.core.model.ScraperProviderConfig
 import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
@@ -145,6 +146,9 @@ class SettingsViewModel @Inject constructor(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _providerTestResults = MutableStateFlow<Map<String, String>>(emptyMap())
+    val providerTestResults: StateFlow<Map<String, String>> = _providerTestResults.asStateFlow()
+
     val isPinConfigured: Boolean
         get() = adultPinManager.isPinConfigured()
 
@@ -252,6 +256,49 @@ class SettingsViewModel @Inject constructor(
             } else {
                 "Invalid or empty providers.json"
             }
+        }
+    }
+
+    fun importProvidersFromUrl(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _statusMessage.value = "Fetching providers.json..."
+            scraperRepository.importProvidersFromUrl(url)
+                .onSuccess { count -> _statusMessage.value = "Imported $count provider(s) from URL" }
+                .onFailure { err -> _statusMessage.value = "Import failed: ${err.message}" }
+        }
+    }
+
+    fun installPublicDomainDemo() {
+        viewModelScope.launch {
+            val count = scraperRepository.installPublicDomainDemoProvider()
+            _statusMessage.value = if (count > 0) "Installed Public-Domain demo provider" else "Failed to install demo"
+        }
+    }
+
+    fun toggleProviderEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch { scraperRepository.setEnabled(id, enabled) }
+    }
+
+    fun deleteProvider(id: String) {
+        viewModelScope.launch {
+            scraperRepository.deleteProvider(id)
+            _providerTestResults.value = _providerTestResults.value - id
+            _statusMessage.value = "Provider removed"
+        }
+    }
+
+    fun testProvider(provider: ScraperProviderConfig) {
+        viewModelScope.launch {
+            _providerTestResults.value = _providerTestResults.value + (provider.id to "Testing...")
+            val result = scraperRepository.testProvider(provider)
+            val label = when (result) {
+                is ProviderResult.Success -> "✓ OK (${result.candidates.size} stream(s))"
+                is ProviderResult.Empty -> "No match on test title"
+                is ProviderResult.Blocked -> "Blocked (${result.reason})"
+                is ProviderResult.Error -> "Error: ${result.message}"
+            }
+            _providerTestResults.value = _providerTestResults.value + (provider.id to label)
         }
     }
 

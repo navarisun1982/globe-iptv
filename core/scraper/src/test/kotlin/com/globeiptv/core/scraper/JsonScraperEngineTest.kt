@@ -95,4 +95,94 @@ class JsonScraperEngineTest {
         val results = engine.resolveStreams(listOf(provider), meta)
         assertTrue(results.first() is ProviderResult.Blocked)
     }
+
+    @Test
+    fun resolvesStremioAddonJsonStreamsWithQualityAndHeaders() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "streams": [
+                    {
+                      "name": "OpenCDN 1080p",
+                      "title": "Dune (2021) 1080p HLS",
+                      "url": "https://cdn.example/dune_1080p.m3u8",
+                      "behaviorHints": {
+                        "proxyHeaders": {
+                          "request": { "Referer": "https://cdn.example/" }
+                        }
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "stremio_test",
+            name = "OpenAddon",
+            baseUrl = server.url("/").toString(),
+            search = ScraperSearchConfig(urlTemplate = ""),
+            extract = ScraperExtractConfig(mode = "stremio_addon"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "dune|2021|MOVIE",
+            normalizedTitle = "dune",
+            year = 2021,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Dune",
+            imdbId = "tt1160419",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta)
+        val success = results.first() as ProviderResult.Success
+        assertEquals(1, success.candidates.size)
+        val candidate = success.candidates.first()
+        assertEquals("https://cdn.example/dune_1080p.m3u8", candidate.streamUrl)
+        assertEquals("1080p", candidate.qualityLabel)
+        assertEquals("https://cdn.example/", candidate.headers["Referer"])
+    }
+
+    @Test
+    fun resolvesGenericJsonApiWithDotPath() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "data": {
+                    "sources": [
+                      { "title": "Server 1", "quality": "4K", "file": "https://cdn.example/s01e02_4k.mp4" }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "json_api_test",
+            name = "MyAPI",
+            baseUrl = server.url("/").toString(),
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/streams?imdb={imdbId}&s={season}&e={episode}"),
+            extract = ScraperExtractConfig(
+                mode = "json_api",
+                streamSelector = "data.sources",
+                streamAttr = "file",
+            ),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "squid|2021|SERIES_EPISODE",
+            normalizedTitle = "squid game",
+            year = 2021,
+            contentType = ContentType.SERIES_EPISODE,
+            displayTitle = "Squid Game",
+            imdbId = "tt10919420",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta, season = 1, episode = 2)
+        val success = results.first() as ProviderResult.Success
+        assertEquals("https://cdn.example/s01e02_4k.mp4", success.candidates.first().streamUrl)
+        assertEquals("4K", success.candidates.first().qualityLabel)
+    }
 }

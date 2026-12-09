@@ -106,6 +106,7 @@ import com.globeiptv.core.designsystem.GlobeMetrics
 import com.globeiptv.core.designsystem.LtrTemporalBox
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
+import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.pairing.QrCodeGenerator
@@ -1067,6 +1068,22 @@ private fun TvDetailScreen(
                         Text(attr, color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                     }
                     Spacer(Modifier.height(8.dp))
+                    val isSeries = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
+                        state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
+                    if (isSeries) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Season:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                            Button(onClick = { viewModel.selectSeason(state.selectedSeason - 1) }) { Text("-") }
+                            Text("S${state.selectedSeason}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            Button(onClick = { viewModel.selectSeason(state.selectedSeason + 1) }) { Text("+") }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Ep:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                            Button(onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) }) { Text("-") }
+                            Text("E${state.selectedEpisode}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            Button(onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) }) { Text("+") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val entry = state.entry
                         val firstStream = state.streamCandidates.firstOrNull()
@@ -1102,11 +1119,6 @@ private fun TvDetailScreen(
                                 ),
                             ) {
                                 Text("▶ Watch Trailer", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        item {
-                            Button(onClick = { viewModel.resolveScraperSources() }) {
-                                Text(if (state.isResolvingScrapers) "Searching JSON..." else "JSON Sources")
                             }
                         }
                         item {
@@ -1180,7 +1192,7 @@ private fun TvDetailScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("${candidate.sourceName}  —  ${candidate.streamUrl}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("[${candidate.qualityLabel}]  ${candidate.sourceName}  —  ${candidate.streamUrl}", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1666,6 +1678,7 @@ private fun TvSettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
+    val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
@@ -1769,6 +1782,53 @@ private fun TvSettingsScreen(
                     }
                     Button(onClick = viewModel::cycleSubtitleColor) {
                         Text("Sub Color: ${settings.subtitleColor.label}")
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlobeColors.SurfaceContainer)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("JSON SCRAPER MANAGER (${providers.size})", fontSize = 16.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
+                Text("Send providers.json from your phone via Playlists & QR, or add the free Public-Domain demo below.", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = viewModel::installPublicDomainDemo) {
+                        Text("Add Free Public-Domain Demo")
+                    }
+                    Button(onClick = onOpenPlaylists) {
+                        Text("Import via Phone QR Code")
+                    }
+                }
+                providers.forEach { p ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlobeColors.SurfaceContainerHigh)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${p.name} (${p.extract.mode})", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                            testResults[p.id]?.let { res ->
+                                Text(res, color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { viewModel.testProvider(p) }) { Text("Test") }
+                            Button(onClick = { viewModel.toggleProviderEnabled(p.id, !p.enabled) }) {
+                                Text(if (p.enabled) "ON" else "OFF")
+                            }
+                            Button(onClick = { viewModel.deleteProvider(p.id) }) { Text("Delete") }
+                        }
                     }
                 }
             }

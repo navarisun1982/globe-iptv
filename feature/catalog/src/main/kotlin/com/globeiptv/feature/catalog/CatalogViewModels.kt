@@ -311,6 +311,8 @@ data class DetailUiState(
     val metadata: MetadataRecord? = null,
     val franchiseItems: List<DiscoveryItem> = emptyList(),
     val similarItems: List<DiscoveryItem> = emptyList(),
+    val selectedSeason: Int = 1,
+    val selectedEpisode: Int = 1,
     val isFavorite: Boolean = false,
     val isWatched: Boolean = false,
     val isLoadingMetadata: Boolean = false,
@@ -502,6 +504,8 @@ class DetailViewModel @Inject constructor(
                 similarItems = similar,
                 isLoadingMetadata = false,
             )
+            // Silently check enabled providers configured in Settings (no button needed on Detail screen)
+            resolveScraperSources()
         }
     }
 
@@ -582,11 +586,24 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    fun selectSeason(season: Int) {
+        _uiState.value = _uiState.value.copy(selectedSeason = season.coerceAtLeast(1))
+        resolveScraperSources()
+    }
+
+    fun selectEpisode(episode: Int) {
+        _uiState.value = _uiState.value.copy(selectedEpisode = episode.coerceAtLeast(1))
+        resolveScraperSources()
+    }
+
     fun resolveScraperSources(season: Int? = null, episode: Int? = null) {
         val current = _uiState.value
         val entry = current.entry
         val disc = current.discoveryItem
         if (entry == null && disc == null) return
+
+        val effectiveSeason = season ?: entry?.season ?: current.selectedSeason
+        val effectiveEpisode = episode ?: entry?.episode ?: current.selectedEpisode
 
         val meta = current.metadata ?: run {
             val title = entry?.title ?: disc?.title.orEmpty()
@@ -606,12 +623,12 @@ class DetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isResolvingScrapers = true)
-            val results = scraperRepository.resolveForMetadata(meta, season ?: entry?.season, episode ?: entry?.episode)
+            val results = scraperRepository.resolveForMetadata(meta, effectiveSeason, effectiveEpisode)
             val addedStreams = mutableListOf<StreamCandidate>()
             val notes = mutableListOf<String>()
 
             if (results.isEmpty()) {
-                notes.add("No providers.json configured yet — import one in Settings or Playlists.")
+                // No providers configured in Settings; stay silent on the Detail screen
             } else {
                 results.forEach { res ->
                     when (res) {

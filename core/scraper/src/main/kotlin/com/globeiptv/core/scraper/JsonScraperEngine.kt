@@ -5,7 +5,9 @@ import com.globeiptv.core.database.ScraperProviderEntity
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
+import com.globeiptv.core.model.ScraperExtractConfig
 import com.globeiptv.core.model.ScraperProviderConfig
+import com.globeiptv.core.model.ScraperSearchConfig
 import com.globeiptv.core.model.StreamCandidate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +21,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -27,9 +35,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Declarative JSON-driven metadata-to-stream scraper engine.
- * Consumes normalized MetadataRecord fields (title, year, imdbId, tmdbId, tvmazeId, season, episode)
- * and executes user-configured JSON provider templates with strict timeouts and fail-clean block detection.
+ * Declarative JSON-driven metadata-to-stream scraper engine (v2).
+ * Supports 3 open provider modes inside `providers.json`:
+ * 1. `stremio_addon` — Standard Stremio Addon HTTP JSON (`/stream/movie/{imdbId}.json` & `/stream/series/{imdbId}:{season}:{episode}.json`)
+ * 2. `json_api`      — Generic REST JSON APIs using dot-path extraction (e.g. `streams`, `data.sources`)
+ * 3. `css`           — 1-step or 2-step HTML scraping via Jsoup CSS selectors + regex fallback
+ *
+ * Always enforces strict timeouts, bounded concurrency, and fail-clean anti-bot / CAPTCHA reporting.
  */
 @Singleton
 class JsonScraperEngine @Inject constructor(
@@ -85,86 +97,247 @@ class JsonScraperEngine @Inject constructor(
             .replace("{imdbId}", metadata.imdbId.orEmpty())
             .replace("{tmdbId}", metadata.tmdbId.orEmpty())
             .replace("{tvmazeId}", metadata.tvmazeId.orEmpty())
-            .replace("{season}", season?.toString().orEmpty())
-            .replace("{episode}", episode?.toString().orEmpty())
-            .replace("{seasonPadded}", season?.toString()?.padStart(2, '0').orEmpty())
-            .replace("{episodePadded}", episode?.toString()?.padStart(2, '0').orEmpty())
+            .replace("{season}", (season ?: 1).toString())
+            .replace("{episode}", (episode ?: 1).toString())
+            .replace("{seasonPadded}", (season ?: 1).toString().padStart(2, '0'))
+            .replace("{episodePadded}", (episode ?: 1).toString().padStart(2, '0'))
     }
 
-    private fun runSingleProvider(
+    internal fun runSingleProvider(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
         season: Int?,
         episode: Int?,
     ): ProviderResult {
         return runCatching {
-            val searchUrl = renderTemplate(
-                provider.search.urlTemplate,
-                provider.baseUrl,
-                metadata,
-                season,
-                episode,
-            )
-            val searchHtml = fetchHtml(searchUrl, provider.headers)
-                ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge detected")
-
-            // Optional 2-step search -> detail page extraction
-            val targetHtml = if (provider.search.resultSelector.isNotBlank()) {
-                val doc = Jsoup.parse(searchHtml, provider.baseUrl)
-                val firstHref = doc.selectFirst(provider.search.resultSelector)
-                    ?.absUrl(provider.search.hrefAttr)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: return ProviderResult.Empty(provider.id)
-                fetchHtml(firstHref, provider.headers)
-                    ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on detail page")
-            } else {
-                searchHtml
+            when (provider.extract.mode.lowercase()) {
+                "stremio_addon" -> runStremioAddon(provider, metadata, season, episode)
+                "json_api" -> runJsonApi(provider, metadata, season, episode)
+                else -> runCssHtml(provider, metadata, season, episode)
             }
+        }.getOrElse { t ->
+            ProviderResult.Error(provider.id, t.message ?: "Provider execution failed")
+        }
+    }
 
-            val candidates = mutableListOf<StreamCandidate>()
-            if (provider.extract.streamSelector.isNotBlank()) {
-                val detailDoc = Jsoup.parse(targetHtml, provider.baseUrl)
-                detailDoc.select(provider.extract.streamSelector).forEach { el ->
-                    val url = el.absUrl(provider.extract.streamAttr).ifBlank { el.attr(provider.extract.streamAttr) }
-                    if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-                        candidates.add(
-                            StreamCandidate(
-                                sourceName = provider.name,
-                                streamUrl = url,
-                                headers = provider.headers,
-                                isDirectM3u = false,
-                            ),
-                        )
+    private fun runStremioAddon(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult {
+        val imdbId = metadata.imdbId?.takeIf { it.startsWith("tt") }
+            ?: return ProviderResult.Empty(provider.id)
+
+        val base = provider.baseUrl.trimEnd('/').removeSuffix("/manifest.json")
+        val url = if (provider.search.urlTemplate.isNotBlank()) {
+            renderTemplate(provider.search.urlTemplate, base, metadata, season, episode)
+        } else if (metadata.contentType == ContentType.MOVIE) {
+            "$base/stream/movie/$imdbId.json"
+        } else {
+            val s = season ?: 1
+            val e = episode ?: 1
+            "$base/stream/series/$imdbId:$s:$e.json"
+        }
+
+        val body = fetchBody(url, provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge")
+
+        val root = json.parseToJsonElement(body).jsonObject
+        val streams = root["streams"]?.jsonArray ?: return ProviderResult.Empty(provider.id)
+
+        val candidates = streams.mapNotNull { elem ->
+            val obj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val streamUrl = obj["url"]?.jsonPrimitive?.content?.trim()
+                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val labelText = listOf(name, title).filter { it.isNotBlank() }.joinToString(" • ")
+            val quality = inferQualityLabel("$labelText $streamUrl")
+
+            val reqHeaders = buildMap {
+                putAll(provider.headers)
+                obj["behaviorHints"]?.jsonObject
+                    ?.get("proxyHeaders")?.jsonObject
+                    ?.get("request")?.jsonObject
+                    ?.forEach { (k, v) ->
+                        runCatching { put(k, v.jsonPrimitive.content) }
                     }
-                }
             }
 
-            if (candidates.isEmpty() && !provider.extract.regexFallback.isNullOrBlank()) {
-                val regex = Regex(provider.extract.regexFallback!!)
-                regex.findAll(targetHtml).take(5).forEach { match ->
+            StreamCandidate(
+                sourceName = if (labelText.isNotBlank()) "${provider.name} ($labelText)" else provider.name,
+                streamUrl = streamUrl,
+                qualityLabel = quality,
+                headers = reqHeaders,
+                isDirectM3u = false,
+            )
+        }.distinctBy { it.streamUrl }
+
+        return if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
+        else ProviderResult.Success(provider.id, candidates)
+    }
+
+    private fun runJsonApi(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult {
+        val url = renderTemplate(provider.search.urlTemplate, provider.baseUrl, metadata, season, episode)
+        val body = fetchBody(url, provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge")
+
+        val root = json.parseToJsonElement(body)
+        val targetElement = if (provider.extract.streamSelector.isBlank()) {
+            root
+        } else {
+            traverseJsonPath(root, provider.extract.streamSelector)
+        } ?: return ProviderResult.Empty(provider.id)
+
+        val urlField = provider.extract.streamAttr.ifBlank { "url" }
+        val candidates = mutableListOf<StreamCandidate>()
+
+        fun extractFromObject(obj: JsonObject) {
+            val streamUrl = obj[urlField]?.jsonPrimitive?.content?.trim() ?: return
+            if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) return
+            val titleHint = obj["title"]?.jsonPrimitive?.content
+                ?: obj["name"]?.jsonPrimitive?.content
+                ?: obj["label"]?.jsonPrimitive?.content
+                ?: ""
+            val qualityHint = obj["quality"]?.jsonPrimitive?.content ?: ""
+            val quality = qualityHint.ifBlank { inferQualityLabel("$titleHint $streamUrl") }
+            candidates.add(
+                StreamCandidate(
+                    sourceName = if (titleHint.isNotBlank()) "${provider.name} • $titleHint" else provider.name,
+                    streamUrl = streamUrl,
+                    qualityLabel = quality,
+                    headers = provider.headers,
+                    isDirectM3u = false,
+                ),
+            )
+        }
+
+        when (targetElement) {
+            is JsonArray -> targetElement.forEach { elem ->
+                runCatching { elem.jsonObject }.getOrNull()?.let(::extractFromObject)
+            }
+            is JsonObject -> extractFromObject(targetElement)
+            else -> Unit
+        }
+
+        if (candidates.isEmpty() && !provider.extract.regexFallback.isNullOrBlank()) {
+            val regex = Regex(provider.extract.regexFallback!!)
+            regex.findAll(body).take(6).forEach { match ->
+                candidates.add(
+                    StreamCandidate(
+                        sourceName = provider.name,
+                        streamUrl = match.value,
+                        qualityLabel = inferQualityLabel(match.value),
+                        headers = provider.headers,
+                        isDirectM3u = false,
+                    ),
+                )
+            }
+        }
+
+        return if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
+        else ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
+    }
+
+    private fun runCssHtml(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult {
+        val searchUrl = renderTemplate(
+            provider.search.urlTemplate,
+            provider.baseUrl,
+            metadata,
+            season,
+            episode,
+        )
+        val searchHtml = fetchBody(searchUrl, provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge detected")
+
+        val targetHtml = if (provider.search.resultSelector.isNotBlank()) {
+            val doc = Jsoup.parse(searchHtml, provider.baseUrl)
+            val firstHref = doc.selectFirst(provider.search.resultSelector)
+                ?.absUrl(provider.search.hrefAttr)
+                ?.takeIf { it.isNotBlank() }
+                ?: return ProviderResult.Empty(provider.id)
+            fetchBody(firstHref, provider.headers)
+                ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on detail page")
+        } else {
+            searchHtml
+        }
+
+        val candidates = mutableListOf<StreamCandidate>()
+        if (provider.extract.streamSelector.isNotBlank()) {
+            val detailDoc = Jsoup.parse(targetHtml, provider.baseUrl)
+            detailDoc.select(provider.extract.streamSelector).forEach { el ->
+                val url = el.absUrl(provider.extract.streamAttr).ifBlank { el.attr(provider.extract.streamAttr) }
+                if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
                     candidates.add(
                         StreamCandidate(
                             sourceName = provider.name,
-                            streamUrl = match.value,
+                            streamUrl = url,
+                            qualityLabel = inferQualityLabel("${el.text()} $url"),
                             headers = provider.headers,
                             isDirectM3u = false,
                         ),
                     )
                 }
             }
+        }
 
-            if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
-            else ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
-        }.getOrElse { t ->
-            ProviderResult.Error(provider.id, t.message ?: "Provider execution failed")
+        if (candidates.isEmpty() && !provider.extract.regexFallback.isNullOrBlank()) {
+            val regex = Regex(provider.extract.regexFallback!!)
+            regex.findAll(targetHtml).take(6).forEach { match ->
+                candidates.add(
+                    StreamCandidate(
+                        sourceName = provider.name,
+                        streamUrl = match.value,
+                        qualityLabel = inferQualityLabel(match.value),
+                        headers = provider.headers,
+                        isDirectM3u = false,
+                    ),
+                )
+            }
+        }
+
+        return if (candidates.isEmpty()) ProviderResult.Empty(provider.id)
+        else ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
+    }
+
+    private fun traverseJsonPath(root: JsonElement, dotPath: String): JsonElement? {
+        var current: JsonElement = root
+        for (segment in dotPath.split(".").filter { it.isNotBlank() }) {
+            current = (current as? JsonObject)?.get(segment) ?: return null
+        }
+        return current
+    }
+
+    internal fun inferQualityLabel(hint: String): String {
+        val lower = hint.lowercase()
+        return when {
+            lower.contains("2160") || lower.contains("4k") || lower.contains("uhd") -> "4K"
+            lower.contains("1080") || lower.contains("fhd") -> "1080p"
+            lower.contains("720") || lower.contains("hd") -> "720p"
+            lower.contains("480") || lower.contains("sd") -> "480p"
+            lower.contains(".m3u8") -> "HLS"
+            lower.contains(".mp4") -> "MP4"
+            else -> "Auto"
         }
     }
 
-    private fun fetchHtml(url: String, headers: Map<String, String>): String? {
+    private fun fetchBody(url: String, headers: Map<String, String>): String? {
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-            reqBuilder.header("User-Agent", "GlobeIPTV/1.0 (Android)")
+            reqBuilder.header("User-Agent", "GlobeIPTV/1.2 (Android)")
         }
         okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (resp.code == 403 || resp.code == 429 || resp.code == 503) return null
@@ -180,7 +353,7 @@ class JsonScraperEngine @Inject constructor(
     }
 
     companion object {
-        private const val PROVIDER_TIMEOUT_MS = 6_000L
+        private const val PROVIDER_TIMEOUT_MS = 7_500L
         private const val MAX_CONCURRENT_PROVIDERS = 4
     }
 }
@@ -189,6 +362,7 @@ class JsonScraperEngine @Inject constructor(
 class ScraperRepository @Inject constructor(
     private val dao: ScraperProviderDao,
     private val engine: JsonScraperEngine,
+    private val okHttpClient: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -200,7 +374,8 @@ class ScraperRepository @Inject constructor(
     }
 
     suspend fun importProvidersJson(rawJson: String): Int = withContext(Dispatchers.IO) {
-        val parsed = engine.parseProvidersJson(rawJson)
+        val parsed = runCatching { engine.parseProvidersJson(rawJson) }.getOrDefault(emptyList())
+        if (parsed.isEmpty()) return@withContext 0
         val entities = parsed.map { cfg ->
             ScraperProviderEntity(
                 id = cfg.id,
@@ -212,6 +387,62 @@ class ScraperRepository @Inject constructor(
         }
         dao.upsertAll(entities)
         entities.size
+    }
+
+    suspend fun importProvidersFromUrl(url: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url.trim())
+                .header("User-Agent", "GlobeIPTV/1.2 (Android)")
+                .get()
+                .build()
+            val body = okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+            val count = importProvidersJson(body)
+            if (count == 0) error("No valid providers found in JSON")
+            count
+        }
+    }
+
+    /**
+     * Installs a built-in open Public-Domain demo provider (Archive.org Open Movies)
+     * so users can test end-to-end JSON scraping and playback immediately.
+     */
+    suspend fun installPublicDomainDemoProvider(): Int {
+        val demo = ScraperProviderConfig(
+            id = "archive_public_domain",
+            name = "Archive.org (Public Domain)",
+            enabled = true,
+            priority = 10,
+            supports = listOf("movie", "series"),
+            baseUrl = "https://archive.org",
+            search = ScraperSearchConfig(
+                urlTemplate = "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json",
+            ),
+            extract = ScraperExtractConfig(
+                mode = "json_api",
+                streamSelector = "response.docs",
+                streamAttr = "identifier",
+                regexFallback = "https?://archive\\.org/download/[^\"\\s]+\\.mp4",
+            ),
+        )
+        return importProvidersJson(json.encodeToString(listOf(demo)))
+    }
+
+    suspend fun testProvider(provider: ScraperProviderConfig): ProviderResult = withContext(Dispatchers.IO) {
+        val sampleMeta = MetadataRecord(
+            cacheKey = "sample_test",
+            normalizedTitle = "night of the living dead",
+            year = 1968,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Night of the Living Dead",
+            imdbId = "tt0063350",
+        )
+        engine.resolveStreams(listOf(provider.copy(enabled = true)), sampleMeta, season = 1, episode = 1)
+            .firstOrNull()
+            ?: ProviderResult.Empty(provider.id)
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) = dao.setEnabled(id, enabled)
