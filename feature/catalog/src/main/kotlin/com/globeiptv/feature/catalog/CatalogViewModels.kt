@@ -639,6 +639,11 @@ class DetailViewModel @Inject constructor(
             val isWatched = watchedDao.isWatched(favKey)
 
             val normalized = TitleNormalizer.normalizeForSearch(item.title)
+            val initialTmdbId = item.id
+                .takeIf { it.startsWith("tmdb_") }
+                ?.removePrefix("tmdb_movie_")
+                ?.removePrefix("tmdb_tv_")
+                ?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
             val initialMeta = MetadataRecord(
                 cacheKey = "$normalized|${item.year ?: 0}|${item.contentType.name}",
                 normalizedTitle = normalized,
@@ -653,6 +658,7 @@ class DetailViewModel @Inject constructor(
                 synopsisEn = item.synopsis,
                 tvmazeId = item.tvmazeId,
                 imdbId = item.imdbId,
+                tmdbId = initialTmdbId,
                 attribution = item.attribution,
                 fetchedAt = System.currentTimeMillis(),
             )
@@ -851,21 +857,30 @@ class DetailViewModel @Inject constructor(
                 providerStatusNotes = if (clearExistingScrapers) emptyList() else _uiState.value.providerStatusNotes,
             )
 
-            // Guarantee we have a real IMDb ID (tt...) for Series/Movies before querying IMDb-based providers
-            val resolvedMeta = if (meta.imdbId.isNullOrBlank()) {
+            // Guarantee we have real IMDb + TMDB IDs before querying ID-based providers
+            val knownTmdbId = meta.tmdbId ?: disc?.id?.takeIf { it.startsWith("tmdb_") }
+            val resolvedMeta = if (meta.imdbId.isNullOrBlank() || meta.tmdbId.isNullOrBlank()) {
                 val lookedUp = runCatching {
                     metadataRepository.resolveMetadata(
                         normalizedTitle = meta.normalizedTitle,
                         displayTitle = meta.displayTitle,
                         year = meta.year,
                         contentType = meta.contentType,
+                        knownImdbId = meta.imdbId ?: disc?.imdbId,
+                        knownTmdbId = knownTmdbId,
                     )
                 }.getOrNull()
-                if (lookedUp != null && !lookedUp.imdbId.isNullOrBlank()) {
-                    _uiState.value = _uiState.value.copy(metadata = lookedUp)
-                    lookedUp
+                if (lookedUp != null && (!lookedUp.imdbId.isNullOrBlank() || !lookedUp.tmdbId.isNullOrBlank())) {
+                    val mergedMeta = lookedUp.copy(
+                        imdbId = lookedUp.imdbId ?: meta.imdbId,
+                        tmdbId = lookedUp.tmdbId ?: meta.tmdbId ?: knownTmdbId?.removePrefix("tmdb_movie_")?.removePrefix("tmdb_tv_"),
+                    )
+                    _uiState.value = _uiState.value.copy(metadata = mergedMeta)
+                    mergedMeta
                 } else {
-                    meta
+                    meta.copy(
+                        tmdbId = meta.tmdbId ?: knownTmdbId?.removePrefix("tmdb_movie_")?.removePrefix("tmdb_tv_"),
+                    )
                 }
             } else {
                 meta

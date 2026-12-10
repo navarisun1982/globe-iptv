@@ -14,8 +14,8 @@ android {
         applicationId = "com.globeiptv.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.3.3.9"
+        versionCode = 18
+        versionName = "1.3.4.0"
     }
 
     buildTypes {

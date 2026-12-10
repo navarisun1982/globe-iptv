@@ -1,10 +1,10 @@
 {
-  "versionCode": 17,
-  "versionName": "1.3.3.9",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.9/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.9/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.9: Upgraded Account system to live Cloudflare D1 cloud database (register/login, remote Admin user activation/suspension, role promotion, password updates, and Admin-only Provider Lab + Select-All providers.json export).",
-  "changelogAr": "الإصدار 1.3.3.9: ترقية نظام الحسابات ليعمل أونلاين بالكامل عبر قاعدة بيانات Cloudflare D1 (إنشاء حساب/تسجيل دخول أونلاين، تحكم Admin كامل في تفعيل وإيقاف وترقية المستخدمين عن بُعد، تغيير كلمة المرور، مع Provider Lab وتصدير providers.json للـ Admin فقط).",
+  "versionCode": 18,
+  "versionName": "1.3.4.0",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.0/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.0/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.4.0: Fixed Arabic, Korean, Anime, and Series playback & wrong-link matching (authoritative TMDB/IMDb ID propagation, Arabic/Korean/Japanese title & exact episode matching, KissKH Korean/Anime engine, and 14 live-verified providers in providers.json).",
+  "changelogAr": "الإصدار 1.3.4.0: إصلاح تشغيل الأفلام والمسلسلات العربية والكورية والأنمي ومنع الروابط الغلط (تمرير TMDB/IMDb ID بدقة، مطابقة الأسماء العربية والكورية ورقم الحلقة الصحيح، محرك KissKH للكوري والأنمي، وتحديث providers.json بـ 14 مصدراً شغّالاً).",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

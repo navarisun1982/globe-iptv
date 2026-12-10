@@ -91,18 +91,28 @@ class MetadataRepository @Inject constructor(
                 }
 
                 val tmdb = tmdbDef.await()
-                val imdb = imdbDef.await()
+                val rawImdb = imdbDef.await()
+                // When we already have an authoritative TMDB ID, ignore fuzzy IMDb text-search mismatches
+                val imdb = if (knownTmdbId != null &&
+                    !tmdb?.imdbId.isNullOrBlank() &&
+                    !rawImdb?.imdbId.isNullOrBlank() &&
+                    !rawImdb?.imdbId.equals(tmdb?.imdbId, ignoreCase = true)
+                ) {
+                    null
+                } else {
+                    rawImdb
+                }
                 val tvmaze = tvMazeDef.await()
                 val wiki = wikiDef.await()
                 val tvMazeCast = tvmaze?.tvmazeId?.let { tvMazeClient.fetchShowCast(it) }.orEmpty()
                 val resolvedTrailerId = imdb?.trailerYoutubeId?.takeIf { it.isNotBlank() }
                     ?: tmdb?.trailerYoutubeId?.takeIf { it.isNotBlank() }
                     ?: imdbCinemetaClient.searchYoutubeTrailerId(
-                        title = imdb?.displayTitle ?: tmdb?.displayTitle ?: tvmaze?.displayTitle ?: displayTitle,
-                        year = imdb?.year ?: tmdb?.year ?: tvmaze?.year ?: year,
+                        title = tmdb?.displayTitle ?: imdb?.displayTitle ?: tvmaze?.displayTitle ?: displayTitle,
+                        year = tmdb?.year ?: imdb?.year ?: tvmaze?.year ?: year,
                     )
 
-                val base = imdb ?: tmdb ?: tvmaze ?: wiki ?: return@async null
+                val base = (if (knownTmdbId != null) tmdb ?: imdb else imdb ?: tmdb) ?: tvmaze ?: wiki ?: return@async null
                 val combinedCastMembers = buildList {
                     val existingNames = mutableSetOf<String>()
                     // Put Director & Writers first
@@ -129,8 +139,13 @@ class MetadataRepository @Inject constructor(
                         }
                 }
 
+                val cleanKnownTmdbId = knownTmdbId
+                    ?.removePrefix("tmdb_movie_")
+                    ?.removePrefix("tmdb_tv_")
+                    ?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
                 val merged = base.copy(
-                    displayTitle = imdb?.displayTitle ?: tmdb?.displayTitle ?: tvmaze?.displayTitle ?: wiki?.displayTitle ?: displayTitle,
+                    displayTitle = (if (knownTmdbId != null) tmdb?.displayTitle ?: imdb?.displayTitle else imdb?.displayTitle ?: tmdb?.displayTitle)
+                        ?: tvmaze?.displayTitle ?: wiki?.displayTitle ?: displayTitle,
                     year = imdb?.year ?: tmdb?.year ?: tvmaze?.year ?: year,
                     posterUrl = imdb?.posterUrl ?: tmdb?.posterUrl ?: tvmaze?.posterUrl ?: wiki?.posterUrl,
                     backdropUrl = imdb?.backdropUrl ?: tmdb?.backdropUrl ?: tvmaze?.backdropUrl ?: wiki?.backdropUrl,
@@ -147,11 +162,15 @@ class MetadataRepository @Inject constructor(
                     awards = imdb?.awards,
                     trailerYoutubeId = resolvedTrailerId,
                     synopsisAr = tmdb?.synopsisAr ?: wiki?.synopsisAr,
-                    synopsisEn = imdb?.synopsisEn ?: tvmaze?.synopsisEn ?: wiki?.synopsisEn,
-                    imdbId = imdb?.imdbId ?: tmdb?.imdbId ?: tvmaze?.imdbId ?: knownImdbId,
+                    synopsisEn = imdb?.synopsisEn ?: tmdb?.synopsisEn ?: tvmaze?.synopsisEn ?: wiki?.synopsisEn,
+                    imdbId = knownImdbId
+                        ?: (if (knownTmdbId != null) tmdb?.imdbId else null)
+                        ?: imdb?.imdbId
+                        ?: tmdb?.imdbId
+                        ?: tvmaze?.imdbId,
                     tvmazeId = tvmaze?.tvmazeId,
                     wikidataId = wiki?.wikidataId,
-                    tmdbId = tmdb?.tmdbId ?: imdb?.tmdbId,
+                    tmdbId = tmdb?.tmdbId ?: cleanKnownTmdbId ?: imdb?.tmdbId,
                     attribution = listOfNotNull(
                         imdb?.attribution?.takeIf { it.isNotBlank() },
                         tmdb?.attribution?.takeIf { it.isNotBlank() },

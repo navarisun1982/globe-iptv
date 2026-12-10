@@ -381,10 +381,20 @@ class JsonScraperEngine @Inject constructor(
     }
 
     private fun normalizeMatchTokens(raw: String): List<String> {
-        val cleaned = raw.lowercase()
+        val arabicNormalized = raw.lowercase()
+            .replace(Regex("""[\u064B-\u065F\u0670\u0640]"""), "") // strip Arabic tashkeel & tatweel
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ٱ', 'ا')
+            .replace('ة', 'ه')
+            .replace('ى', 'ي')
+            .replace('ؤ', 'و')
+            .replace('ئ', 'ي')
+        val cleaned = arabicNormalized
             .replace(YEAR_REGEX, " ")
             .replace(QUALITY_NOISE_REGEX, " ")
-            .replace(Regex("""[^a-z0-9\u0600-\u06FF\s]"""), " ")
+            .replace(Regex("""[^a-z0-9\u0600-\u06FF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         val tokens = cleaned.split(" ").filter { it.isNotBlank() }
@@ -408,8 +418,24 @@ class JsonScraperEngine @Inject constructor(
             !effectiveTemplate.contains("{episode}", ignoreCase = true)
         ) {
             effectiveTemplate = when {
+                effectiveTemplate.contains("/v3/embed/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/v3/embed/movie/{tmdbId}", "/v3/embed/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/v2/embed/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/v2/embed/movie/{tmdbId}", "/v2/embed/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/embed/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/embed/movie/{tmdbId}", "/embed/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/embed/movie?tmdb={tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/embed/movie?tmdb={tmdbId}", "/embed/tv?tmdb={tmdbId}&season={season}&episode={episode}", ignoreCase = true)
+                effectiveTemplate.contains("/movie/tmdb/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/movie/tmdb/{tmdbId}", "/tv/tmdb/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/embed/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/embed/{tmdbId}", "/embedtv/{tmdbId}&s={season}&e={episode}", ignoreCase = true)
+                effectiveTemplate.contains("/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/movie/{tmdbId}", "/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
                 effectiveTemplate.contains("/embed/movie/{imdbId}", ignoreCase = true) ->
                     effectiveTemplate.replace("/embed/movie/{imdbId}", "/embed/tv/{imdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/embed/movie?imdb={imdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/embed/movie?imdb={imdbId}", "/embed/tv?imdb={imdbId}&season={season}&episode={episode}", ignoreCase = true)
                 effectiveTemplate.contains("/movie/imdb/{imdbId}", ignoreCase = true) ->
                     effectiveTemplate.replace("/movie/imdb/{imdbId}", "/tv/imdb/{imdbId}/{season}/{episode}", ignoreCase = true)
                 effectiveTemplate.contains("/stream/movie/{imdbId}", ignoreCase = true) ->
@@ -444,6 +470,7 @@ class JsonScraperEngine @Inject constructor(
             when (provider.extract.mode.lowercase()) {
                 "stremio_addon" -> runStremioAddon(provider, metadata, season, episode)
                 "archive_org" -> runArchiveOrg(provider, metadata)
+                "kisskh" -> runKissKh(provider, metadata, season, episode)
                 "json_api" -> runJsonApi(provider, metadata, season, episode)
                 "webview_sniffer" -> runWebViewSniffer(provider, metadata, season, episode)
                 else -> runCssHtml(provider, metadata, season, episode)
@@ -466,6 +493,9 @@ class JsonScraperEngine @Inject constructor(
         if (template.contains("{imdbId}", ignoreCase = true) && metadata.imdbId.isNullOrBlank()) {
             return ProviderResult.Empty(provider.id)
         }
+        if (template.contains("{tmdbId}", ignoreCase = true) && metadata.tmdbId.isNullOrBlank()) {
+            return ProviderResult.Empty(provider.id)
+        }
         val renderedUrl = renderTemplate(template, provider.baseUrl, metadata, season, episode)
         if (!renderedUrl.startsWith("http://", true) && !renderedUrl.startsWith("https://", true)) {
             return ProviderResult.Error(provider.id, "Invalid rendered URL: $renderedUrl")
@@ -478,19 +508,133 @@ class JsonScraperEngine @Inject constructor(
             val searchHtml = fetchBody(renderedUrl, provider.headers)
                 ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on search")
             val doc = Jsoup.parse(searchHtml, provider.baseUrl)
-            doc.select(provider.search.resultSelector)
-                .take(10)
+            val matchedDetailUrl = doc.select(provider.search.resultSelector)
+                .take(25)
                 .firstNotNullOfOrNull { el ->
                     val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
                     if (href.isBlank()) return@firstNotNullOfOrNull null
                     val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
-                    if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle)) href else null
+                    if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle) &&
+                        matchesRequestedEpisodeIfSeries(metadata.contentType, episode, candidateTitle)
+                    ) href else null
                 } ?: return ProviderResult.Empty(provider.id)
+            // Arabic PHP-video sites (e.g. Laroza / Prstej): video.php?vid=X -> play.php?vid=X hosts the embed player
+            if (matchedDetailUrl.contains("/video.php?vid=", ignoreCase = true)) {
+                matchedDetailUrl.replace("/video.php?vid=", "/play.php?vid=", ignoreCase = true)
+            } else {
+                matchedDetailUrl
+            }
         } else {
             renderedUrl
         }
 
         val sniffed = sniffer.sniff(pageToSniff, provider.headers, SNIFFER_TIMEOUT_MS)
+        if (sniffed.blockedReason != null) {
+            return ProviderResult.Blocked(provider.id, sniffed.blockedReason)
+        }
+        val candidates = sniffed.streams.map { s ->
+            StreamCandidate(
+                sourceName = "${provider.name} (Sniffed)",
+                streamUrl = s.url,
+                qualityLabel = inferQualityLabel(s.url),
+                headers = s.headers,
+                isDirectM3u = false,
+            )
+        }.distinctBy { it.streamUrl }
+
+        return if (candidates.isNotEmpty()) {
+            ProviderResult.Success(provider.id, candidates)
+        } else {
+            ProviderResult.Empty(provider.id)
+        }
+    }
+
+    internal fun matchesRequestedEpisodeIfSeries(
+        contentType: ContentType,
+        requestedEpisode: Int?,
+        candidateTitle: String,
+    ): Boolean {
+        if (contentType != ContentType.SERIES_EPISODE) return true
+        val targetEp = (requestedEpisode ?: 1).coerceAtLeast(1)
+        val match = EPISODE_NUMBER_REGEX.find(candidateTitle) ?: return true
+        val foundEp = match.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: return true
+        return foundEp == targetEp
+    }
+
+    private suspend fun runKissKh(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult {
+        val sniffer = streamSniffer
+            ?: return ProviderResult.Error(provider.id, "WebView sniffer unavailable in this environment")
+
+        val base = provider.baseUrl.trimEnd('/').ifBlank { "https://kisskh.co" }
+        val encodedTitle = URLEncoder.encode(metadata.displayTitle, "UTF-8").replace("+", "%20")
+        val searchUrl = "$base/api/DramaList/Search?q=$encodedTitle"
+        val searchBody = fetchBody(searchUrl, provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge")
+
+        val results = runCatching { json.parseToJsonElement(searchBody).jsonArray }.getOrNull()
+            ?: return ProviderResult.Empty(provider.id)
+
+        val targetSeason = (season ?: 1).coerceAtLeast(1)
+        val targetEpisode = if (metadata.contentType == ContentType.SERIES_EPISODE) {
+            (episode ?: 1).coerceAtLeast(1)
+        } else {
+            1
+        }
+
+        val matchedDrama = results.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+            .firstOrNull { obj ->
+                val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val seasonHintMatch = if (targetSeason > 1) {
+                    title.contains("season $targetSeason", ignoreCase = true) ||
+                        title.contains("s$targetSeason", ignoreCase = true)
+                } else {
+                    !Regex("""\bseason\s+[2-9]\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
+                }
+                seasonHintMatch && isTitleAndYearMatch(metadata.displayTitle, metadata.year, title)
+            }
+            ?: results.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                .firstOrNull { obj ->
+                    val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    isTitleAndYearMatch(metadata.displayTitle, metadata.year, title)
+                }
+            ?: return ProviderResult.Empty(provider.id)
+
+        val dramaId = matchedDrama["id"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+            ?: return ProviderResult.Empty(provider.id)
+        val dramaTitle = matchedDrama["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+            .replace(Regex("""[^A-Za-z0-9]+"""), "-")
+            .trim('-')
+            .ifBlank { "Drama" }
+
+        val detailBody = fetchBody("$base/api/DramaList/Drama/$dramaId?isq=false", provider.headers)
+            ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on drama detail")
+
+        val episodes = runCatching {
+            json.parseToJsonElement(detailBody).jsonObject["episodes"]?.jsonArray
+        }.getOrNull() ?: return ProviderResult.Empty(provider.id)
+
+        val matchedEp = episodes.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+            .firstOrNull { epObj ->
+                val num = epObj["number"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toInt()
+                num == targetEpisode
+            }
+            ?: if (metadata.contentType == ContentType.MOVIE) {
+                episodes.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+            } else {
+                null
+            }
+            ?: return ProviderResult.Empty(provider.id)
+
+        val epId = matchedEp["id"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+            ?: return ProviderResult.Empty(provider.id)
+
+        val watchUrl = "$base/Drama/$dramaTitle/Episode-$targetEpisode?id=$dramaId&ep=$epId"
+        val sniffed = sniffer.sniff(watchUrl, provider.headers, SNIFFER_TIMEOUT_MS)
         if (sniffed.blockedReason != null) {
             return ProviderResult.Blocked(provider.id, sniffed.blockedReason)
         }
@@ -756,8 +900,15 @@ class JsonScraperEngine @Inject constructor(
         season: Int?,
         episode: Int?,
     ): ProviderResult {
+        val template = provider.search.urlTemplate.trim()
+        if (template.contains("{imdbId}", ignoreCase = true) && metadata.imdbId.isNullOrBlank()) {
+            return ProviderResult.Empty(provider.id)
+        }
+        if (template.contains("{tmdbId}", ignoreCase = true) && metadata.tmdbId.isNullOrBlank()) {
+            return ProviderResult.Empty(provider.id)
+        }
         val searchUrl = renderTemplate(
-            provider.search.urlTemplate,
+            template,
             provider.baseUrl,
             metadata,
             season,
@@ -778,12 +929,14 @@ class JsonScraperEngine @Inject constructor(
                     ?.takeIf { it.isNotBlank() }
             } else {
                 doc.select(provider.search.resultSelector)
-                    .take(10)
+                    .take(25)
                     .firstNotNullOfOrNull { el ->
                         val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
                         if (href.isBlank()) return@firstNotNullOfOrNull null
                         val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
-                        if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle)) {
+                        if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle) &&
+                            matchesRequestedEpisodeIfSeries(metadata.contentType, episode, candidateTitle)
+                        ) {
                             href
                         } else {
                             null
@@ -791,7 +944,13 @@ class JsonScraperEngine @Inject constructor(
                     }
             } ?: return ProviderResult.Empty(provider.id)
 
-            fetchBody(matchedHref, provider.headers)
+            val resolvedDetailHref = if (matchedHref.contains("/video.php?vid=", ignoreCase = true)) {
+                matchedHref.replace("/video.php?vid=", "/play.php?vid=", ignoreCase = true)
+            } else {
+                matchedHref
+            }
+
+            fetchBody(resolvedDetailHref, provider.headers)
                 ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on detail page")
         } else {
             searchHtml
@@ -1379,8 +1538,17 @@ class JsonScraperEngine @Inject constructor(
         private const val MIN_MOVIE_BYTES = 2_000_000L
         private const val DEFAULT_REGEX_FALLBACK = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)"""
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+        private val EPISODE_NUMBER_REGEX = Regex(
+            """(?:الحلقة|حلقة|episode|ep\.?)\s*(\d{1,4})\b|\bS\d{1,2}E(\d{1,4})\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private val QUALITY_NOISE_REGEX = Regex("""\b(4k|2160p|1080p|720p|480p|hd|fhd|uhd|bluray|webrip|web-dl|x264|x265|hevc|mp4|mkv|full|movie|watch|online|free)\b""", RegexOption.IGNORE_CASE)
-        private val TITLE_STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "at", "to", "for")
+        private val TITLE_STOP_WORDS = setOf(
+            "the", "a", "an", "of", "and", "in", "on", "at", "to", "for",
+            // Common Arabic streaming-site noise words (normalized forms)
+            "فيلم", "مسلسل", "مترجم", "مدبلج", "اون", "لاين", "اونلاين",
+            "مشاهده", "تحميل", "كامل", "كامله", "حلقه", "الحلقه", "الموسم", "الجزء", "جوده", "عاليه",
+        )
         private val SUSPICIOUS_KEYWORDS = listOf(
             "trailer",
             "teaser",

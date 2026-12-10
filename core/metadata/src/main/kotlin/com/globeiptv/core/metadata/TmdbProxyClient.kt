@@ -284,15 +284,18 @@ class TmdbProxyClient @Inject constructor(
         if (!isConfigured) return@withContext null
         val mediaType = if (contentType == ContentType.MOVIE) "movie" else "tv"
 
+        val hasArabic = queryTitle.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' }
+        val detailLanguage = if (hasArabic) "ar-SA" else "en-US"
+
         val tmdbId = knownTmdbId?.removePrefix("tmdb_movie_")?.removePrefix("tmdb_tv_")
             ?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
-            ?: findTmdbId(queryTitle, year, mediaType)
+            ?: findTmdbId(queryTitle, year, mediaType, detailLanguage)
             ?: return@withContext null
 
         val detailUrl = buildUrl(
             path = "/$mediaType/$tmdbId",
             params = mapOf(
-                "language" to "ar-SA",
+                "language" to detailLanguage,
                 "append_to_response" to "credits,videos,external_ids",
             ),
         ) ?: return@withContext null
@@ -305,13 +308,19 @@ class TmdbProxyClient @Inject constructor(
             contentType = contentType,
             fallbackTitle = queryTitle,
             fallbackYear = year,
+            isArabicLanguage = hasArabic,
         )
     }
 
-    private fun findTmdbId(queryTitle: String, year: Int?, mediaType: String): String? {
+    private fun findTmdbId(
+        queryTitle: String,
+        year: Int?,
+        mediaType: String,
+        language: String = "ar-SA",
+    ): String? {
         val params = buildMap {
             put("query", queryTitle.trim())
-            put("language", "ar-SA")
+            put("language", language)
             put("include_adult", "false")
             if (year != null) {
                 put(if (mediaType == "movie") "year" else "first_air_date_year", year.toString())
@@ -408,6 +417,7 @@ class TmdbProxyClient @Inject constructor(
         contentType: ContentType,
         fallbackTitle: String,
         fallbackYear: Int?,
+        isArabicLanguage: Boolean = true,
     ): MetadataRecord? {
         return runCatching {
             val obj = json.parseToJsonElement(rawJson).jsonObject
@@ -481,7 +491,8 @@ class TmdbProxyClient @Inject constructor(
                 director = directors.joinToString(", ").takeIf { it.isNotBlank() },
                 runtime = runtime,
                 trailerYoutubeId = trailerYoutubeId,
-                synopsisAr = overview,
+                synopsisAr = if (isArabicLanguage) overview else null,
+                synopsisEn = if (!isArabicLanguage) overview else null,
                 imdbId = imdbId,
                 tmdbId = tmdbId,
                 attribution = "Metadata via TMDB",

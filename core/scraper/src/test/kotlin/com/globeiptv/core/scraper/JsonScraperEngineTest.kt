@@ -498,4 +498,103 @@ class JsonScraperEngineTest {
         assertEquals(suggested.id, reparsed.first().id)
         assertEquals("webview_sniffer", reparsed.first().extract.mode)
     }
+
+    @Test
+    fun matchesArabicNormalizedTitlesAndExactArabicEpisodes() {
+        assertTrue(
+            engine.isTitleAndYearMatch(
+                expectedTitle = "حرب كرموز",
+                expectedYear = 2018,
+                candidateTitle = "مشاهدة فيلم حرب كرموز 2018 كامل اون لاين HD",
+            ),
+        )
+        assertTrue(
+            engine.isTitleAndYearMatch(
+                expectedTitle = "أبو شنب",
+                expectedYear = 2016,
+                candidateTitle = "فيلم ابو شنب 2016 اونلاين",
+            ),
+        )
+        assertTrue(
+            engine.matchesRequestedEpisodeIfSeries(
+                contentType = ContentType.SERIES_EPISODE,
+                requestedEpisode = 1,
+                candidateTitle = "مسلسل جعفر العمدة الحلقة 1 الاولى HD",
+            ),
+        )
+        assertTrue(
+            !engine.matchesRequestedEpisodeIfSeries(
+                contentType = ContentType.SERIES_EPISODE,
+                requestedEpisode = 1,
+                candidateTitle = "مسلسل جعفر العمدة الحلقة 21 الحادية والعشرون",
+            ),
+        )
+    }
+
+    @Test
+    fun autoAdaptsTmdbMovieTemplatesForSeriesEpisodes() {
+        val meta = MetadataRecord(
+            cacheKey = "squid_game|2021|SERIES_EPISODE",
+            normalizedTitle = "squid game",
+            year = 2021,
+            contentType = ContentType.SERIES_EPISODE,
+            displayTitle = "Squid Game",
+            tmdbId = "93405",
+        )
+        assertEquals(
+            "https://vidlink.pro/tv/93405/1/2",
+            engine.renderTemplate("{baseUrl}/movie/{tmdbId}", "https://vidlink.pro", meta, season = 1, episode = 2),
+        )
+        assertEquals(
+            "https://vidsrc.sh/embed/tv?tmdb=93405&season=1&episode=2",
+            engine.renderTemplate("{baseUrl}/embed/movie?tmdb={tmdbId}", "https://vidsrc.sh", meta, season = 1, episode = 2),
+        )
+        assertEquals(
+            "https://www.2embed.cc/embedtv/93405&s=1&e=2",
+            engine.renderTemplate("{baseUrl}/embed/{tmdbId}", "https://www.2embed.cc", meta, season = 1, episode = 2),
+        )
+    }
+
+    @Test
+    fun resolvesKissKhAnimeEpisodeViaApiAndSniffer() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id": 1266, "title": "One Piece", "episodesCount": 1180}]""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id": 1266, "title": "One Piece", "episodes": [{"id": 36497, "number": 1.0}, {"id": 35982, "number": 2.0}]}""",
+            ),
+        )
+        var sniffedUrl: String? = null
+        val fakeSniffer = object : StreamSniffer {
+            override suspend fun sniff(pageUrl: String, headers: Map<String, String>, timeoutMs: Long): SniffResult {
+                sniffedUrl = pageUrl
+                return SniffResult(
+                    streams = listOf(SniffedStream(url = "https://cdn.kisskh.example/ep1/master.m3u8", headers = headers)),
+                )
+            }
+        }
+        val snifferEngine = JsonScraperEngine(OkHttpClient(), fakeSniffer)
+        val provider = ScraperProviderConfig(
+            id = "kisskh_korean_anime",
+            name = "KissKH",
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/api/DramaList/Search?q={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "kisskh"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "one_piece|1999|SERIES_EPISODE",
+            normalizedTitle = "one piece",
+            year = 1999,
+            contentType = ContentType.SERIES_EPISODE,
+            displayTitle = "One Piece",
+        )
+
+        val results = snifferEngine.resolveStreams(listOf(provider), meta, season = 1, episode = 1)
+        val success = results.first() as ProviderResult.Success
+        assertEquals("https://cdn.kisskh.example/ep1/master.m3u8", success.candidates.first().streamUrl)
+        assertTrue(sniffedUrl!!.contains("/Drama/One-Piece/Episode-1?id=1266&ep=36497"))
+    }
 }
