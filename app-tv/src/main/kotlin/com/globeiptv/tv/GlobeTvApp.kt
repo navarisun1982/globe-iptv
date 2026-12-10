@@ -679,27 +679,32 @@ private fun TvHomeScreen(
                 }
             }
 
-            HomeTab.MOVIES -> {
-                items(state.discovery.movies.chunked(5)) { rowItems ->
-                    TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.TV_SERIES -> {
-                items(state.discovery.series.chunked(5)) { rowItems ->
-                    TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
-            HomeTab.KOREAN_DRAMA -> {
-                items(state.discovery.koreanDrama.chunked(5)) { rowItems ->
-                    TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                }
-            }
-
+            HomeTab.MOVIES,
+            HomeTab.TV_SERIES,
+            HomeTab.KOREAN_DRAMA,
             HomeTab.KIDS_ANIMATION -> {
-                items(state.discovery.kidsAnimation.chunked(5)) { rowItems ->
+                val tabItems = when (state.selectedTab) {
+                    HomeTab.MOVIES -> state.discovery.movies
+                    HomeTab.TV_SERIES -> state.discovery.series
+                    HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+                    HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
+                    else -> emptyList()
+                }
+                val rows = tabItems.chunked(5)
+                itemsIndexed(rows) { rowIndex, rowItems ->
+                    if (rowIndex >= rows.lastIndex - 2) {
+                        LaunchedEffect(state.selectedTab, rows.size) {
+                            viewModel.loadMoreForTab(state.selectedTab)
+                        }
+                    }
                     TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                }
+                if (state.discovery.isLoadingMore) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            Text("Loading more titles...", color = GlobeColors.ElectricCyan, fontSize = 15.sp)
+                        }
+                    }
                 }
             }
 

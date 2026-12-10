@@ -710,34 +710,38 @@ private fun MobileHomeScreen(
                     }
                 }
 
-                HomeTab.MOVIES -> {
-                    items(state.discovery.movies.chunked(3)) { rowItems ->
-                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                        }
-                    }
-                }
-
-                HomeTab.TV_SERIES -> {
-                    items(state.discovery.series.chunked(3)) { rowItems ->
-                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                        }
-                    }
-                }
-
-                HomeTab.KOREAN_DRAMA -> {
-                    items(state.discovery.koreanDrama.chunked(3)) { rowItems ->
-                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
-                        }
-                    }
-                }
-
+                HomeTab.MOVIES,
+                HomeTab.TV_SERIES,
+                HomeTab.KOREAN_DRAMA,
                 HomeTab.KIDS_ANIMATION -> {
-                    items(state.discovery.kidsAnimation.chunked(3)) { rowItems ->
+                    val tabItems = when (state.selectedTab) {
+                        HomeTab.MOVIES -> state.discovery.movies
+                        HomeTab.TV_SERIES -> state.discovery.series
+                        HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+                        HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
+                        else -> emptyList()
+                    }
+                    val rows = tabItems.chunked(3)
+                    itemsIndexed(rows) { rowIndex, rowItems ->
+                        if (rowIndex >= rows.lastIndex - 2) {
+                            LaunchedEffect(state.selectedTab, rows.size) {
+                                viewModel.loadMoreForTab(state.selectedTab)
+                            }
+                        }
                         Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                             MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                        }
+                    }
+                    if (state.discovery.isLoadingMore) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = GlobeColors.ElectricCyan, modifier = Modifier.size(28.dp))
+                            }
                         }
                     }
                 }

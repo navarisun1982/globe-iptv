@@ -562,9 +562,11 @@ class SettingsViewModel @Inject constructor(
             _providerLab.value = lab.copy(statusNote = "Paste a site, search, or embed URL first")
             return
         }
-        val title = lab.testTitle.trim().ifBlank { "Dune" }
+        val title = lab.testTitle.trim().ifBlank { if (lab.testIsSeries) "Stranger Things" else "Dune" }
         val year = lab.testYear.trim().toIntOrNull()
         val imdb = lab.testImdbId.trim().takeIf { it.startsWith("tt") }
+        val season = lab.testSeason.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val episode = lab.testEpisode.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
 
         viewModelScope.launch {
             _providerLab.value = _providerLab.value.copy(isRunning = true, report = null, statusNote = "Auto-detecting site structure & streams...")
@@ -573,6 +575,9 @@ class SettingsViewModel @Inject constructor(
                 sampleTitle = title,
                 sampleYear = year,
                 sampleImdbId = imdb,
+                isSeries = lab.testIsSeries,
+                sampleSeason = season,
+                sampleEpisode = episode,
             )
             val nextDraft = report.suggestedConfig ?: _providerLab.value.draft
             val summary = when (val r = report.result) {

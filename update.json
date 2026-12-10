@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "1.3.3.6",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.6/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.6/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.6: Fixed TV Series playback across Stremio & embed providers, fixed 'Found links failed playback check' false rejections (3-state probe), added instant Watch button opening a dedicated Sources screen (with count badge, Refresh & Settings), and added a new Discover tab with infinite scrolling and Type/Genre/Year/Network/Sort filters.",
-  "changelogAr": "الإصدار 1.3.3.6: إصلاح تشغيل المسلسلات على جميع المصادر (Stremio وEmbed)، إصلاح خطأ Found links failed playback check، زر Watch فوري يفتح شاشة Sources مستقلة أنيقة، وإضافة تبويب Discover جديد بتمرير لا نهائي وفلاتر السنة والنوع والشبكة والترتيب.",
+  "versionCode": 15,
+  "versionName": "1.3.3.7",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.7/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.7/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.7: Fixed TV Series 403 User-Agent rejection on NoTorrent/Stremio redirect streams (auto-matches VLC/MPV User-Agent) + automatic IMDb ID resolution before scraping, added TV Series support to Admin Auto-Detector, and upgraded ALL Home tabs (Movies, TV Series, Korean Drama, Kids & Animation) to infinite-scrolling full directories.",
+  "changelogAr": "الإصدار 1.3.3.7: إصلاح مشكلة عدم تشغيل المسلسلات (حل رفض User-Agent 403 في سيرفرات NoTorrent/Stremio + جلب IMDb ID تلقائياً قبل البحث عن الروابط)، دعم المسلسلات في Auto-Detector داخل لوحة Admin، وتحويل جميع التبويبات (الأفلام، المسلسلات، الدراما الكورية، الأطفال والأنيمي) إلى أدلة كاملة بتمرير لا نهائي بدون حد 20–40 عنصر.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

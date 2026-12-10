@@ -156,11 +156,18 @@ class FreeDiscoveryClient @Inject constructor(
         }
     }
 
-    suspend fun fetchCategory(category: DiscoveryCategory): List<DiscoveryItem> = when (category) {
-        DiscoveryCategory.MOVIES -> fetchMovies()
-        DiscoveryCategory.TV_SERIES -> fetchTvSeries()
-        DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramas()
-        DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimation()
+    suspend fun fetchCategory(category: DiscoveryCategory): List<DiscoveryItem> =
+        fetchCategoryPage(category, page = 0)
+
+    /**
+     * Infinite-scroll category pagination so Movies, TV Series, Korean Drama, and Kids & Animation
+     * tabs act as full directories instead of capping at 20–40 cards.
+     */
+    suspend fun fetchCategoryPage(category: DiscoveryCategory, page: Int): List<DiscoveryItem> = when (category) {
+        DiscoveryCategory.MOVIES -> fetchMoviesPage(page)
+        DiscoveryCategory.TV_SERIES -> fetchTvSeriesPage(page)
+        DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramasPage(page)
+        DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimationPage(page)
     }
 
     /**
@@ -286,30 +293,37 @@ class FreeDiscoveryClient @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun fetchMovies(): List<DiscoveryItem> = withContext(Dispatchers.IO) {
-        val cinemetaBody = getString("$cinemetaBaseUrl/catalog/movie/top.json")
+    private suspend fun fetchMoviesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        val skip = page.coerceAtLeast(0) * 40
+        val url = if (skip == 0) "$cinemetaBaseUrl/catalog/movie/top.json"
+        else "$cinemetaBaseUrl/catalog/movie/top/skip=$skip.json"
+        val cinemetaBody = getString(url)
         val cinemetaMovies = cinemetaBody?.let {
             parseCinemetaCatalog(it, ContentType.MOVIE, DiscoveryCategory.MOVIES)
         }.orEmpty()
-        if (cinemetaMovies.isNotEmpty()) return@withContext cinemetaMovies.take(40)
+        if (cinemetaMovies.isNotEmpty()) return@withContext cinemetaMovies
 
+        if (page > 0) return@withContext emptyList()
         val body = getString("$itunesBaseUrl/us/rss/topmovies/limit=36/json") ?: return@withContext emptyList()
         parseItunesRssMovies(body, DiscoveryCategory.MOVIES)
     }
 
-    private suspend fun fetchTvSeries(): List<DiscoveryItem> = withContext(Dispatchers.IO) {
-        val cinemetaBody = getString("$cinemetaBaseUrl/catalog/series/top.json")
+    private suspend fun fetchTvSeriesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        val skip = page.coerceAtLeast(0) * 40
+        val url = if (skip == 0) "$cinemetaBaseUrl/catalog/series/top.json"
+        else "$cinemetaBaseUrl/catalog/series/top/skip=$skip.json"
+        val cinemetaBody = getString(url)
         val cinemetaSeries = cinemetaBody?.let {
             parseCinemetaCatalog(it, ContentType.SERIES_EPISODE, DiscoveryCategory.TV_SERIES)
         }.orEmpty()
-        if (cinemetaSeries.isNotEmpty()) return@withContext cinemetaSeries.take(40)
+        if (cinemetaSeries.isNotEmpty()) return@withContext cinemetaSeries
 
-        val body = getString("$tvMazeBaseUrl/shows?page=0") ?: return@withContext emptyList()
+        val body = getString("$tvMazeBaseUrl/shows?page=${page.coerceAtLeast(0)}") ?: return@withContext emptyList()
         parseTvMazeShowsArray(body, DiscoveryCategory.TV_SERIES) { showObj ->
             val type = showObj["type"]?.jsonPrimitive?.content.orEmpty()
             val lang = showObj["language"]?.jsonPrimitive?.content.orEmpty()
             type.equals("Scripted", ignoreCase = true) && !lang.equals("Korean", ignoreCase = true)
-        }.take(36)
+        }
     }
 
     internal fun parseCinemetaCatalog(
@@ -353,7 +367,15 @@ class FreeDiscoveryClient @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun fetchKoreanDramas(): List<DiscoveryItem> = coroutineScope {
+    private suspend fun fetchKoreanDramasPage(page: Int): List<DiscoveryItem> = coroutineScope {
+        if (page > 0) {
+            val tvMazePage = (page - 1).coerceAtLeast(0)
+            val body = withContext(Dispatchers.IO) { getString("$tvMazeBaseUrl/shows?page=$tvMazePage") }
+                ?: return@coroutineScope emptyList()
+            return@coroutineScope parseTvMazeShowsArray(body, DiscoveryCategory.KOREAN_DRAMA) { showObj ->
+                showObj["language"]?.jsonPrimitive?.content.equals("Korean", ignoreCase = true)
+            }
+        }
         val scheduleDeferred = async(Dispatchers.IO) {
             val tvSched = getString("$tvMazeBaseUrl/schedule?country=KR")
             val webSched = getString("$tvMazeBaseUrl/schedule/web?country=KR")
@@ -380,10 +402,38 @@ class FreeDiscoveryClient @Inject constructor(
             addAll(scheduleDeferred.await())
             searchDeferreds.awaitAll().forEach { addAll(it) }
         }
-        combined.distinctBy { it.id }.take(36)
+        combined.distinctBy { it.id }
     }
 
-    private suspend fun fetchKidsAndAnimation(): List<DiscoveryItem> = coroutineScope {
+    private suspend fun fetchKidsAndAnimationPage(page: Int): List<DiscoveryItem> = coroutineScope {
+        val skip = page.coerceAtLeast(0) * 40
+        val movieUrl = if (skip == 0) "$cinemetaBaseUrl/catalog/movie/top/genre=Animation.json"
+        else "$cinemetaBaseUrl/catalog/movie/top/genre=Animation&skip=$skip.json"
+        val seriesUrl = if (skip == 0) "$cinemetaBaseUrl/catalog/series/top/genre=Animation.json"
+        else "$cinemetaBaseUrl/catalog/series/top/genre=Animation&skip=$skip.json"
+
+        val animMoviesDef = async(Dispatchers.IO) {
+            val body = getString(movieUrl) ?: return@async emptyList()
+            parseCinemetaCatalog(body, ContentType.MOVIE, DiscoveryCategory.KIDS_ANIMATION)
+        }
+        val animSeriesDef = async(Dispatchers.IO) {
+            val body = getString(seriesUrl) ?: return@async emptyList()
+            parseCinemetaCatalog(body, ContentType.SERIES_EPISODE, DiscoveryCategory.KIDS_ANIMATION)
+        }
+
+        val movies = animMoviesDef.await()
+        val shows = animSeriesDef.await()
+        val combined = buildList {
+            val max = maxOf(movies.size, shows.size)
+            for (i in 0 until max) {
+                if (i < movies.size) add(movies[i])
+                if (i < shows.size) add(shows[i])
+            }
+        }.distinctBy { it.id }
+
+        if (combined.isNotEmpty() || page > 0) return@coroutineScope combined
+
+        // Fallback to iTunes Kids + TVmaze Animation on page 0 if Cinemeta is unreachable
         val kidsMoviesDeferred = async(Dispatchers.IO) {
             val body = getString("$itunesBaseUrl/us/rss/topmovies/limit=24/genre=4404/json")
                 ?: return@async emptyList()
@@ -396,19 +446,9 @@ class FreeDiscoveryClient @Inject constructor(
                 val genres = showObj["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
                 type.equals("Animation", ignoreCase = true) ||
                     genres.any { it.equals("Children", ignoreCase = true) || it.equals("Anime", ignoreCase = true) || it.equals("Family", ignoreCase = true) }
-            }.take(18)
-        }
-
-        val movies = kidsMoviesDeferred.await()
-        val shows = animShowsDeferred.await()
-        // Interleave movies and animated series so both appear immediately
-        buildList {
-            val max = maxOf(movies.size, shows.size)
-            for (i in 0 until max) {
-                if (i < movies.size) add(movies[i])
-                if (i < shows.size) add(shows[i])
             }
-        }.distinctBy { it.id }.take(36)
+        }
+        (kidsMoviesDeferred.await() + animShowsDeferred.await()).distinctBy { it.id }
     }
 
     private fun getString(url: String): String? {
@@ -556,6 +596,12 @@ class DiscoveryCatalogRepository @Inject constructor(
 
     suspend fun getDiscoverPage(filter: DiscoverFilterState, page: Int): List<DiscoveryItem> {
         val fetched = client.fetchDiscoverPage(filter, page)
+        fetched.forEach { itemsById[it.id] = it }
+        return fetched
+    }
+
+    suspend fun getCategoryPage(category: DiscoveryCategory, page: Int): List<DiscoveryItem> {
+        val fetched = client.fetchCategoryPage(category, page)
         fetched.forEach { itemsById[it.id] = it }
         return fetched
     }

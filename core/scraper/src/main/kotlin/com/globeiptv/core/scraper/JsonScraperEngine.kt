@@ -653,6 +653,15 @@ class JsonScraperEngine @Inject constructor(
                     ?.forEach { (k, v) ->
                         runCatching { put(k, v.jsonPrimitive.content) }
                     }
+                // Match player User-Agent required by Stremio redirect workers (e.g. NoTorrent MPV/VLC streams)
+                if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    val lowerLabel = labelText.lowercase()
+                    when {
+                        lowerLabel.contains("vlc") -> put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+                        lowerLabel.contains("mpv") -> put("User-Agent", "mpv 0.37.0")
+                        else -> put("User-Agent", "VLC/3.0.20 LibVLC/3.0.20")
+                    }
+                }
             }
 
             StreamCandidate(
@@ -1050,14 +1059,18 @@ class JsonScraperEngine @Inject constructor(
 
     /**
      * Auto-Detector for the Admin Provider Lab:
-     * Inspects a site/search/embed URL, detects its format (Stremio / JSON API / CSS HTML / JS WebView),
-     * derives working selectors & regex, and builds a ready-to-save ScraperProviderConfig + JSON.
+     * Inspects a site/search/embed URL (for either Movies or TV Series), detects its format
+     * (Stremio / JSON API / CSS HTML / JS WebView), derives working selectors & regex,
+     * and builds a ready-to-save ScraperProviderConfig + JSON.
      */
     suspend fun autoDetectProvider(
         rawUrl: String,
         sampleTitle: String = "Dune",
         sampleYear: Int? = 2021,
         sampleImdbId: String? = "tt1160419",
+        isSeries: Boolean = false,
+        sampleSeason: Int = 1,
+        sampleEpisode: Int = 1,
     ): ProviderDiagnosticReport = withContext(Dispatchers.IO) {
         val steps = mutableListOf<ProviderTraceStep>()
         val trimmed = rawUrl.trim()
@@ -1076,19 +1089,24 @@ class JsonScraperEngine @Inject constructor(
         )
 
         val meta = MetadataRecord(
-            cacheKey = "autodetect|$cleanId",
+            cacheKey = "autodetect|$cleanId|${if (isSeries) "SERIES" else "MOVIE"}",
             normalizedTitle = sampleTitle.lowercase(),
             year = sampleYear,
-            contentType = ContentType.MOVIE,
+            contentType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
             displayTitle = sampleTitle,
             imdbId = sampleImdbId,
         )
 
-        // Build template by replacing sample title or IMDb ID if present in the input URL
+        // Build template by replacing sample title, IMDb ID, and season/episode if present in the input URL
         var urlTemplate = trimmed
         val encodedSample = URLEncoder.encode(sampleTitle, "UTF-8")
         if (!sampleImdbId.isNullOrBlank() && urlTemplate.contains(sampleImdbId, ignoreCase = true)) {
             urlTemplate = urlTemplate.replace(sampleImdbId, "{imdbId}", ignoreCase = true)
+        }
+        if (isSeries) {
+            urlTemplate = urlTemplate
+                .replace(":$sampleSeason:$sampleEpisode", ":{season}:{episode}")
+                .replace("/$sampleSeason/$sampleEpisode", "/{season}/{episode}")
         }
         if (urlTemplate.contains(encodedSample, ignoreCase = true)) {
             urlTemplate = urlTemplate.replace(encodedSample, "{titleEncoded}", ignoreCase = true)
@@ -1101,7 +1119,7 @@ class JsonScraperEngine @Inject constructor(
 
         // Case 1: Stremio Addon URL (/manifest.json or /stream/)
         if (trimmed.endsWith("/manifest.json", ignoreCase = true) || trimmed.contains("/stream/", ignoreCase = true)) {
-            steps.add(ProviderTraceStep("1. Format", "OK", "Detected Stremio Addon endpoint"))
+            steps.add(ProviderTraceStep("1. Format", "OK", "Detected Stremio Addon endpoint (${if (isSeries) "Series S${sampleSeason}E${sampleEpisode}" else "Movie"})"))
             val suggested = ScraperProviderConfig(
                 id = "${cleanId}_stremio",
                 name = "$displayName (Stremio)",
@@ -1113,7 +1131,7 @@ class JsonScraperEngine @Inject constructor(
                 search = ScraperSearchConfig(urlTemplate = ""),
                 extract = ScraperExtractConfig(mode = "stremio_addon"),
             )
-            val diag = diagnoseProvider(suggested, meta, runProbe = false)
+            val diag = diagnoseProvider(suggested, meta, season = sampleSeason, episode = sampleEpisode, runProbe = false)
             return@withContext diag.copy(steps = steps + diag.steps, suggestedConfig = suggested)
         }
 
@@ -1511,7 +1529,18 @@ class ScraperRepository @Inject constructor(
         sampleTitle: String = "Dune",
         sampleYear: Int? = 2021,
         sampleImdbId: String? = "tt1160419",
-    ): ProviderDiagnosticReport = engine.autoDetectProvider(rawUrl, sampleTitle, sampleYear, sampleImdbId)
+        isSeries: Boolean = false,
+        sampleSeason: Int = 1,
+        sampleEpisode: Int = 1,
+    ): ProviderDiagnosticReport = engine.autoDetectProvider(
+        rawUrl = rawUrl,
+        sampleTitle = sampleTitle,
+        sampleYear = sampleYear,
+        sampleImdbId = sampleImdbId,
+        isSeries = isSeries,
+        sampleSeason = sampleSeason,
+        sampleEpisode = sampleEpisode,
+    )
 
     fun formatProviderAsJson(config: ScraperProviderConfig): String = engine.formatProviderAsJson(config)
 

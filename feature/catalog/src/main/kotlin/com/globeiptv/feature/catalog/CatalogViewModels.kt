@@ -67,6 +67,7 @@ data class DiscoveryState(
     val koreanDrama: List<DiscoveryItem> = emptyList(),
     val kidsAnimation: List<DiscoveryItem> = emptyList(),
     val isLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
     val error: String? = null,
 )
 
@@ -100,6 +101,8 @@ class HomeViewModel @Inject constructor(
     private val _selectedTab = MutableStateFlow(HomeTab.ALL)
     private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
     private val _serviceFilter = MutableStateFlow(ServiceFilterState())
+    private val categoryPages = mutableMapOf<DiscoveryCategory, Int>()
+    private val exhaustedCategories = mutableSetOf<DiscoveryCategory>()
 
     private data class ServiceFilterState(
         val selected: StreamingService? = null,
@@ -131,7 +134,44 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refreshDiscovery() {
+        categoryPages.clear()
+        exhaustedCategories.clear()
         loadDiscovery(forceRefresh = true)
+    }
+
+    fun loadMoreForTab(tab: HomeTab) {
+        val category = when (tab) {
+            HomeTab.MOVIES -> DiscoveryCategory.MOVIES
+            HomeTab.TV_SERIES -> DiscoveryCategory.TV_SERIES
+            HomeTab.KOREAN_DRAMA -> DiscoveryCategory.KOREAN_DRAMA
+            HomeTab.KIDS_ANIMATION -> DiscoveryCategory.KIDS_ANIMATION
+            else -> return
+        }
+        val cur = _discovery.value
+        if (cur.isLoading || cur.isLoadingMore || category in exhaustedCategories) return
+        val nextPage = (categoryPages[category] ?: 0) + 1
+        viewModelScope.launch {
+            _discovery.value = _discovery.value.copy(isLoadingMore = true)
+            val newItems = runCatching { discoveryRepository.getCategoryPage(category, nextPage) }
+                .getOrDefault(emptyList())
+            if (newItems.isEmpty()) {
+                exhaustedCategories.add(category)
+                _discovery.value = _discovery.value.copy(isLoadingMore = false)
+                return@launch
+            }
+            categoryPages[category] = nextPage
+            val latest = _discovery.value
+            fun List<DiscoveryItem>.appendUnique(added: List<DiscoveryItem>): List<DiscoveryItem> {
+                val seen = map { it.imdbId ?: it.id }.toSet()
+                return this + added.filterNot { (it.imdbId ?: it.id) in seen }
+            }
+            _discovery.value = when (category) {
+                DiscoveryCategory.MOVIES -> latest.copy(movies = latest.movies.appendUnique(newItems), isLoadingMore = false)
+                DiscoveryCategory.TV_SERIES -> latest.copy(series = latest.series.appendUnique(newItems), isLoadingMore = false)
+                DiscoveryCategory.KOREAN_DRAMA -> latest.copy(koreanDrama = latest.koreanDrama.appendUnique(newItems), isLoadingMore = false)
+                DiscoveryCategory.KIDS_ANIMATION -> latest.copy(kidsAnimation = latest.kidsAnimation.appendUnique(newItems), isLoadingMore = false)
+            }
+        }
     }
 
     private fun loadDiscovery(forceRefresh: Boolean) {
@@ -756,9 +796,29 @@ class DetailViewModel @Inject constructor(
                 providerStatusNotes = if (clearExistingScrapers) emptyList() else _uiState.value.providerStatusNotes,
             )
 
+            // Guarantee we have a real IMDb ID (tt...) for Series/Movies before querying IMDb-based providers
+            val resolvedMeta = if (meta.imdbId.isNullOrBlank()) {
+                val lookedUp = runCatching {
+                    metadataRepository.resolveMetadata(
+                        normalizedTitle = meta.normalizedTitle,
+                        displayTitle = meta.displayTitle,
+                        year = meta.year,
+                        contentType = meta.contentType,
+                    )
+                }.getOrNull()
+                if (lookedUp != null && !lookedUp.imdbId.isNullOrBlank()) {
+                    _uiState.value = _uiState.value.copy(metadata = lookedUp)
+                    lookedUp
+                } else {
+                    meta
+                }
+            } else {
+                meta
+            }
+
             try {
                 scraperRepository.resolveForMetadataFlow(
-                    metadata = meta,
+                    metadata = resolvedMeta,
                     season = effectiveSeason,
                     episode = effectiveEpisode,
                     validateLinks = true,
