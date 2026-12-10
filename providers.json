@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T21:40:00Z",
+  "updatedAtUtc": "2026-12-10T22:12:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -139,7 +139,7 @@
     {
       "id": "vidsrc_to",
       "name": "Vidsrc.to (IMDb WebView)",
-      "enabled": true,
+      "enabled": false,
       "priority": 6,
       "supports": [
         "movie",
@@ -545,7 +545,7 @@
     {
       "id": "dramacool_sh_korean",
       "name": "DramaCool (Korean & Asian)",
-      "enabled": true,
+      "enabled": false,
       "priority": 20,
       "supports": [
         "movie",
@@ -574,7 +574,7 @@
     {
       "id": "animekai_anime",
       "name": "AnimeKai (Anime)",
-      "enabled": true,
+      "enabled": false,
       "priority": 21,
       "supports": [
         "movie",
@@ -634,7 +634,7 @@
     {
       "id": "stardima_kids_ar",
       "name": "Stardima Kids & Cartoons (كرتون عربي)",
-      "enabled": true,
+      "enabled": false,
       "priority": 23,
       "supports": [
         "movie",
@@ -665,7 +665,7 @@
     {
       "id": "vidfast_vc_tmdb",
       "name": "VidFast (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 24,
       "supports": [
         "movie",
@@ -1042,7 +1042,7 @@
     {
       "id": "vidrock_net_tmdb",
       "name": "VidRock (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 37,
       "supports": [
         "movie",
@@ -1304,7 +1304,7 @@
     {
       "id": "aradrama_korean_ar",
       "name": "AraDramaTV (دراما كورية وآسيوية)",
-      "enabled": false,
+      "enabled": true,
       "priority": 46,
       "supports": [
         "movie",
