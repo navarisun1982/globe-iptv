@@ -597,4 +597,29 @@ class JsonScraperEngineTest {
         assertEquals("https://cdn.kisskh.example/ep1/master.m3u8", success.candidates.first().streamUrl)
         assertTrue(sniffedUrl!!.contains("/Drama/One-Piece/Episode-1?id=1266&ep=36497"))
     }
+
+    @Test
+    fun checksProviderHealthForOnlineBlockedAndDownStates() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body>Welcome</body></html>"))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("Just a moment... cf-turnstile"))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+
+        val base = server.url("/").toString().trimEnd('/')
+        val p = ScraperProviderConfig(
+            id = "health_test",
+            name = "Health Test",
+            baseUrl = base,
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+
+        val online = engine.checkProviderHealth(p)
+        assertEquals(ProviderHealthStatus.ONLINE, online.status)
+
+        val blocked = engine.checkProviderHealth(p)
+        assertEquals(ProviderHealthStatus.BLOCKED, blocked.status)
+
+        val down = engine.checkProviderHealth(p)
+        assertEquals(ProviderHealthStatus.DOWN, down.status)
+    }
 }

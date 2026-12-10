@@ -16,6 +16,8 @@ import com.globeiptv.core.model.ScraperSearchConfig
 import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.scraper.ProviderDiagnosticReport
+import com.globeiptv.core.scraper.ProviderHealthReport
+import com.globeiptv.core.scraper.ProviderHealthStatus
 import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -224,6 +226,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _providerTestResults = MutableStateFlow<Map<String, String>>(emptyMap())
     val providerTestResults: StateFlow<Map<String, String>> = _providerTestResults.asStateFlow()
+
+    private val _providerHealth = MutableStateFlow<Map<String, ProviderHealthReport>>(emptyMap())
+    val providerHealth: StateFlow<Map<String, ProviderHealthReport>> = _providerHealth.asStateFlow()
+
+    private val _isCheckingProvidersHealth = MutableStateFlow(false)
+    val isCheckingProvidersHealth: StateFlow<Boolean> = _isCheckingProvidersHealth.asStateFlow()
 
     private val _scraperImportState = MutableStateFlow(ScraperImportUiState())
     val scraperImportState: StateFlow<ScraperImportUiState> = _scraperImportState.asStateFlow()
@@ -651,6 +659,45 @@ class SettingsViewModel @Inject constructor(
                 is ProviderResult.Error -> "Error: ${result.message}"
             }
             _providerTestResults.value = _providerTestResults.value + (provider.id to label)
+        }
+    }
+
+    fun checkAllProvidersHealth() {
+        val list = scraperProviders.value
+        if (list.isEmpty() || _isCheckingProvidersHealth.value) return
+        viewModelScope.launch {
+            _isCheckingProvidersHealth.value = true
+            _providerHealth.value = list.associate { p ->
+                p.id to ProviderHealthReport(
+                    providerId = p.id,
+                    status = ProviderHealthStatus.CHECKING,
+                    detail = "Checking...",
+                )
+            }
+            try {
+                scraperRepository.checkAllProvidersHealthFlow(list).collect { report ->
+                    _providerHealth.value = _providerHealth.value + (report.providerId to report)
+                }
+            } finally {
+                _isCheckingProvidersHealth.value = false
+            }
+        }
+    }
+
+    fun disableDownProviders() {
+        val healthMap = _providerHealth.value
+        val downIds = scraperProviders.value
+            .filter { p ->
+                p.enabled && healthMap[p.id]?.status in setOf(
+                    ProviderHealthStatus.DOWN,
+                    ProviderHealthStatus.BLOCKED,
+                )
+            }
+            .map { it.id }
+        if (downIds.isEmpty()) return
+        viewModelScope.launch {
+            downIds.forEach { scraperRepository.setEnabled(it, false) }
+            _statusMessage.value = "Disabled ${downIds.size} down/blocked provider(s)"
         }
     }
 

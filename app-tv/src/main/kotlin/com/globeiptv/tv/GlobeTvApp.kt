@@ -165,6 +165,7 @@ import com.globeiptv.feature.catalog.SearchViewModel
 import com.globeiptv.feature.player.PlayerViewModel
 import com.globeiptv.feature.playlists.PlaylistsViewModel
 import com.globeiptv.feature.settings.AdultPinViewModel
+import com.globeiptv.core.scraper.ProviderHealthStatus
 import com.globeiptv.feature.settings.SettingsViewModel
 import com.globeiptv.feature.settings.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -2614,6 +2615,8 @@ private fun TvSettingsScreen(
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
+    val isCheckingHealth by viewModel.isCheckingProvidersHealth.collectAsStateWithLifecycle()
     val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
@@ -2848,7 +2851,40 @@ private fun TvSettingsScreen(
                         )
                     }
                 }
+                if (providers.isNotEmpty()) {
+                    val onlineCnt = providerHealth.values.count { it.status == ProviderHealthStatus.ONLINE }
+                    val movedCnt = providerHealth.values.count { it.status == ProviderHealthStatus.DOMAIN_CHANGED }
+                    val blockedCnt = providerHealth.values.count { it.status == ProviderHealthStatus.BLOCKED }
+                    val downCnt = providerHealth.values.count { it.status == ProviderHealthStatus.DOWN }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { viewModel.checkAllProvidersHealth() }) {
+                            Text(if (isCheckingHealth) "Checking (${providers.size})..." else "Check All Status (${providers.size})")
+                        }
+                        if (downCnt + blockedCnt > 0) {
+                            Button(onClick = { viewModel.disableDownProviders() }) {
+                                Text("Disable Down (${downCnt + blockedCnt})")
+                            }
+                        }
+                    }
+                    if (providerHealth.isNotEmpty()) {
+                        Text(
+                            text = "● $onlineCnt Online   ↻ $movedCnt Domain Changed   ⚠ $blockedCnt Blocked   ✕ $downCnt Down",
+                            color = GlobeColors.OnSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 providers.forEach { p ->
+                    val health = providerHealth[p.id]
+                    val healthColor = when (health?.status) {
+                        ProviderHealthStatus.ONLINE -> Color(0xFF4CAF50)
+                        ProviderHealthStatus.DOMAIN_CHANGED -> Color(0xFFFFB300)
+                        ProviderHealthStatus.BLOCKED -> Color(0xFFFF7043)
+                        ProviderHealthStatus.DOWN -> GlobeColors.Error
+                        ProviderHealthStatus.CHECKING -> GlobeColors.ElectricCyan
+                        null -> GlobeColors.OnSurfaceVariant
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2860,6 +2896,16 @@ private fun TvSettingsScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("${p.name} (${p.extract.mode})", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                            health?.let { h ->
+                                val prefix = when (h.status) {
+                                    ProviderHealthStatus.ONLINE -> "● "
+                                    ProviderHealthStatus.DOMAIN_CHANGED -> "↻ "
+                                    ProviderHealthStatus.BLOCKED -> "⚠ "
+                                    ProviderHealthStatus.DOWN -> "✕ "
+                                    ProviderHealthStatus.CHECKING -> "⏳ "
+                                }
+                                Text("$prefix${h.detail}", color = healthColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                             testResults[p.id]?.let { res ->
                                 Text(res, color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                             }

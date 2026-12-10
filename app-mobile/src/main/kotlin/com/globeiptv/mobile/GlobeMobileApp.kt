@@ -188,6 +188,7 @@ import com.globeiptv.feature.player.PlayerViewModel
 import com.globeiptv.feature.playlists.PlaylistsViewModel
 import com.globeiptv.feature.settings.AdultPinViewModel
 import com.globeiptv.feature.settings.ProviderLabUiState
+import com.globeiptv.core.scraper.ProviderHealthStatus
 import com.globeiptv.feature.settings.SettingsViewModel
 import com.globeiptv.feature.settings.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -2884,6 +2885,8 @@ private fun MobileSettingsScreen(
     val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
+    val isCheckingHealth by viewModel.isCheckingProvidersHealth.collectAsStateWithLifecycle()
     val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
@@ -3224,9 +3227,50 @@ private fun MobileSettingsScreen(
                     ) {
                         Text("Import Pasted JSON")
                     }
-                    // Configured Providers List with ON/OFF, Test, Delete (Provider Lab is in Admin Account)
+                    if (providers.isNotEmpty()) {
+                        val onlineCnt = providerHealth.values.count { it.status == ProviderHealthStatus.ONLINE }
+                        val movedCnt = providerHealth.values.count { it.status == ProviderHealthStatus.DOMAIN_CHANGED }
+                        val blockedCnt = providerHealth.values.count { it.status == ProviderHealthStatus.BLOCKED }
+                        val downCnt = providerHealth.values.count { it.status == ProviderHealthStatus.DOWN }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { viewModel.checkAllProvidersHealth() },
+                                enabled = !isCheckingHealth,
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            ) {
+                                Text(if (isCheckingHealth) "Checking (${providers.size})..." else "Check All Status (${providers.size})", fontSize = 12.sp)
+                            }
+                            if (downCnt + blockedCnt > 0) {
+                                OutlinedButton(onClick = { viewModel.disableDownProviders() }) {
+                                    Text("Disable Down (${downCnt + blockedCnt})", color = GlobeColors.Error, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        if (providerHealth.isNotEmpty()) {
+                            Text(
+                                text = "● $onlineCnt Online   ↻ $movedCnt Domain Changed   ⚠ $blockedCnt Blocked   ✕ $downCnt Down",
+                                color = GlobeColors.OnSurfaceVariant,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    // Configured Providers List with Live Health Status, ON/OFF, Test, Delete
                     providers.forEach { p ->
                         HorizontalDivider(color = GlobeColors.OutlineVariant)
+                        val health = providerHealth[p.id]
+                        val healthColor = when (health?.status) {
+                            ProviderHealthStatus.ONLINE -> Color(0xFF4CAF50)
+                            ProviderHealthStatus.DOMAIN_CHANGED -> Color(0xFFFFB300)
+                            ProviderHealthStatus.BLOCKED -> Color(0xFFFF7043)
+                            ProviderHealthStatus.DOWN -> GlobeColors.Error
+                            ProviderHealthStatus.CHECKING -> GlobeColors.ElectricCyan
+                            null -> GlobeColors.OnSurfaceVariant
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3235,6 +3279,23 @@ private fun MobileSettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
                                 Text("Mode: ${p.extract.mode} • ${p.baseUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                health?.let { h ->
+                                    val prefix = when (h.status) {
+                                        ProviderHealthStatus.ONLINE -> "● "
+                                        ProviderHealthStatus.DOMAIN_CHANGED -> "↻ "
+                                        ProviderHealthStatus.BLOCKED -> "⚠ "
+                                        ProviderHealthStatus.DOWN -> "✕ "
+                                        ProviderHealthStatus.CHECKING -> "⏳ "
+                                    }
+                                    Text(
+                                        text = "$prefix${h.detail}",
+                                        color = healthColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 testResults[p.id]?.let { res ->
                                     Text(res, color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -3338,6 +3399,8 @@ private fun MobileAccountScreen(
     val adminUsers by viewModel.adminUsersState.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
+    val isCheckingHealth by viewModel.isCheckingProvidersHealth.collectAsStateWithLifecycle()
     val labState by viewModel.providerLab.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -3726,6 +3789,16 @@ private fun MobileAccountScreen(
                                         Column(Modifier.weight(1f)) {
                                             Text(p.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("Mode: ${p.extract.mode} • ${p.baseUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            providerHealth[p.id]?.let { h ->
+                                                val hc = when (h.status) {
+                                                    ProviderHealthStatus.ONLINE -> Color(0xFF4CAF50)
+                                                    ProviderHealthStatus.DOMAIN_CHANGED -> Color(0xFFFFB300)
+                                                    ProviderHealthStatus.BLOCKED -> Color(0xFFFF7043)
+                                                    ProviderHealthStatus.DOWN -> GlobeColors.Error
+                                                    ProviderHealthStatus.CHECKING -> GlobeColors.ElectricCyan
+                                                }
+                                                Text(h.detail, color = hc, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                             testResults[p.id]?.let { res ->
                                                 Text(res, color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }

@@ -59,6 +59,22 @@ data class ProviderDiagnosticReport(
     val suggestedConfig: ScraperProviderConfig? = null,
 )
 
+enum class ProviderHealthStatus {
+    CHECKING,
+    ONLINE,
+    DOMAIN_CHANGED,
+    BLOCKED,
+    DOWN,
+}
+
+data class ProviderHealthReport(
+    val providerId: String,
+    val status: ProviderHealthStatus,
+    val httpCode: Int? = null,
+    val detail: String,
+    val redirectedHost: String? = null,
+)
+
 /**
  * Declarative JSON-driven metadata-to-stream scraper engine (v3).
  * Supports 5 provider modes inside `providers.json`:
@@ -428,6 +444,14 @@ class JsonScraperEngine @Inject constructor(
                     effectiveTemplate.replace("/embed/movie?tmdb={tmdbId}", "/embed/tv?tmdb={tmdbId}&season={season}&episode={episode}", ignoreCase = true)
                 effectiveTemplate.contains("/movie/tmdb/{tmdbId}", ignoreCase = true) ->
                     effectiveTemplate.replace("/movie/tmdb/{tmdbId}", "/tv/tmdb/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/watch/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/watch/movie/{tmdbId}", "/watch/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/api/1/movie/?id={tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/api/1/movie/?id={tmdbId}", "/api/1/tv/?id={tmdbId}&s={season}&e={episode}", ignoreCase = true)
+                effectiveTemplate.contains("/1/movie/{tmdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/1/movie/{tmdbId}", "/1/tv/{tmdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("?video_id={tmdbId}&tmdb=1", ignoreCase = true) ->
+                    effectiveTemplate.replace("?video_id={tmdbId}&tmdb=1", "?video_id={tmdbId}&tmdb=1&s={season}&e={episode}", ignoreCase = true)
                 effectiveTemplate.contains("/embed/{tmdbId}", ignoreCase = true) ->
                     effectiveTemplate.replace("/embed/{tmdbId}", "/embedtv/{tmdbId}&s={season}&e={episode}", ignoreCase = true)
                 effectiveTemplate.contains("/movie/{tmdbId}", ignoreCase = true) ->
@@ -1510,6 +1534,143 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
+    /**
+     * Checks whether a provider's website is ONLINE, DOMAIN_CHANGED (redirected to a new domain),
+     * BLOCKED (HTTP 403/429/503 or anti-bot/CAPTCHA), or DOWN (unreachable, DNS failure, 404/5xx, seized).
+     */
+    suspend fun checkProviderHealth(provider: ScraperProviderConfig): ProviderHealthReport = withContext(Dispatchers.IO) {
+        val base = provider.baseUrl.trim().trimEnd('/')
+        val probeUrl = if (provider.extract.mode.equals("stremio_addon", ignoreCase = true)) {
+            "${base.removeSuffix("/manifest.json")}/manifest.json"
+        } else {
+            "$base/"
+        }
+        val originalHost = probeUrl.toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("www.")
+            ?: return@withContext ProviderHealthReport(
+                providerId = provider.id,
+                status = ProviderHealthStatus.DOWN,
+                detail = "Invalid base URL",
+            )
+
+        val reqBuilder = Request.Builder().url(probeUrl).get()
+        provider.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        if (provider.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            reqBuilder.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            )
+        }
+
+        runCatching {
+            probeClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val code = resp.code
+                val finalHost = resp.request.url.host.lowercase().removePrefix("www.")
+                val source = resp.body?.source()
+                val peek = runCatching {
+                    if (source != null) {
+                        source.request(3072)
+                        val buf = source.buffer.clone()
+                        buf.readUtf8(minOf(buf.size, 3072L))
+                    } else {
+                        ""
+                    }
+                }.getOrDefault("")
+                val lower = peek.lowercase()
+
+                if (SINKHOLE_HOSTS.any { finalHost.contains(it) }) {
+                    return@use ProviderHealthReport(
+                        providerId = provider.id,
+                        status = ProviderHealthStatus.DOWN,
+                        httpCode = code,
+                        detail = "Site closed / deprecated ($finalHost)",
+                        redirectedHost = finalHost,
+                    )
+                }
+
+                if (code == 404 || code == 410 || code in 500..599) {
+                    return@use ProviderHealthReport(
+                        providerId = provider.id,
+                        status = ProviderHealthStatus.DOWN,
+                        httpCode = code,
+                        detail = "Site down (HTTP $code)",
+                    )
+                }
+
+                if (code == 403 || code == 429 || code == 503 ||
+                    lower.contains("cf-turnstile") ||
+                    lower.contains("just a moment...") ||
+                    lower.contains("g-recaptcha") ||
+                    lower.contains("verify you are human")
+                ) {
+                    return@use ProviderHealthReport(
+                        providerId = provider.id,
+                        status = ProviderHealthStatus.BLOCKED,
+                        httpCode = code,
+                        detail = "Blocked / Anti-Bot (HTTP $code)",
+                    )
+                }
+
+                if (code in 200..399) {
+                    val sameRootDomain = finalHost == originalHost ||
+                        finalHost.endsWith(".$originalHost") ||
+                        originalHost.endsWith(".$finalHost")
+                    if (!sameRootDomain) {
+                        return@use ProviderHealthReport(
+                            providerId = provider.id,
+                            status = ProviderHealthStatus.DOMAIN_CHANGED,
+                            httpCode = code,
+                            detail = "Domain changed -> $finalHost",
+                            redirectedHost = finalHost,
+                        )
+                    }
+                    return@use ProviderHealthReport(
+                        providerId = provider.id,
+                        status = ProviderHealthStatus.ONLINE,
+                        httpCode = code,
+                        detail = "Online (HTTP $code)",
+                    )
+                }
+
+                ProviderHealthReport(
+                    providerId = provider.id,
+                    status = ProviderHealthStatus.DOWN,
+                    httpCode = code,
+                    detail = "HTTP $code",
+                )
+            }
+        }.getOrElse { err ->
+            val reason = when {
+                err is java.net.UnknownHostException -> "Domain unreachable (DNS)"
+                err is java.net.SocketTimeoutException -> "Timed out"
+                err is javax.net.ssl.SSLException -> "SSL error"
+                else -> conciseReason(err)
+            }
+            ProviderHealthReport(
+                providerId = provider.id,
+                status = ProviderHealthStatus.DOWN,
+                detail = "Down: $reason",
+            )
+        }
+    }
+
+    fun checkAllProvidersHealthFlow(providers: List<ScraperProviderConfig>): Flow<ProviderHealthReport> = channelFlow {
+        val healthGate = Semaphore(8)
+        for (provider in providers) {
+            launch(Dispatchers.IO) {
+                val report = healthGate.withPermit {
+                    withTimeoutOrNull(PROBE_TIMEOUT_MS + 2_000L) {
+                        checkProviderHealth(provider)
+                    } ?: ProviderHealthReport(
+                        providerId = provider.id,
+                        status = ProviderHealthStatus.DOWN,
+                        detail = "Down: Timed out",
+                    )
+                }
+                send(report)
+            }
+        }
+    }
+
     private fun fetchBody(url: String, headers: Map<String, String>): String? {
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -1561,6 +1722,15 @@ class JsonScraperEngine @Inject constructor(
             "ost",
             "review",
             "reaction",
+        )
+        private val SINKHOLE_HOSTS = listOf(
+            "alliance4creativity.com",
+            "dns.google",
+            "deprecated",
+            "sedoparking.com",
+            "dan.com",
+            "hugedomains.com",
+            "afternic.com",
         )
         private val DIRECT_MEDIA_REGEX = Regex("""https?://[^"'\s<>\\]+(?:\.m3u8|\.mp4|\.mkv|\.webm|\.mpd)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
     }
@@ -1668,6 +1838,12 @@ class ScraperRepository @Inject constructor(
             .firstOrNull()
             ?: ProviderResult.Empty(provider.id)
     }
+
+    suspend fun checkProviderHealth(provider: ScraperProviderConfig): ProviderHealthReport =
+        engine.checkProviderHealth(provider)
+
+    fun checkAllProvidersHealthFlow(providers: List<ScraperProviderConfig>): Flow<ProviderHealthReport> =
+        engine.checkAllProvidersHealthFlow(providers)
 
     suspend fun setEnabled(id: String, enabled: Boolean) = dao.setEnabled(id, enabled)
 
