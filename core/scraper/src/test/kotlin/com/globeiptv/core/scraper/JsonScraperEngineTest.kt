@@ -622,4 +622,95 @@ class JsonScraperEngineTest {
         val down = engine.checkProviderHealth(p)
         assertEquals(ProviderHealthStatus.DOWN, down.status)
     }
+
+    @Test
+    fun generalizesHardcodedImdbTmdbAndWatchUrlsInAutoDetector() {
+        assertEquals(
+            "{baseUrl}/movie/imdb/{imdbId}",
+            engine.generalizeUrlTemplate(
+                rawUrl = "https://autoembed.me/movie/imdb/tt0439572",
+                baseUrl = "https://autoembed.me",
+                sampleTitle = "Dune",
+                sampleImdbId = "tt1160419",
+                isSeries = false,
+                sampleSeason = 1,
+                sampleEpisode = 1,
+            ),
+        )
+        assertEquals(
+            "{baseUrl}/movie/{tmdbId}",
+            engine.generalizeUrlTemplate(
+                rawUrl = "https://7movies.mn/movie/98",
+                baseUrl = "https://7movies.mn",
+                sampleTitle = "Dune",
+                sampleImdbId = "tt1160419",
+                isSeries = false,
+                sampleSeason = 1,
+                sampleEpisode = 1,
+            ),
+        )
+        assertEquals(
+            "{baseUrl}/embed/movie/{tmdbId}",
+            engine.generalizeUrlTemplate(
+                rawUrl = "https://vidsrc.to/embed/movie/11211",
+                baseUrl = "https://vidsrc.to",
+                sampleTitle = "Dune",
+                sampleImdbId = "tt1160419",
+                isSeries = false,
+                sampleSeason = 1,
+                sampleEpisode = 1,
+            ),
+        )
+
+        val larozaDoc = org.jsoup.Jsoup.parse("<html><body><iframe src='https://x.com/e'></iframe></body></html>", "https://laroza1.hair")
+        val (larozaTpl, larozaSel) = engine.discoverSearchTemplateFromHtml(
+            doc = larozaDoc,
+            baseUrl = "https://laroza1.hair",
+            originalUrl = "https://laroza1.hair/play.php?vid=Y0QefJwtd",
+        )
+        assertEquals("{baseUrl}/search.php?keywords={titleEncoded}", larozaTpl)
+        assertTrue(larozaSel.contains("video.php?vid="))
+    }
+
+    @Test
+    fun routesProvidersStrictlyByCategoryAndBlocksHardcodedUrls() = runTest {
+        val arabicProvider = ScraperProviderConfig(
+            id = "laroza_ar",
+            name = "Laroza",
+            categories = listOf("arabic"),
+            baseUrl = "https://laroza1.hair",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/search.php?keywords={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val tmdbProvider = ScraperProviderConfig(
+            id = "vidlink_all",
+            name = "VidLink",
+            categories = listOf("all"),
+            baseUrl = "https://vidlink.pro",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/movie/{tmdbId}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val hardcodedHindi = ScraperProviderConfig(
+            id = "broken_hindi",
+            name = "Broken Hindi",
+            categories = listOf("all"),
+            baseUrl = "https://movies123.pk",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/maatrubhumi-2026-hindi-full-movie-watch-online-free/"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val animeMeta = MetadataRecord(
+            cacheKey = "one_piece|1999|SERIES_EPISODE",
+            normalizedTitle = "one piece",
+            year = 1999,
+            contentType = ContentType.SERIES_EPISODE,
+            displayTitle = "One Piece",
+            genres = listOf("Animation"),
+        )
+
+        assertTrue(!engine.matchesCategory(arabicProvider, com.globeiptv.core.model.DiscoveryCategory.KIDS_ANIMATION, animeMeta))
+        assertTrue(engine.matchesCategory(tmdbProvider, com.globeiptv.core.model.DiscoveryCategory.KIDS_ANIMATION, animeMeta))
+
+        val res = engine.runSingleProvider(hardcodedHindi, animeMeta, season = 1, episode = 1)
+        assertTrue("Hardcoded static URL must be rejected", res is ProviderResult.Error)
+    }
 }

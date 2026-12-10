@@ -892,6 +892,7 @@ class DetailViewModel @Inject constructor(
                     season = effectiveSeason,
                     episode = effectiveEpisode,
                     validateLinks = true,
+                    category = disc?.category,
                 ).collect { res ->
                     val curState = _uiState.value
                     when (res) {

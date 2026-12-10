@@ -1,10 +1,10 @@
 {
-  "versionCode": 20,
-  "versionName": "1.3.4.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.2/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.2/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.4.2: Guaranteed auto-start subtitles (clears stale track overrides, instant IMDb handoff, local UTF-8/CP1256 caching), Smart Subtitle Sync Detection (release + real duration alignment), and Live Subtitle Sync Controls (-2s/-0.5s/0s/+0.5s/+2s + Try Next Sync).",
-  "changelogAr": "الإصدار 1.3.4.2: تشغيل تلقائي مضمون للترجمة فور بدء الفيديو (بدون الحاجة للضغط يدوياً)، كشف ذكي لأفضل ترجمة متزامنة مع مدة الفيديو (مع تصحيح ترميز العربي Windows-1256)، وأزرار ضبط توقيت الترجمة المباشر (-2s / -0.5s / +0.5s / +2s + تجربة ترجمة تالية).",
+  "versionCode": 21,
+  "versionName": "1.3.4.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.3/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.3/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.4.3: Eliminated cross-category stream mixups (ID-first priority + strict category/language routing for Arabic, Korean, Anime/Kids, and Global), Hardcoded URL Guard, Clean-Replace providers.json import, and upgraded Admin Provider Auto-Detector to synthesize real dynamic templates.",
+  "changelogAr": "الإصدار 1.3.4.3: القضاء نهائياً على تداخل الأقسام والروابط الغلط (أولوية مصادر الـ ID + عزل وتوجيه المصادر حسب القسم عربي/كوري/أنمي/عالمي، حماية ضد الروابط الثابتة، تنظيف تلقائي عند استيراد providers.json، وإصلاح Provider Auto-Detector ليولّد قوالب بحث ديناميكية سليمة).",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

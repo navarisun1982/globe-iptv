@@ -1,521 +1,12 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T19:25:00Z",
+  "updatedAtUtc": "2026-12-10T19:45:00Z",
   "providers": [
-    {
-      "id": "laroza_arabic_movies",
-      "name": "Laroza Arabic Movies (عربي)",
-      "enabled": true,
-      "priority": 1,
-      "supports": [
-        "movie"
-      ],
-      "baseUrl": "https://laroza1.hair",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "laroza_arabic_series",
-      "name": "Laroza Arabic Series (مسلسلات عربي)",
-      "enabled": true,
-      "priority": 2,
-      "supports": [
-        "series"
-      ],
-      "baseUrl": "https://laroza1.hair",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "prstej_arabic_movies",
-      "name": "Prstej Arabic Movies (عربي)",
-      "enabled": true,
-      "priority": 3,
-      "supports": [
-        "movie"
-      ],
-      "baseUrl": "https://prstej.beer",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "prstej_arabic_series",
-      "name": "Prstej Arabic Series (مسلسلات عربي)",
-      "enabled": true,
-      "priority": 4,
-      "supports": [
-        "series"
-      ],
-      "baseUrl": "https://prstej.beer",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "iegybest_cimawbas_movies",
-      "name": "CimaWBas Arabic Movies (عربي)",
-      "enabled": true,
-      "priority": 5,
-      "supports": [
-        "movie"
-      ],
-      "baseUrl": "https://iegybest.cimawbas.tv",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "iegybest_cimawbas_series",
-      "name": "CimaWBas Arabic Series (مسلسلات عربي)",
-      "enabled": true,
-      "priority": 6,
-      "supports": [
-        "series"
-      ],
-      "baseUrl": "https://iegybest.cimawbas.tv",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
-        "resultSelector": "a[href*='video.php?vid=']",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "shahid4u_cam_arabic",
-      "name": "Shahid4U Arabic (عربي)",
-      "enabled": true,
-      "priority": 7,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://shahid4u.cam",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "halacima_arabic",
-      "name": "HalaCima Arabic (عربي)",
-      "enabled": true,
-      "priority": 8,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://ww17.halacima.co",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search/{titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "qesset_esheq_arabic",
-      "name": "3isk Qesset Esheq (مسلسلات تركي/عربي)",
-      "enabled": true,
-      "priority": 9,
-      "supports": [
-        "series"
-      ],
-      "baseUrl": "https://3isk.news",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/qissat-esheq/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "stardima_kids_ar",
-      "name": "Stardima Kids & Cartoons (كرتون عربي)",
-      "enabled": true,
-      "priority": 10,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://watch-09.stardima.com.im",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "kisskh_korean_anime",
-      "name": "KissKH (Korean Drama & Anime)",
-      "enabled": true,
-      "priority": 11,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://kisskh.co",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Accept": "application/json, text/html, */*"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/api/DramaList/Search?q={titleEncoded}"
-      },
-      "extract": {
-        "mode": "kisskh"
-      }
-    },
-    {
-      "id": "asia2tv_korean_ar",
-      "name": "Asia2TV (دراما كورية مترجمة)",
-      "enabled": true,
-      "priority": 12,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://ww1.asia2tv.pw",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "aradrama_korean_ar",
-      "name": "AraDramaTV (دراما كورية وآسيوية)",
-      "enabled": true,
-      "priority": 13,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://aradramatv.cc",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "dramacool_sh_korean",
-      "name": "DramaCool (Korean & Asian)",
-      "enabled": true,
-      "priority": 14,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://dramacool.sh",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search?type=movies&keyword={titleEncoded}",
-        "resultSelector": "a[href*='drama-detail'], a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "kissasian_gr_korean",
-      "name": "KissAsian (Korean Drama)",
-      "enabled": true,
-      "priority": 15,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://kissasian.com.gr",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "dramahood_korean",
-      "name": "DramaHood (Korean Drama)",
-      "enabled": true,
-      "priority": 16,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://dramahood.mom",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "viewasian_korean",
-      "name": "ViewAsian (Korean & Asian)",
-      "enabled": true,
-      "priority": 17,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://viewasian.co",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/movie/search/{titleEncoded}",
-        "resultSelector": "a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "animekai_anime",
-      "name": "AnimeKai (Anime)",
-      "enabled": true,
-      "priority": 18,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://animekai.to",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/browser?keyword={titleEncoded}",
-        "resultSelector": "a[href*='/watch/'], a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "aniwave_se_anime",
-      "name": "AniWave (Anime)",
-      "enabled": true,
-      "priority": 19,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://aniwave.se",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/filter?keyword={titleEncoded}",
-        "resultSelector": "a[href*='/watch/'], a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
-    {
-      "id": "miruro_tv_anime",
-      "name": "Miruro.tv (Anime)",
-      "enabled": true,
-      "priority": 20,
-      "supports": [
-        "movie",
-        "series"
-      ],
-      "baseUrl": "https://www.miruro.tv",
-      "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
-      },
-      "search": {
-        "urlTemplate": "{baseUrl}/search?query={titleEncoded}",
-        "resultSelector": "a[href*='/watch/'], a[href]",
-        "hrefAttr": "href"
-      },
-      "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
-    },
     {
       "id": "vidlink_pro_tmdb",
       "name": "VidLink Pro (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 21,
+      "priority": 1,
       "supports": [
         "movie",
         "series"
@@ -535,13 +26,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidfast_vc_tmdb",
       "name": "VidFast (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 22,
+      "priority": 2,
       "supports": [
         "movie",
         "series"
@@ -561,13 +55,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidsrc_sh_tmdb",
       "name": "VidSrc.sh (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 23,
+      "priority": 3,
       "supports": [
         "movie",
         "series"
@@ -587,13 +84,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidsrc_net_tmdb",
       "name": "VidSrc.net (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 24,
+      "priority": 4,
       "supports": [
         "movie",
         "series"
@@ -613,13 +113,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidsrc_nl_tmdb",
       "name": "VidSrc.nl (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 25,
+      "priority": 5,
       "supports": [
         "movie",
         "series"
@@ -639,13 +142,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidsrc_su_tmdb",
       "name": "VidSrc.su (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 26,
+      "priority": 6,
       "supports": [
         "movie",
         "series"
@@ -665,13 +171,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "embed_su_tmdb",
       "name": "Embed.su (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 27,
+      "priority": 7,
       "supports": [
         "movie",
         "series"
@@ -691,13 +200,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "twoembed_cc_tmdb",
       "name": "2Embed (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 28,
+      "priority": 8,
       "supports": [
         "movie",
         "series"
@@ -717,13 +229,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidprime_top_tmdb",
       "name": "VidPrime (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 29,
+      "priority": 9,
       "supports": [
         "movie",
         "series"
@@ -743,13 +258,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidbinge_dev_tmdb",
       "name": "VidBinge (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 30,
+      "priority": 10,
       "supports": [
         "movie",
         "series"
@@ -769,13 +287,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "multiembed_mov_tmdb",
       "name": "MultiEmbed (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 31,
+      "priority": 11,
       "supports": [
         "movie",
         "series"
@@ -795,13 +316,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "nontongo_win_tmdb",
       "name": "NontonGo (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 32,
+      "priority": 12,
       "supports": [
         "movie",
         "series"
@@ -821,13 +345,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "autoembed_tmdb",
       "name": "AutoEmbed TMDB (Multi-Lang)",
       "enabled": true,
-      "priority": 33,
+      "priority": 13,
       "supports": [
         "movie",
         "series"
@@ -847,13 +374,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "movies111_tmdb",
       "name": "111Movies (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 34,
+      "priority": 14,
       "supports": [
         "movie",
         "series"
@@ -873,13 +403,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidnest_fun_tmdb",
       "name": "VidNest (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 35,
+      "priority": 15,
       "supports": [
         "movie",
         "series"
@@ -899,13 +432,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "mapple_fun_tmdb",
       "name": "Mapple.fun (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 36,
+      "priority": 16,
       "supports": [
         "movie",
         "series"
@@ -925,13 +461,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidrock_net_tmdb",
       "name": "VidRock (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 37,
+      "priority": 17,
       "supports": [
         "movie",
         "series"
@@ -951,13 +490,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "rgshows_me_tmdb",
       "name": "RGShows (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 38,
+      "priority": 18,
       "supports": [
         "movie",
         "series"
@@ -977,13 +519,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "viduki_net_tmdb",
       "name": "Viduki (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 39,
+      "priority": 19,
       "supports": [
         "movie",
         "series"
@@ -1003,13 +548,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "vidsrc_to",
       "name": "Vidsrc.to (IMDb WebView)",
       "enabled": true,
-      "priority": 40,
+      "priority": 20,
       "supports": [
         "movie",
         "series"
@@ -1029,13 +577,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "autoembed_me",
       "name": "AutoEmbed.me (IMDb WebView)",
       "enabled": true,
-      "priority": 41,
+      "priority": 21,
       "supports": [
         "movie",
         "series"
@@ -1055,13 +606,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
       "id": "notorrent_stremio",
       "name": "NoTorrent (Stremio)",
       "enabled": true,
-      "priority": 42,
+      "priority": 22,
       "supports": [
         "movie",
         "series"
@@ -1077,33 +631,299 @@
         "mode": "stremio_addon",
         "streamArrayKey": "streams",
         "urlField": "url"
-      }
+      },
+      "categories": [
+        "all"
+      ]
     },
     {
-      "id": "archive_public_domain",
-      "name": "Archive.org (Public Domain)",
+      "id": "sevenmovies_mn_tmdb",
+      "name": "7Movies.mn (TMDB Multi-Lang)",
       "enabled": true,
-      "priority": 43,
+      "priority": 23,
       "supports": [
         "movie",
         "series"
       ],
-      "baseUrl": "https://archive.org",
+      "baseUrl": "https://7movies.mn",
       "headers": {
-        "Accept": "application/json"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title,year&rows=5&output=json"
+        "urlTemplate": "{baseUrl}/movie/{tmdbId}",
+        "resultSelector": "iframe[src]",
+        "hrefAttr": "href"
       },
       "extract": {
-        "mode": "archive_org"
-      }
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "all"
+      ]
+    },
+    {
+      "id": "laroza_arabic_movies",
+      "name": "Laroza Arabic Movies (عربي)",
+      "enabled": true,
+      "priority": 24,
+      "supports": [
+        "movie"
+      ],
+      "baseUrl": "https://laroza1.hair",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "laroza_arabic_series",
+      "name": "Laroza Arabic Series (مسلسلات عربي)",
+      "enabled": true,
+      "priority": 25,
+      "supports": [
+        "series"
+      ],
+      "baseUrl": "https://laroza1.hair",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "prstej_arabic_movies",
+      "name": "Prstej Arabic Movies (عربي)",
+      "enabled": true,
+      "priority": 26,
+      "supports": [
+        "movie"
+      ],
+      "baseUrl": "https://prstej.beer",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "prstej_arabic_series",
+      "name": "Prstej Arabic Series (مسلسلات عربي)",
+      "enabled": true,
+      "priority": 27,
+      "supports": [
+        "series"
+      ],
+      "baseUrl": "https://prstej.beer",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "iegybest_cimawbas_movies",
+      "name": "CimaWBas Arabic Movies (عربي)",
+      "enabled": true,
+      "priority": 28,
+      "supports": [
+        "movie"
+      ],
+      "baseUrl": "https://iegybest.cimawbas.tv",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "iegybest_cimawbas_series",
+      "name": "CimaWBas Arabic Series (مسلسلات عربي)",
+      "enabled": true,
+      "priority": 29,
+      "supports": [
+        "series"
+      ],
+      "baseUrl": "https://iegybest.cimawbas.tv",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
+        "resultSelector": "a[href*='video.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "shahid4u_cam_arabic",
+      "name": "Shahid4U Arabic (عربي)",
+      "enabled": true,
+      "priority": 30,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://shahid4u.cam",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "halacima_arabic",
+      "name": "HalaCima Arabic (عربي)",
+      "enabled": true,
+      "priority": 31,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://ww17.halacima.co",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search/{titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "qesset_esheq_arabic",
+      "name": "3isk Qesset Esheq (مسلسلات تركي/عربي)",
+      "enabled": true,
+      "priority": 32,
+      "supports": [
+        "series"
+      ],
+      "baseUrl": "https://3isk.news",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/qissat-esheq/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic"
+      ]
     },
     {
       "id": "fussshaaar_arabic_movies",
       "name": "Fussshaaar Arabic Movies (عربي)",
       "enabled": true,
-      "priority": 44,
+      "priority": 33,
       "supports": [
         "movie"
       ],
@@ -1122,13 +942,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "arabic"
+      ]
     },
     {
       "id": "fussshaaar_arabic_series",
       "name": "Fussshaaar Arabic Series (مسلسلات عربي)",
       "enabled": true,
-      "priority": 45,
+      "priority": 34,
       "supports": [
         "series"
       ],
@@ -1147,13 +970,16 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "arabic"
+      ]
     },
     {
       "id": "myseed_tv_arabic",
       "name": "MySeed.tv Arabic (عربي)",
       "enabled": true,
-      "priority": 46,
+      "priority": 35,
       "supports": [
         "movie",
         "series"
@@ -1165,7 +991,7 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/find/?word={titleEncoded}",
-        "resultSelector": "a[href]",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
         "hrefAttr": "href"
       },
       "extract": {
@@ -1173,7 +999,331 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "kisskh_korean_anime",
+      "name": "KissKH (Korean Drama & Anime)",
+      "enabled": true,
+      "priority": 36,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://kisskh.co",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "application/json, text/html, */*"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/api/DramaList/Search?q={titleEncoded}"
+      },
+      "extract": {
+        "mode": "kisskh"
+      },
+      "categories": [
+        "korean",
+        "anime",
+        "kids"
+      ]
+    },
+    {
+      "id": "asia2tv_korean_ar",
+      "name": "Asia2TV (دراما كورية مترجمة)",
+      "enabled": true,
+      "priority": 37,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://ww1.asia2tv.pw",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "aradrama_korean_ar",
+      "name": "AraDramaTV (دراما كورية وآسيوية)",
+      "enabled": true,
+      "priority": 38,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://aradramatv.cc",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "dramacool_sh_korean",
+      "name": "DramaCool (Korean & Asian)",
+      "enabled": true,
+      "priority": 39,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://dramacool.sh",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search?type=movies&keyword={titleEncoded}",
+        "resultSelector": "a[href*='drama-detail'], a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "kissasian_gr_korean",
+      "name": "KissAsian (Korean Drama)",
+      "enabled": true,
+      "priority": 40,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://kissasian.com.gr",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "dramahood_korean",
+      "name": "DramaHood (Korean Drama)",
+      "enabled": true,
+      "priority": 41,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://dramahood.mom",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "viewasian_korean",
+      "name": "ViewAsian (Korean & Asian)",
+      "enabled": true,
+      "priority": 42,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://viewasian.co",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/movie/search/{titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "korean"
+      ]
+    },
+    {
+      "id": "stardima_kids_ar",
+      "name": "Stardima Kids & Cartoons (كرتون عربي)",
+      "enabled": true,
+      "priority": 43,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://watch-09.stardima.com.im",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "anime",
+        "kids"
+      ]
+    },
+    {
+      "id": "animekai_anime",
+      "name": "AnimeKai (Anime)",
+      "enabled": true,
+      "priority": 44,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://animekai.to",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/browser?keyword={titleEncoded}",
+        "resultSelector": "a[href*='/watch/'], a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "anime",
+        "kids"
+      ]
+    },
+    {
+      "id": "aniwave_se_anime",
+      "name": "AniWave (Anime)",
+      "enabled": true,
+      "priority": 45,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://aniwave.se",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/filter?keyword={titleEncoded}",
+        "resultSelector": "a[href*='/watch/'], a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "anime",
+        "kids"
+      ]
+    },
+    {
+      "id": "miruro_tv_anime",
+      "name": "Miruro.tv (Anime)",
+      "enabled": true,
+      "priority": 46,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://www.miruro.tv",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search?query={titleEncoded}",
+        "resultSelector": "a[href*='/watch/'], a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "anime",
+        "kids"
+      ]
     },
     {
       "id": "gogoanime_by_anime",
@@ -1199,33 +1349,34 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "anime",
+        "kids"
+      ]
     },
     {
-      "id": "sevenmovies_mn_tmdb",
-      "name": "7Movies.mn (TMDB Multi-Lang)",
+      "id": "archive_public_domain",
+      "name": "Archive.org (Public Domain)",
       "enabled": true,
       "priority": 48,
       "supports": [
         "movie",
         "series"
       ],
-      "baseUrl": "https://7movies.mn",
+      "baseUrl": "https://archive.org",
       "headers": {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9"
+        "Accept": "application/json"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/movie/{tmdbId}",
-        "resultSelector": "iframe[src]",
-        "hrefAttr": "href"
+        "urlTemplate": "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title,year&rows=5&output=json"
       },
       "extract": {
-        "mode": "webview_sniffer",
-        "streamSelector": "iframe[src]",
-        "streamAttr": "src",
-        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+        "mode": "archive_org"
+      },
+      "categories": [
+        "global"
+      ]
     },
     {
       "id": "sevenmovies_ws",
@@ -1250,7 +1401,10 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "global"
+      ]
     },
     {
       "id": "allmovieland_now",
@@ -1276,7 +1430,10 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "global"
+      ]
     },
     {
       "id": "movies123_pk",
@@ -1302,7 +1459,10 @@
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
-      }
+      },
+      "categories": [
+        "global"
+      ]
     }
   ]
 }

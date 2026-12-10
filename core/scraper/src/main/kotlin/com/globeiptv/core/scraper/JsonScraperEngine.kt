@@ -3,6 +3,7 @@ package com.globeiptv.core.scraper
 import com.globeiptv.core.database.ScraperProviderDao
 import com.globeiptv.core.database.ScraperProviderEntity
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
 import com.globeiptv.core.model.ScraperExtractConfig
@@ -155,11 +156,41 @@ class JsonScraperEngine @Inject constructor(
         return if (msg.length > 140) msg.take(137) + "..." else msg.ifBlank { error::class.simpleName ?: "Parse error" }
     }
 
+    internal fun matchesCategory(
+        provider: ScraperProviderConfig,
+        category: DiscoveryCategory?,
+        metadata: MetadataRecord,
+    ): Boolean {
+        val cats = provider.categories.map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        if (cats.isEmpty() || "all" in cats) return true
+
+        val effectiveCategory = category ?: when {
+            metadata.displayTitle.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' } ->
+                DiscoveryCategory.ARABIC
+            metadata.genres.any { g ->
+                g.equals("Animation", ignoreCase = true) ||
+                    g.equals("Anime", ignoreCase = true) ||
+                    g.equals("Kids", ignoreCase = true)
+            } -> DiscoveryCategory.KIDS_ANIMATION
+            metadata.contentType == ContentType.SERIES_EPISODE -> DiscoveryCategory.TV_SERIES
+            else -> DiscoveryCategory.MOVIES
+        }
+
+        return when (effectiveCategory) {
+            DiscoveryCategory.ARABIC -> "arabic" in cats
+            DiscoveryCategory.KOREAN_DRAMA -> "korean" in cats
+            DiscoveryCategory.KIDS_ANIMATION -> "anime" in cats || "kids" in cats
+            DiscoveryCategory.MOVIES -> "global" in cats || "movies" in cats
+            DiscoveryCategory.TV_SERIES -> "global" in cats || "series" in cats
+        }
+    }
+
     suspend fun resolveStreams(
         providers: List<ScraperProviderConfig>,
         metadata: MetadataRecord,
         season: Int? = null,
         episode: Int? = null,
+        category: DiscoveryCategory? = null,
     ): List<ProviderResult> = coroutineScope {
         val typeKey = when (metadata.contentType) {
             ContentType.MOVIE -> "movie"
@@ -168,7 +199,11 @@ class JsonScraperEngine @Inject constructor(
         }
 
         providers
-            .filter { it.enabled && it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } }
+            .filter {
+                it.enabled &&
+                    it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } &&
+                    matchesCategory(it, category, metadata)
+            }
             .sortedBy { it.priority }
             .map { provider ->
                 async(Dispatchers.IO) {
@@ -192,6 +227,7 @@ class JsonScraperEngine @Inject constructor(
         season: Int? = null,
         episode: Int? = null,
         validateLinks: Boolean = true,
+        category: DiscoveryCategory? = null,
     ): Flow<ProviderResult> = channelFlow {
         val typeKey = when (metadata.contentType) {
             ContentType.MOVIE -> "movie"
@@ -200,7 +236,11 @@ class JsonScraperEngine @Inject constructor(
         }
 
         val matching = providers
-            .filter { it.enabled && it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } }
+            .filter {
+                it.enabled &&
+                    it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } &&
+                    matchesCategory(it, category, metadata)
+            }
             .sortedBy { it.priority }
 
         for (provider in matching) {
@@ -491,7 +531,17 @@ class JsonScraperEngine @Inject constructor(
         episode: Int?,
     ): ProviderResult {
         return runCatching {
-            when (provider.extract.mode.lowercase()) {
+            val mode = provider.extract.mode.lowercase()
+            // Hardcoded URL Guard: reject static single-movie/episode URLs that would hijack unrelated titles
+            if (mode in setOf("css", "webview_sniffer", "json_api") &&
+                !hasDynamicPlaceholder(provider.search.urlTemplate)
+            ) {
+                return ProviderResult.Error(
+                    provider.id,
+                    "Skipped hardcoded URL (needs {tmdbId}, {imdbId}, or {titleEncoded})",
+                )
+            }
+            when (mode) {
                 "stremio_addon" -> runStremioAddon(provider, metadata, season, episode)
                 "archive_org" -> runArchiveOrg(provider, metadata)
                 "kisskh" -> runKissKh(provider, metadata, season, episode)
@@ -1280,25 +1330,16 @@ class JsonScraperEngine @Inject constructor(
             imdbId = sampleImdbId,
         )
 
-        // Build template by replacing sample title, IMDb ID, and season/episode if present in the input URL
-        var urlTemplate = trimmed
-        val encodedSample = URLEncoder.encode(sampleTitle, "UTF-8")
-        if (!sampleImdbId.isNullOrBlank() && urlTemplate.contains(sampleImdbId, ignoreCase = true)) {
-            urlTemplate = urlTemplate.replace(sampleImdbId, "{imdbId}", ignoreCase = true)
-        }
-        if (isSeries) {
-            urlTemplate = urlTemplate
-                .replace(":$sampleSeason:$sampleEpisode", ":{season}:{episode}")
-                .replace("/$sampleSeason/$sampleEpisode", "/{season}/{episode}")
-        }
-        if (urlTemplate.contains(encodedSample, ignoreCase = true)) {
-            urlTemplate = urlTemplate.replace(encodedSample, "{titleEncoded}", ignoreCase = true)
-        } else if (urlTemplate.contains(sampleTitle, ignoreCase = true)) {
-            urlTemplate = urlTemplate.replace(sampleTitle, "{titleEncoded}", ignoreCase = true)
-        }
-        if (urlTemplate.startsWith(baseUrl, ignoreCase = true)) {
-            urlTemplate = "{baseUrl}" + urlTemplate.substring(baseUrl.length)
-        }
+        // Build dynamic template: generalize ANY IMDb ID, numeric TMDB ID, season/episode, or sample title
+        var urlTemplate = generalizeUrlTemplate(
+            rawUrl = trimmed,
+            baseUrl = baseUrl,
+            sampleTitle = sampleTitle,
+            sampleImdbId = sampleImdbId,
+            isSeries = isSeries,
+            sampleSeason = sampleSeason,
+            sampleEpisode = sampleEpisode,
+        )
 
         // Case 1: Stremio Addon URL (/manifest.json or /stream/)
         if (trimmed.endsWith("/manifest.json", ignoreCase = true) || trimmed.contains("/stream/", ignoreCase = true)) {
@@ -1371,6 +1412,21 @@ class JsonScraperEngine @Inject constructor(
         val hasDirectRegexMatch = DIRECT_MEDIA_REGEX.containsMatchIn(body)
         val iframes = doc.select("iframe[src]")
 
+        // NEVER emit a hardcoded single-movie watch URL as urlTemplate: synthesize the site's real search template!
+        var synthesizedSearchSelector = ""
+        if (!hasDynamicPlaceholder(urlTemplate)) {
+            val (searchTpl, searchSel) = discoverSearchTemplateFromHtml(doc, baseUrl, trimmed)
+            urlTemplate = searchTpl
+            synthesizedSearchSelector = searchSel
+            steps.add(
+                ProviderTraceStep(
+                    "1b. Template Generalized",
+                    "OK",
+                    "Converted watch page into dynamic search template: $urlTemplate (selector: $searchSel)",
+                ),
+            )
+        }
+
         if (hasDirectVideoTag || hasDirectRegexMatch) {
             steps.add(ProviderTraceStep("2. Direct Media", "OK", "Found direct media in static HTML (no JS needed)"))
             val suggested = ScraperProviderConfig(
@@ -1381,7 +1437,11 @@ class JsonScraperEngine @Inject constructor(
                 supports = listOf("movie", "series"),
                 baseUrl = baseUrl,
                 headers = defaultHeaders,
-                search = ScraperSearchConfig(urlTemplate = urlTemplate),
+                search = ScraperSearchConfig(
+                    urlTemplate = urlTemplate,
+                    resultSelector = synthesizedSearchSelector,
+                    hrefAttr = "href",
+                ),
                 extract = ScraperExtractConfig(
                     mode = "css",
                     streamSelector = if (hasDirectVideoTag) "video source[src], video[src]" else "",
@@ -1403,15 +1463,16 @@ class JsonScraperEngine @Inject constructor(
             val parentTag = matchingAnchor.parent()?.tagName().orEmpty()
             val parentClass = matchingAnchor.parent()?.className()?.split(" ")?.firstOrNull { it.isNotBlank() }
             when {
+                href.contains("video.php?vid=", true) -> "a[href*='video.php?vid=']"
                 href.contains("/movie", true) -> "a[href*='/movie']"
                 href.contains("/watch", true) -> "a[href*='/watch']"
                 href.contains("/film", true) -> "a[href*='/film']"
                 !parentClass.isNullOrBlank() -> ".$parentClass a[href]"
                 parentTag == "article" -> "article a[href]"
-                else -> "a[href]"
+                else -> "article a[href], .card a[href]"
             }
         } else {
-            ""
+            synthesizedSearchSelector
         }
 
         if (detectedResultSelector.isNotBlank()) {
@@ -1486,6 +1547,103 @@ class JsonScraperEngine @Inject constructor(
             ),
         )
         ProviderDiagnosticReport(cleanId, steps, ProviderResult.Empty(cleanId), suggestedConfig = suggested)
+    }
+
+    internal fun hasDynamicPlaceholder(urlTemplate: String): Boolean {
+        return urlTemplate.contains("{titleEncoded}", ignoreCase = true) ||
+            urlTemplate.contains("{title}", ignoreCase = true) ||
+            urlTemplate.contains("{imdbId}", ignoreCase = true) ||
+            urlTemplate.contains("{tmdbId}", ignoreCase = true) ||
+            urlTemplate.contains("{tvmazeId}", ignoreCase = true)
+    }
+
+    internal fun generalizeUrlTemplate(
+        rawUrl: String,
+        baseUrl: String,
+        sampleTitle: String,
+        sampleImdbId: String?,
+        isSeries: Boolean,
+        sampleSeason: Int,
+        sampleEpisode: Int,
+    ): String {
+        var tpl = rawUrl.trim()
+        val encodedSample = URLEncoder.encode(sampleTitle, "UTF-8")
+
+        // 1. Replace ANY IMDb ID (tt1234567), not just sampleImdbId
+        tpl = IMDB_ID_REGEX.replace(tpl, "{imdbId}")
+        if (!sampleImdbId.isNullOrBlank() && tpl.contains(sampleImdbId, ignoreCase = true)) {
+            tpl = tpl.replace(sampleImdbId, "{imdbId}", ignoreCase = true)
+        }
+
+        // 2. Replace numeric TMDB IDs in common embed/movie/tv paths & query params
+        tpl = TMDB_TV_PATH_REGEX.replace(tpl) { m ->
+            "${m.groupValues[1]}{tmdbId}/{season}/{episode}"
+        }
+        tpl = TMDB_MOVIE_PATH_REGEX.replace(tpl) { m ->
+            "${m.groupValues[1]}{tmdbId}"
+        }
+        tpl = TMDB_QUERY_REGEX.replace(tpl) { m ->
+            "${m.groupValues[1]}{tmdbId}"
+        }
+
+        // 3. Replace season/episode & sample title if present
+        if (isSeries) {
+            tpl = tpl
+                .replace(":$sampleSeason:$sampleEpisode", ":{season}:{episode}")
+                .replace("/$sampleSeason/$sampleEpisode", "/{season}/{episode}")
+        }
+        if (tpl.contains(encodedSample, ignoreCase = true)) {
+            tpl = tpl.replace(encodedSample, "{titleEncoded}", ignoreCase = true)
+        } else if (tpl.contains(sampleTitle, ignoreCase = true)) {
+            tpl = tpl.replace(sampleTitle, "{titleEncoded}", ignoreCase = true)
+        }
+
+        if (tpl.startsWith(baseUrl, ignoreCase = true)) {
+            tpl = "{baseUrl}" + tpl.substring(baseUrl.length)
+        }
+        return tpl
+    }
+
+    internal fun discoverSearchTemplateFromHtml(
+        doc: org.jsoup.nodes.Document,
+        baseUrl: String,
+        originalUrl: String,
+    ): Pair<String, String> {
+        val lowerUrl = originalUrl.lowercase()
+        // Arabic PHP-video pattern (Laroza, Prstej, Fussshaaar, CimaWBas)
+        if (lowerUrl.contains("play.php?vid=") || lowerUrl.contains("video.php?vid=")) {
+            return "{baseUrl}/search.php?keywords={titleEncoded}" to "a[href*='video.php?vid=']"
+        }
+
+        val knownSearchInputs = listOf("s", "keywords", "keyword", "word", "q", "query", "story", "search", "find")
+        for (form in doc.select("form")) {
+            val input = form.select("input[name]").firstOrNull { inp ->
+                val name = inp.attr("name").lowercase()
+                val type = inp.attr("type").lowercase()
+                (type.isBlank() || type == "text" || type == "search") && name in knownSearchInputs
+            } ?: continue
+
+            val paramName = input.attr("name").trim()
+            val rawAction = form.attr("action").trim()
+            val actionPath = when {
+                rawAction.isBlank() || rawAction == "/" -> "/"
+                rawAction.startsWith(baseUrl, ignoreCase = true) -> rawAction.substring(baseUrl.length).ifBlank { "/" }
+                rawAction.startsWith("/") -> rawAction
+                !rawAction.startsWith("http", ignoreCase = true) -> "/$rawAction"
+                else -> "/"
+            }
+            val sep = if (actionPath.contains("?")) "&" else "?"
+            val template = "{baseUrl}$actionPath$sep$paramName={titleEncoded}"
+            val selector = when {
+                actionPath.contains("search.php", true) -> "a[href*='video.php?vid='], article a[href]"
+                lowerUrl.contains("/movies/", true) -> "a[href*='/movies/']"
+                lowerUrl.contains("/movie/", true) -> "a[href*='/movie/']"
+                else -> "article a[href], .card a[href], .movie-card a[href]"
+            }
+            return template to selector
+        }
+
+        return "{baseUrl}/?s={titleEncoded}" to "article a[href], .card a[href], a[href*='/movie'], a[href*='/watch']"
     }
 
     fun formatProviderAsJson(config: ScraperProviderConfig): String {
@@ -1699,6 +1857,19 @@ class JsonScraperEngine @Inject constructor(
         private const val MIN_MOVIE_BYTES = 2_000_000L
         private const val DEFAULT_REGEX_FALLBACK = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)"""
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+        private val IMDB_ID_REGEX = Regex("""\btt\d{6,9}\b""", RegexOption.IGNORE_CASE)
+        private val TMDB_TV_PATH_REGEX = Regex(
+            """(/(?:v[23]/)?(?:embed|watch)?/?(?:tv|series)/(?:tmdb/)?)(\d{2,9})/(\d{1,3})/(\d{1,4})""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TMDB_MOVIE_PATH_REGEX = Regex(
+            """(/(?:v[23]/)?(?:embed|watch|1)?/?(?:movie|movies|embed)/(?:tmdb/)?)(\d{2,9})(?=$|[/?#])""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TMDB_QUERY_REGEX = Regex(
+            """([?&](?:tmdb|video_id|id)=)(\d{2,9})(?=$|&)""",
+            RegexOption.IGNORE_CASE,
+        )
         private val EPISODE_NUMBER_REGEX = Regex(
             """(?:الحلقة|حلقة|episode|ep\.?)\s*(\d{1,4})\b|\bS\d{1,2}E(\d{1,4})\b""",
             RegexOption.IGNORE_CASE,
@@ -1751,7 +1922,7 @@ class ScraperRepository @Inject constructor(
         }
     }
 
-    suspend fun importProvidersJson(rawJson: String): Int = withContext(Dispatchers.IO) {
+    suspend fun importProvidersJson(rawJson: String, replaceExisting: Boolean = false): Int = withContext(Dispatchers.IO) {
         val parsed = engine.parseProvidersJson(rawJson)
         if (parsed.isEmpty()) {
             throw IllegalArgumentException("No providers found in JSON")
@@ -1765,11 +1936,15 @@ class ScraperRepository @Inject constructor(
                 configJson = json.encodeToString(cfg),
             )
         }
+        // Clean-replace when importing a full providers.json bundle so stale/hardcoded providers cannot linger
+        if (replaceExisting && entities.size >= 3) {
+            dao.deleteAll()
+        }
         dao.upsertAll(entities)
         entities.size
     }
 
-    suspend fun importProvidersFromUrl(url: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun importProvidersFromUrl(url: String, replaceExisting: Boolean = true): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmed = url.trim()
             if (trimmed.isEmpty()) {
@@ -1799,7 +1974,7 @@ class ScraperRepository @Inject constructor(
             if (body.isBlank()) {
                 throw IllegalStateException("Server returned an empty response")
             }
-            importProvidersJson(body)
+            importProvidersJson(body, replaceExisting = replaceExisting)
         }
     }
 
@@ -1905,12 +2080,13 @@ class ScraperRepository @Inject constructor(
         metadata: MetadataRecord,
         season: Int? = null,
         episode: Int? = null,
+        category: DiscoveryCategory? = null,
     ): List<ProviderResult> {
         val enabledConfigs = dao.getEnabled().mapNotNull { entity ->
             runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
                 ?.copy(enabled = true)
         }
-        return engine.resolveStreams(enabledConfigs, metadata, season, episode)
+        return engine.resolveStreams(enabledConfigs, metadata, season, episode, category = category)
     }
 
     fun resolveForMetadataFlow(
@@ -1918,6 +2094,7 @@ class ScraperRepository @Inject constructor(
         season: Int? = null,
         episode: Int? = null,
         validateLinks: Boolean = true,
+        category: DiscoveryCategory? = null,
     ): Flow<ProviderResult> = flow {
         val enabledConfigs = dao.getEnabled().mapNotNull { entity ->
             runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
@@ -1930,6 +2107,7 @@ class ScraperRepository @Inject constructor(
             season = season,
             episode = episode,
             validateLinks = validateLinks,
+            category = category,
         ).collect { emit(it) }
     }
 }

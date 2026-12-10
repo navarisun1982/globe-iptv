@@ -251,6 +251,7 @@ data class ScraperProviderConfig(
     val enabled: Boolean = true,
     val priority: Int = 100,
     val supports: List<String> = listOf("movie", "series"),
+    val categories: List<String> = listOf("all"),
     val baseUrl: String,
     val headers: Map<String, String> = emptyMap(),
     val search: ScraperSearchConfig,

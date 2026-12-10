@@ -317,4 +317,7 @@ interface ScraperProviderDao {
 
     @Query("DELETE FROM scraper_providers WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM scraper_providers")
+    suspend fun deleteAll()
 }
