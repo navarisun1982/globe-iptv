@@ -27,6 +27,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +38,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -54,6 +59,8 @@ data class OnlineSubtitle(
     val label: String,
     val url: String,
     val matchesPreferredLang: Boolean = false,
+    val syncScore: Int = 50,
+    val syncBadge: String? = null,
 )
 
 data class PlaybackUiState(
@@ -71,6 +78,7 @@ data class PlaybackUiState(
     val externalSubtitleUrl: String? = null,
     val externalSubtitleLabel: String? = null,
     val subtitleStatus: String? = null,
+    val subtitleOffsetMs: Long = 0L,
     val activeSourceName: String? = null,
     val failoverStatus: String? = null,
     val errorMessage: String? = null,
@@ -78,7 +86,7 @@ data class PlaybackUiState(
 
 /**
  * Lightweight handoff buffer so Detail screens can pass the full ordered list of verified
- * StreamCandidates (including per-source HTTP headers) to PlayerViewModel for automatic failover.
+ * StreamCandidates (including per-source HTTP headers) and optional IMDb ID to PlayerViewModel.
  */
 object StreamFailoverQueue {
     @Volatile
@@ -87,11 +95,18 @@ object StreamFailoverQueue {
     @Volatile
     private var startIndex: Int = 0
 
+    @Volatile
+    private var lastImdbId: String? = null
+
     @Synchronized
-    fun prepare(list: List<StreamCandidate>, selectedIndex: Int = 0) {
+    fun prepare(list: List<StreamCandidate>, selectedIndex: Int = 0, imdbId: String? = null) {
         candidates = list
         startIndex = selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+        lastImdbId = imdbId?.takeIf { it.startsWith("tt") }
     }
+
+    @Synchronized
+    fun peekImdbId(): String? = lastImdbId
 
     @Synchronized
     fun consumeMatching(streamUrl: String): Pair<List<StreamCandidate>, Int>? {
@@ -111,6 +126,7 @@ object StreamFailoverQueue {
     fun clear() {
         candidates = emptyList()
         startIndex = 0
+        lastImdbId = null
     }
 }
 
@@ -132,6 +148,12 @@ class GlobePlayerController @Inject constructor(
     private var currentCandidateIndex: Int = 0
     private var currentTitle: String = ""
     private var currentIsLive: Boolean = false
+    private var activeRawSubtitleText: String? = null
+    private var activeSubtitleIsVtt: Boolean = false
+    private var activeSubtitleOffsetMs: Long = 0L
+    private var activeOnlineSubtitleIndex: Int = -1
+    private var userManuallyDisabledSubs: Boolean = false
+    private var autoSelectedTrackForCurrentMedia: Boolean = false
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -198,6 +220,33 @@ class GlobePlayerController @Inject constructor(
                         }
                     }
                     _state.update { it.copy(audioTracks = audio, subtitleTracks = subs) }
+
+                    // Guarantee auto-selection when Auto-Enable Subtitles is ON (or an external subtitle was attached)
+                    if (!userManuallyDisabledSubs &&
+                        !autoSelectedTrackForCurrentMedia &&
+                        subs.isNotEmpty() &&
+                        (autoEnableSubs || _state.value.externalSubtitleLabel != null)
+                    ) {
+                        val extLabel = _state.value.externalSubtitleLabel
+                        val prefCodes = preferredLanguageCodes(preferredSubLanguage)
+                        val targetSub = when {
+                            extLabel != null ->
+                                subs.lastOrNull { it.label.equals(extLabel, ignoreCase = true) }
+                                    ?: subs.lastOrNull()
+                            else ->
+                                subs.firstOrNull { tr ->
+                                    val l = tr.language?.lowercase(Locale.US).orEmpty()
+                                    val lbl = tr.label.lowercase(Locale.US)
+                                    prefCodes.any { code -> l.startsWith(code) || lbl.contains(preferredSubLanguage.lowercase(Locale.US)) }
+                                }
+                        }
+                        if (targetSub != null) {
+                            autoSelectedTrackForCurrentMedia = true
+                            if (!targetSub.isSelected) {
+                                selectTrack(targetSub)
+                            }
+                        }
+                    }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -320,6 +369,10 @@ class GlobePlayerController @Inject constructor(
                         else -> "Sub"
                     }
                     val shortName = fileName.takeIf { it.isNotBlank() }?.take(34) ?: "OpenSubtitles #${i + 1}"
+                    val releaseScore = SubtitleSyncEngine.scoreReleaseMatch(
+                        fileNameOrLabel = "$fileName $shortName",
+                        streamHint = "${_state.value.activeSourceName.orEmpty()} ${_state.value.streamUrl}",
+                    )
                     parsed.add(
                         OnlineSubtitle(
                             id = id,
@@ -327,25 +380,131 @@ class GlobePlayerController @Inject constructor(
                             label = "$langDisplay • $shortName",
                             url = url,
                             matchesPreferredLang = matchesPref,
+                            syncScore = releaseScore,
                         ),
                     )
                 }
-                val preferred = parsed.filter { it.matchesPreferredLang }.take(6)
+                val preferred = parsed
+                    .filter { it.matchesPreferredLang }
+                    .sortedByDescending { it.syncScore }
+                    .take(8)
                 val others = parsed.filterNot { it.matchesPreferredLang }
-                    .sortedBy { if (it.lang.startsWith("en")) 0 else 1 }
+                    .sortedWith(compareBy<OnlineSubtitle> { if (it.lang.startsWith("en")) 0 else 1 }.thenByDescending { it.syncScore })
                     .take(6)
                 (preferred + others).distinctBy { it.url }
             }
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Downloads top preferred-language subtitle candidates in parallel, decodes UTF-8/Windows-1256,
+     * scores their actual SRT/VTT duration alignment against [videoDurationMs], and returns
+     * the re-ranked list + the best-synced subtitle's decoded text ready for instant local playback.
+     */
+    suspend fun rankOnlineSubtitlesBySync(
+        subs: List<OnlineSubtitle>,
+        videoDurationMs: Long,
+    ): Pair<List<OnlineSubtitle>, Pair<OnlineSubtitle, String>?> = coroutineScope {
+        val preferred = subs.filter { it.matchesPreferredLang }
+        if (preferred.isEmpty()) return@coroutineScope subs to null
+
+        val topCandidates = preferred.take(4)
+        val evaluated = topCandidates.map { sub ->
+            async(Dispatchers.IO) {
+                val rawText = downloadSubtitleUtf8(sub.url)
+                if (rawText.isNullOrBlank()) {
+                    Triple(sub.copy(syncScore = sub.syncScore - 60, syncBadge = "Unavailable"), null as String?, -100)
+                } else {
+                    val timing = SubtitleSyncEngine.inspectTiming(rawText)
+                    val (durScore, durNote) = SubtitleSyncEngine.scoreDurationAlignment(timing, videoDurationMs)
+                    val total = sub.syncScore + durScore
+                    val updated = sub.copy(
+                        syncScore = total,
+                        syncBadge = durNote,
+                    )
+                    Triple(updated, rawText, total)
+                }
+            }
+        }.awaitAll().sortedByDescending { it.third }
+
+        val evaluatedByUrl = evaluated.associateBy { it.first.url }
+        val reordered = buildList {
+            evaluated.forEach { add(it.first) }
+            subs.forEach { if (it.url !in evaluatedByUrl) add(it) }
+        }
+        val bestTriple = evaluated.firstOrNull { it.second != null }
+        val bestPair = bestTriple?.let { it.first to it.second!! }
+        reordered to bestPair
+    }
+
+    private fun downloadSubtitleUtf8(url: String): String? {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "GlobeIPTV/1.3 (Android Subtitle Client)")
+            .header("Accept", "text/plain, text/vtt, application/x-subrip, */*")
+            .get()
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                SubtitleSyncEngine.decodeToUtf8(bytes)
+            }
+        }.getOrNull()
+    }
+
+    private fun writeLocalSubtitleFile(rawUtf8Text: String, isVtt: Boolean, offsetMs: Long): Uri? {
+        return runCatching {
+            val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
+            val ext = if (isVtt) "vtt" else "srt"
+            val file = File(dir, "active_sub_${offsetMs}.$ext")
+            val content = SubtitleSyncEngine.shiftTimestamps(rawUtf8Text, offsetMs)
+            file.writeText(content, StandardCharsets.UTF_8)
+            Uri.fromFile(file)
+        }.getOrNull()
+    }
+
     fun setOnlineSubtitles(subs: List<OnlineSubtitle>, status: String? = null) {
         _state.update { it.copy(onlineSubtitles = subs, subtitleStatus = status) }
+    }
+
+    suspend fun selectOnlineSubtitleSmart(sub: OnlineSubtitle, preloadedUtf8Text: String? = null) {
+        val cur = _state.value
+        if (cur.streamUrl.isBlank()) return
+        userManuallyDisabledSubs = false
+        val rawText = preloadedUtf8Text ?: withContext(Dispatchers.IO) { downloadSubtitleUtf8(sub.url) }
+        val isVtt = rawText?.trimStart()?.startsWith("WEBVTT", ignoreCase = true) == true ||
+            sub.url.lowercase(Locale.US).endsWith(".vtt")
+        activeRawSubtitleText = rawText
+        activeSubtitleIsVtt = isVtt
+        activeSubtitleOffsetMs = 0L
+        activeOnlineSubtitleIndex = cur.onlineSubtitles.indexOfFirst { it.url == sub.url }
+
+        val localUri = rawText?.let { writeLocalSubtitleFile(it, isVtt, 0L) } ?: Uri.parse(sub.url)
+        val badgeText = sub.syncBadge?.let { " • $it" }.orEmpty()
+        withContext(Dispatchers.Main) {
+            val resumeAt = currentPositionMs()
+            playStream(
+                title = cur.title,
+                streamUrl = cur.streamUrl,
+                isLive = cur.isLive,
+                headers = currentHeaders,
+                resumePositionMs = resumeAt,
+                subtitleUri = localUri,
+                subtitleLabel = sub.label,
+                preserveOnlineSubs = _state.value.onlineSubtitles,
+                subtitleStatus = "✓ ${sub.label}$badgeText",
+            )
+        }
     }
 
     fun selectOnlineSubtitle(sub: OnlineSubtitle) {
         val cur = _state.value
         if (cur.streamUrl.isBlank()) return
+        userManuallyDisabledSubs = false
+        activeRawSubtitleText = null
+        activeSubtitleOffsetMs = 0L
+        activeOnlineSubtitleIndex = cur.onlineSubtitles.indexOfFirst { it.url == sub.url }
         val resumeAt = currentPositionMs()
         playStream(
             title = cur.title,
@@ -357,6 +516,59 @@ class GlobePlayerController @Inject constructor(
             subtitleLabel = sub.label,
             preserveOnlineSubs = cur.onlineSubtitles,
         )
+    }
+
+    /**
+     * Shifts the currently active subtitle earlier (negative ms) or later (positive ms)
+     * by rewriting the local cached SRT/VTT file and hot-reloading at the exact playback position.
+     */
+    suspend fun adjustSubtitleOffset(deltaMs: Long) {
+        val cur = _state.value
+        if (cur.streamUrl.isBlank()) return
+        var raw = activeRawSubtitleText
+        if (raw == null && !cur.externalSubtitleUrl.isNullOrBlank() && cur.externalSubtitleUrl.startsWith("http", true)) {
+            raw = withContext(Dispatchers.IO) { downloadSubtitleUtf8(cur.externalSubtitleUrl) }
+            activeRawSubtitleText = raw
+        }
+        if (raw == null) {
+            _state.update { it.copy(subtitleStatus = "Sync offset works on online/external subtitles") }
+            return
+        }
+        val newOffset = (activeSubtitleOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
+        activeSubtitleOffsetMs = newOffset
+        val localUri = withContext(Dispatchers.IO) {
+            writeLocalSubtitleFile(raw, activeSubtitleIsVtt, newOffset)
+        } ?: return
+        val offsetSec = String.format(Locale.US, "%+.1fs", newOffset / 1000.0)
+        withContext(Dispatchers.Main) {
+            val resumeAt = currentPositionMs()
+            playStream(
+                title = cur.title,
+                streamUrl = cur.streamUrl,
+                isLive = cur.isLive,
+                headers = currentHeaders,
+                resumePositionMs = resumeAt,
+                subtitleUri = localUri,
+                subtitleLabel = cur.externalSubtitleLabel ?: "Subtitle",
+                preserveOnlineSubs = cur.onlineSubtitles,
+                subtitleStatus = "Subtitle sync: $offsetSec",
+            )
+            _state.update { it.copy(subtitleOffsetMs = newOffset) }
+        }
+    }
+
+    suspend fun resetSubtitleOffset() {
+        if (activeSubtitleOffsetMs == 0L) return
+        adjustSubtitleOffset(-activeSubtitleOffsetMs)
+    }
+
+    suspend fun tryNextOnlineSubtitle() {
+        val subs = _state.value.onlineSubtitles
+        val preferred = subs.filter { it.matchesPreferredLang }.ifEmpty { subs }
+        if (preferred.isEmpty()) return
+        val currentIdx = preferred.indexOfFirst { it.label == _state.value.externalSubtitleLabel }
+        val next = preferred[(currentIdx + 1) % preferred.size]
+        selectOnlineSubtitleSmart(next)
     }
 
     fun playCandidateQueue(
@@ -392,10 +604,14 @@ class GlobePlayerController @Inject constructor(
         subtitleUri: Uri? = null,
         subtitleLabel: String? = null,
         preserveOnlineSubs: List<OnlineSubtitle> = emptyList(),
+        subtitleStatus: String? = null,
     ) {
         if (subtitleUri == null) {
             fallbackCandidates = emptyList()
             currentCandidateIndex = 0
+            activeRawSubtitleText = null
+            activeSubtitleOffsetMs = 0L
+            userManuallyDisabledSubs = false
         }
         currentTitle = title
         currentIsLive = isLive
@@ -410,6 +626,7 @@ class GlobePlayerController @Inject constructor(
             preserveOnlineSubs = preserveOnlineSubs,
             activeSourceName = _state.value.activeSourceName,
             failoverStatus = null,
+            subtitleStatus = subtitleStatus,
         )
     }
 
@@ -424,9 +641,11 @@ class GlobePlayerController @Inject constructor(
         preserveOnlineSubs: List<OnlineSubtitle> = emptyList(),
         activeSourceName: String? = null,
         failoverStatus: String? = null,
+        subtitleStatus: String? = null,
     ) {
         val player = getOrCreatePlayer()
         currentHeaders = headers
+        autoSelectedTrackForCurrentMedia = false
         // Release previous decoder cleanly before switching channels
         player.stop()
         player.clearMediaItems()
@@ -434,6 +653,7 @@ class GlobePlayerController @Inject constructor(
         val langCodes = preferredLanguageCodes(preferredSubLanguage)
         val trackParams = player.trackSelectionParameters
             .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(autoEnableSubs || subtitleUri != null))
         if (langCodes.isNotEmpty()) {
@@ -479,6 +699,8 @@ class GlobePlayerController @Inject constructor(
             onlineSubtitles = preserveOnlineSubs,
             externalSubtitleUrl = subtitleUri?.toString(),
             externalSubtitleLabel = subtitleLabel,
+            subtitleStatus = subtitleStatus ?: _state.value.subtitleStatus,
+            subtitleOffsetMs = activeSubtitleOffsetMs,
             activeSourceName = activeSourceName,
             failoverStatus = failoverStatus,
         )
@@ -561,6 +783,7 @@ class GlobePlayerController @Inject constructor(
     }
 
     fun disableSubtitles() {
+        userManuallyDisabledSubs = true
         val p = exoPlayer ?: return
         p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()

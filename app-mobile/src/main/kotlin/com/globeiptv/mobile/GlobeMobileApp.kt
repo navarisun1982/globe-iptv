@@ -1593,7 +1593,11 @@ private fun MobileDetailScreen(
                 if (candidate.isDirectM3u && state.entry != null) {
                     onPlayEntry(state.entry!!.id)
                 } else {
-                    StreamFailoverQueue.prepare(state.streamCandidates, index)
+                    StreamFailoverQueue.prepare(
+                        list = state.streamCandidates,
+                        selectedIndex = index,
+                        imdbId = state.metadata?.imdbId ?: state.discoveryItem?.imdbId,
+                    )
                     val playTitle = if (state.discoveryItem?.contentType == ContentType.SERIES_EPISODE) {
                         "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
                     } else {
@@ -2223,6 +2227,42 @@ private fun MobilePlayerScreen(
                         item {
                             Text("Active: ✓ $extLabel", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         }
+                        item {
+                            val offsetText = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "Subtitle Sync Timing: $offsetText",
+                                    color = GlobeColors.OnSurface,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedButton(onClick = { viewModel.adjustSubtitleOffset(-2000L) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("-2s", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.adjustSubtitleOffset(-500L) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("-0.5s", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.resetSubtitleOffset() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("0s", color = GlobeColors.ElectricCyan, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.adjustSubtitleOffset(+500L) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("+0.5s", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.adjustSubtitleOffset(+2000L) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("+2s", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                                    }
+                                }
+                                if (state.onlineSubtitles.size > 1) {
+                                    TextButton(onClick = { viewModel.tryNextOnlineSubtitle() }) {
+                                        Text("↻ Try Next Synced Subtitle", color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     }
                     item {
                         TextButton(onClick = { viewModel.disableSubtitles(); showTracksDialog = false }) {
@@ -2231,13 +2271,14 @@ private fun MobilePlayerScreen(
                     }
                     if (state.onlineSubtitles.isNotEmpty()) {
                         item {
-                            Text("Online Subtitles (${appSettings.subtitleLanguage} first)", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("Online Subtitles (${appSettings.subtitleLanguage} • Best Sync first)", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                         items(state.onlineSubtitles) { sub ->
                             val isActive = state.externalSubtitleLabel == sub.label
+                            val badge = sub.syncBadge?.let { " [$it]" }.orEmpty()
                             TextButton(onClick = { viewModel.selectOnlineSubtitle(sub); showTracksDialog = false }) {
                                 Text(
-                                    text = if (isActive) "✓ ${sub.label}" else sub.label,
+                                    text = if (isActive) "✓ ${sub.label}$badge" else "${sub.label}$badge",
                                     color = if (isActive) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
                                 )
                             }

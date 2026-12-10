@@ -1352,7 +1352,11 @@ private fun TvDetailScreen(
                 if (candidate.isDirectM3u && state.entry != null) {
                     onPlayEntry(state.entry!!.id)
                 } else {
-                    StreamFailoverQueue.prepare(state.streamCandidates, index)
+                    StreamFailoverQueue.prepare(
+                        list = state.streamCandidates,
+                        selectedIndex = index,
+                        imdbId = state.metadata?.imdbId ?: state.discoveryItem?.imdbId,
+                    )
                     val playTitle = if (state.discoveryItem?.contentType == ContentType.SERIES_EPISODE) {
                         "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
                     } else {
@@ -2046,6 +2050,15 @@ private fun TvPlayerScreen(
                 }
                 Button(onClick = viewModel::cycleSubtitleColor) {
                     Text("Color: ${appSettings.subtitleColor.label}")
+                }
+                if (state.externalSubtitleLabel != null) {
+                    Button(onClick = { viewModel.adjustSubtitleOffset(-500L) }) {
+                        Text("Sync -0.5s")
+                    }
+                    Button(onClick = { viewModel.adjustSubtitleOffset(+500L) }) {
+                        val off = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
+                        Text("Sync +0.5s ($off)")
+                    }
                 }
             }
         }

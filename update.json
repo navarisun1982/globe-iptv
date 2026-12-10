@@ -1,10 +1,10 @@
 {
-  "versionCode": 19,
-  "versionName": "1.3.4.1",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.1/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.1/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.4.1: Expanded providers.json to 43 live-verified sources across Arabic, Korean, Anime, Kids, and Multi-Lang TMDB embeds, plus Live Provider Health Checker in Settings (shows Online, Domain Changed, Blocked, and Down status with one-click Disable Down).",
-  "changelogAr": "الإصدار 1.3.4.1: توسيع providers.json إلى 43 مصدراً شغّالاً (عربي، كوري، أنمي، كرتون، ومسلسلات)، مع فاحص حالة المصادر المباشر داخل الإعدادات (يوضح شغّال / تغيّر الدومين / محجوب / الموقع واقع مع زر إيقاف المعطّل بضغطة واحدة).",
+  "versionCode": 20,
+  "versionName": "1.3.4.2",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.2/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.2/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.4.2: Guaranteed auto-start subtitles (clears stale track overrides, instant IMDb handoff, local UTF-8/CP1256 caching), Smart Subtitle Sync Detection (release + real duration alignment), and Live Subtitle Sync Controls (-2s/-0.5s/0s/+0.5s/+2s + Try Next Sync).",
+  "changelogAr": "الإصدار 1.3.4.2: تشغيل تلقائي مضمون للترجمة فور بدء الفيديو (بدون الحاجة للضغط يدوياً)، كشف ذكي لأفضل ترجمة متزامنة مع مدة الفيديو (مع تصحيح ترميز العربي Windows-1256)، وأزرار ضبط توقيت الترجمة المباشر (-2s / -0.5s / +0.5s / +2s + تجربة ترجمة تالية).",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

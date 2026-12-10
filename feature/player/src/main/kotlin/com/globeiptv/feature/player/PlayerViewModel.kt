@@ -25,6 +25,7 @@ import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +99,7 @@ class PlayerViewModel @Inject constructor(
         currentEntry = null
         val s = settingsRepository.settings.value
         controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
+        val knownImdbId = StreamFailoverQueue.peekImdbId()
         val queued = StreamFailoverQueue.consumeMatching(streamUrl)
         if (queued != null) {
             controller.playCandidateQueue(
@@ -129,6 +131,7 @@ class PlayerViewModel @Inject constructor(
                 isSeries = season != null && episode != null,
                 season = season,
                 episode = episode,
+                knownImdbId = knownImdbId,
             )
         }
     }
@@ -139,58 +142,84 @@ class PlayerViewModel @Inject constructor(
         isSeries: Boolean,
         season: Int?,
         episode: Int?,
+        knownImdbId: String? = null,
     ) {
         autoSubtitleJob?.cancel()
         autoSubtitleJob = viewModelScope.launch {
             val s = settingsRepository.settings.value
             val normalized = title.lowercase().replace(Regex("[^a-z0-9\\u0600-\\u06FF\\s]"), " ").replace(Regex("\\s+"), " ").trim()
-            if (normalized.isBlank()) return@launch
+            if (normalized.isBlank() && knownImdbId.isNullOrBlank()) return@launch
             controller.setOnlineSubtitles(emptyList(), "Searching ${s.subtitleLanguage} subtitles...")
-            val meta = runCatching {
-                metadataRepository.resolveMetadata(
-                    normalizedTitle = normalized,
-                    displayTitle = title,
-                    year = year,
-                    contentType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
-                )
-            }.getOrNull()
 
-            val imdbId = meta?.imdbId?.takeIf { it.startsWith("tt") }
+            val imdbId = knownImdbId?.takeIf { it.startsWith("tt") } ?: run {
+                val meta = runCatching {
+                    metadataRepository.resolveMetadata(
+                        normalizedTitle = normalized,
+                        displayTitle = title,
+                        year = year,
+                        contentType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
+                    )
+                }.getOrNull()
+                meta?.imdbId?.takeIf { it.startsWith("tt") }
+            }
+
             if (imdbId == null) {
                 controller.setOnlineSubtitles(emptyList(), "No IMDb match for auto-subtitles")
                 return@launch
             }
 
-            val subs = controller.fetchOnlineSubtitles(
+            val rawSubs = controller.fetchOnlineSubtitles(
                 imdbId = imdbId,
                 isSeries = isSeries,
                 season = season,
                 episode = episode,
                 preferredLanguage = s.subtitleLanguage,
             )
-            if (subs.isEmpty()) {
+            if (rawSubs.isEmpty()) {
                 controller.setOnlineSubtitles(emptyList(), "No online subtitles found for $imdbId")
                 return@launch
             }
 
-            val bestPreferred = subs.firstOrNull { it.matchesPreferredLang }
+            // Wait briefly (up to 3s) for ExoPlayer to report real video duration so we can detect best sync!
+            var videoDurationMs = controller.state.value.durationMs
+            var waited = 0
+            while (videoDurationMs <= 60_000L && waited < 3000) {
+                delay(250)
+                waited += 250
+                videoDurationMs = controller.state.value.durationMs
+            }
+
+            controller.setOnlineSubtitles(rawSubs, "Checking subtitle sync...")
+            val (rankedSubs, bestSynced) = controller.rankOnlineSubtitlesBySync(rawSubs, videoDurationMs)
+            val bestPreferred = bestSynced?.first ?: rankedSubs.firstOrNull { it.matchesPreferredLang }
+
             controller.setOnlineSubtitles(
-                subs = subs,
+                subs = rankedSubs,
                 status = if (bestPreferred != null) {
-                    "Auto-loaded ${s.subtitleLanguage} subtitle"
+                    val badge = bestPreferred.syncBadge?.let { " ($it)" }.orEmpty()
+                    "Auto-synced ${s.subtitleLanguage} subtitle$badge"
                 } else {
-                    "${subs.size} online subtitle(s) available in CC menu"
+                    "${rankedSubs.size} online subtitle(s) available in CC menu"
                 },
             )
 
-            // If Auto-Enable Subtitles is ON in Settings, auto-attach the preferred language subtitle!
+            // Guarantee auto-enable when Auto-Enable Subtitles is ON in Settings
             val currentState = controller.state.value
-            val hasEmbeddedPreferred = currentState.subtitleTracks.any { track ->
+            val embeddedPreferred = currentState.subtitleTracks.firstOrNull { track ->
                 val lang = track.language?.lowercase().orEmpty()
                 controller.preferredLanguageCodes(s.subtitleLanguage).any { lang.startsWith(it) }
             }
-            if (s.autoEnableSubtitles && !hasEmbeddedPreferred && bestPreferred != null && currentState.externalSubtitleLabel == null) {
-                controller.selectOnlineSubtitle(bestPreferred)
+            if (s.autoEnableSubtitles && currentState.externalSubtitleLabel == null) {
+                when {
+                    embeddedPreferred != null -> {
+                        if (!embeddedPreferred.isSelected) {
+                            controller.selectTrack(embeddedPreferred)
+                        }
+                    }
+                    bestPreferred != null -> {
+                        controller.selectOnlineSubtitleSmart(bestPreferred, preloadedUtf8Text = bestSynced?.second)
+                    }
+                }
             }
         }
     }
@@ -267,7 +296,29 @@ class PlayerViewModel @Inject constructor(
 
     fun selectTrack(option: TrackOption) = controller.selectTrack(option)
 
-    fun selectOnlineSubtitle(sub: OnlineSubtitle) = controller.selectOnlineSubtitle(sub)
+    fun selectOnlineSubtitle(sub: OnlineSubtitle) {
+        viewModelScope.launch {
+            controller.selectOnlineSubtitleSmart(sub)
+        }
+    }
+
+    fun adjustSubtitleOffset(deltaMs: Long) {
+        viewModelScope.launch {
+            controller.adjustSubtitleOffset(deltaMs)
+        }
+    }
+
+    fun resetSubtitleOffset() {
+        viewModelScope.launch {
+            controller.resetSubtitleOffset()
+        }
+    }
+
+    fun tryNextOnlineSubtitle() {
+        viewModelScope.launch {
+            controller.tryNextOnlineSubtitle()
+        }
+    }
 
     fun loadExternalSubtitle(uri: Uri, label: String) = controller.loadExternalSubtitle(uri, label)
 
