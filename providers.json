@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T19:15:00Z",
+  "updatedAtUtc": "2026-12-10T19:25:00Z",
   "providers": [
     {
       "id": "laroza_arabic_movies",
@@ -1097,6 +1097,211 @@
       },
       "extract": {
         "mode": "archive_org"
+      }
+    },
+    {
+      "id": "fussshaaar_arabic_movies",
+      "name": "Fussshaaar Arabic Movies (عربي)",
+      "enabled": true,
+      "priority": 44,
+      "supports": [
+        "movie"
+      ],
+      "baseUrl": "https://fussshaaar.bond",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "fussshaaar_arabic_series",
+      "name": "Fussshaaar Arabic Series (مسلسلات عربي)",
+      "enabled": true,
+      "priority": 45,
+      "supports": [
+        "series"
+      ],
+      "baseUrl": "https://fussshaaar.bond",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
+        "resultSelector": "a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "myseed_tv_arabic",
+      "name": "MySeed.tv Arabic (عربي)",
+      "enabled": true,
+      "priority": 46,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://m.myseed.tv",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/find/?word={titleEncoded}",
+        "resultSelector": "a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "gogoanime_by_anime",
+      "name": "GogoAnime.by (Anime)",
+      "enabled": true,
+      "priority": 47,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://gogoanime.by",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href], a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "sevenmovies_mn_tmdb",
+      "name": "7Movies.mn (TMDB Multi-Lang)",
+      "enabled": true,
+      "priority": 48,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://7movies.mn",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/movie/{tmdbId}",
+        "resultSelector": "iframe[src]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "sevenmovies_ws",
+      "name": "7Movies.ws",
+      "enabled": true,
+      "priority": 49,
+      "supports": [
+        "movie"
+      ],
+      "baseUrl": "https://7movies.ws",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[data-navigation-href], a[href]",
+        "hrefAttr": "data-navigation-href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "allmovieland_now",
+      "name": "AllMovieLand.now",
+      "enabled": true,
+      "priority": 50,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://allmovieland.now",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/index.php?do=search&subaction=search&story={titleEncoded}",
+        "resultSelector": "a[href*='/movies/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      }
+    },
+    {
+      "id": "movies123_pk",
+      "name": "Movies123.pk",
+      "enabled": true,
+      "priority": 51,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://movies123.pk",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "article a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
       }
     }
   ]
