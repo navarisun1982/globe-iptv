@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.globeiptv.core.model.StreamCandidate
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -70,8 +71,48 @@ data class PlaybackUiState(
     val externalSubtitleUrl: String? = null,
     val externalSubtitleLabel: String? = null,
     val subtitleStatus: String? = null,
+    val activeSourceName: String? = null,
+    val failoverStatus: String? = null,
     val errorMessage: String? = null,
 )
+
+/**
+ * Lightweight handoff buffer so Detail screens can pass the full ordered list of verified
+ * StreamCandidates (including per-source HTTP headers) to PlayerViewModel for automatic failover.
+ */
+object StreamFailoverQueue {
+    @Volatile
+    private var candidates: List<StreamCandidate> = emptyList()
+
+    @Volatile
+    private var startIndex: Int = 0
+
+    @Synchronized
+    fun prepare(list: List<StreamCandidate>, selectedIndex: Int = 0) {
+        candidates = list
+        startIndex = selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+    }
+
+    @Synchronized
+    fun consumeMatching(streamUrl: String): Pair<List<StreamCandidate>, Int>? {
+        val current = candidates
+        if (current.isEmpty()) return null
+        val idx = current.indexOfFirst { it.streamUrl == streamUrl }
+        return if (idx >= 0) {
+            candidates = emptyList()
+            startIndex = 0
+            current to idx
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        candidates = emptyList()
+        startIndex = 0
+    }
+}
 
 /**
  * Owns a single ExoPlayer instance across the app lifecycle to avoid MediaCodec exhaustion
@@ -87,6 +128,10 @@ class GlobePlayerController @Inject constructor(
     private var currentHeaders: Map<String, String> = emptyMap()
     private var autoEnableSubs: Boolean = true
     private var preferredSubLanguage: String = "Arabic"
+    private var fallbackCandidates: List<StreamCandidate> = emptyList()
+    private var currentCandidateIndex: Int = 0
+    private var currentTitle: String = ""
+    private var currentIsLive: Boolean = false
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -126,6 +171,7 @@ class GlobePlayerController @Inject constructor(
                         it.copy(
                             isBuffering = playbackState == Player.STATE_BUFFERING,
                             durationMs = player.duration.coerceAtLeast(0L),
+                            failoverStatus = if (playbackState == Player.STATE_READY) null else it.failoverStatus,
                         )
                     }
                 }
@@ -155,6 +201,24 @@ class GlobePlayerController @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    // Seamless Auto-Failover: try the next verified stream candidate automatically
+                    if (currentCandidateIndex + 1 < fallbackCandidates.size) {
+                        currentCandidateIndex++
+                        val next = fallbackCandidates[currentCandidateIndex]
+                        val stepLabel = "Source failed — trying ${next.sourceName} (${currentCandidateIndex + 1}/${fallbackCandidates.size})..."
+                        playStreamInternal(
+                            title = currentTitle,
+                            streamUrl = next.streamUrl,
+                            isLive = currentIsLive,
+                            headers = next.headers,
+                            resumePositionMs = 0L,
+                            preserveOnlineSubs = _state.value.onlineSubtitles,
+                            activeSourceName = next.sourceName,
+                            failoverStatus = stepLabel,
+                        )
+                        return
+                    }
+
                     val cause = error.cause
                     val detail = when (cause) {
                         is HttpDataSource.InvalidResponseCodeException ->
@@ -172,6 +236,7 @@ class GlobePlayerController @Inject constructor(
                         it.copy(
                             isBuffering = false,
                             isPlaying = false,
+                            failoverStatus = null,
                             errorMessage = detail,
                         )
                     }
@@ -294,6 +359,30 @@ class GlobePlayerController @Inject constructor(
         )
     }
 
+    fun playCandidateQueue(
+        title: String,
+        candidates: List<StreamCandidate>,
+        startIndex: Int = 0,
+        isLive: Boolean = false,
+    ) {
+        if (candidates.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, candidates.lastIndex)
+        fallbackCandidates = candidates
+        currentCandidateIndex = safeIdx
+        currentTitle = title
+        currentIsLive = isLive
+        val first = candidates[safeIdx]
+        playStreamInternal(
+            title = title,
+            streamUrl = first.streamUrl,
+            isLive = isLive,
+            headers = first.headers,
+            resumePositionMs = 0L,
+            activeSourceName = first.sourceName,
+            failoverStatus = null,
+        )
+    }
+
     fun playStream(
         title: String,
         streamUrl: String,
@@ -303,6 +392,38 @@ class GlobePlayerController @Inject constructor(
         subtitleUri: Uri? = null,
         subtitleLabel: String? = null,
         preserveOnlineSubs: List<OnlineSubtitle> = emptyList(),
+    ) {
+        if (subtitleUri == null) {
+            fallbackCandidates = emptyList()
+            currentCandidateIndex = 0
+        }
+        currentTitle = title
+        currentIsLive = isLive
+        playStreamInternal(
+            title = title,
+            streamUrl = streamUrl,
+            isLive = isLive,
+            headers = headers,
+            resumePositionMs = resumePositionMs,
+            subtitleUri = subtitleUri,
+            subtitleLabel = subtitleLabel,
+            preserveOnlineSubs = preserveOnlineSubs,
+            activeSourceName = _state.value.activeSourceName,
+            failoverStatus = null,
+        )
+    }
+
+    private fun playStreamInternal(
+        title: String,
+        streamUrl: String,
+        isLive: Boolean,
+        headers: Map<String, String> = emptyMap(),
+        resumePositionMs: Long = 0L,
+        subtitleUri: Uri? = null,
+        subtitleLabel: String? = null,
+        preserveOnlineSubs: List<OnlineSubtitle> = emptyList(),
+        activeSourceName: String? = null,
+        failoverStatus: String? = null,
     ) {
         val player = getOrCreatePlayer()
         currentHeaders = headers
@@ -358,6 +479,8 @@ class GlobePlayerController @Inject constructor(
             onlineSubtitles = preserveOnlineSubs,
             externalSubtitleUrl = subtitleUri?.toString(),
             externalSubtitleLabel = subtitleLabel,
+            activeSourceName = activeSourceName,
+            failoverStatus = failoverStatus,
         )
         player.setMediaSource(mediaSource)
         if (!isLive && resumePositionMs > 0L) {
@@ -464,9 +587,11 @@ class GlobePlayerController @Inject constructor(
     fun currentPositionMs(): Long = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
     fun stop() {
+        fallbackCandidates = emptyList()
+        currentCandidateIndex = 0
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
-        _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        _state.update { it.copy(isPlaying = false, isBuffering = false, failoverStatus = null) }
     }
 
     fun release() {

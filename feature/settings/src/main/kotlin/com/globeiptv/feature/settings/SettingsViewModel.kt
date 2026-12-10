@@ -6,11 +6,16 @@ import androidx.lifecycle.viewModelScope
 import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.AppSettings
+import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DefaultPlayerOption
+import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
+import com.globeiptv.core.model.ScraperExtractConfig
 import com.globeiptv.core.model.ScraperProviderConfig
+import com.globeiptv.core.model.ScraperSearchConfig
 import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
+import com.globeiptv.core.scraper.ProviderDiagnosticReport
 import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -138,6 +143,48 @@ data class ScraperImportUiState(
     val successSeq: Int = 0,
 )
 
+data class ProviderLabUiState(
+    val isOpen: Boolean = false,
+    val draft: ScraperProviderConfig = defaultDraftProvider(),
+    val autoDetectUrl: String = "",
+    val testTitle: String = "Dune",
+    val testYear: String = "2021",
+    val testImdbId: String = "tt1160419",
+    val testIsSeries: Boolean = false,
+    val testSeason: String = "1",
+    val testEpisode: String = "1",
+    val isRunning: Boolean = false,
+    val report: ProviderDiagnosticReport? = null,
+    val generatedJson: String = "",
+    val statusNote: String? = null,
+) {
+    companion object {
+        fun defaultDraftProvider(): ScraperProviderConfig = ScraperProviderConfig(
+            id = "custom_provider",
+            name = "Custom Provider",
+            enabled = true,
+            priority = 10,
+            supports = listOf("movie", "series"),
+            baseUrl = "https://example.com",
+            headers = mapOf(
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                "Accept-Language" to "en-US,en;q=0.9",
+            ),
+            search = ScraperSearchConfig(
+                urlTemplate = "{baseUrl}/?s={titleEncoded}",
+                resultSelector = "article a[href]",
+                hrefAttr = "href",
+            ),
+            extract = ScraperExtractConfig(
+                mode = "webview_sniffer",
+                streamSelector = "iframe[src]",
+                streamAttr = "src",
+                regexFallback = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)""",
+            ),
+        )
+    }
+}
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: AppSettingsRepository,
@@ -159,6 +206,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _scraperImportState = MutableStateFlow(ScraperImportUiState())
     val scraperImportState: StateFlow<ScraperImportUiState> = _scraperImportState.asStateFlow()
+
+    private val _providerLab = MutableStateFlow(ProviderLabUiState())
+    val providerLab: StateFlow<ProviderLabUiState> = _providerLab.asStateFlow()
 
     val isPinConfigured: Boolean
         get() = adultPinManager.isPinConfigured()
@@ -418,5 +468,150 @@ class SettingsViewModel @Inject constructor(
     fun lockAdultSection() {
         adultPinManager.lock()
         _statusMessage.value = "Adult section locked"
+    }
+
+    // ── ADMIN PROVIDER LAB (Auto-Detector + Step-by-Step Trace + Live Editor + JSON Export) ──
+
+    fun openProviderLab(existing: ScraperProviderConfig? = null) {
+        val draft = existing ?: ProviderLabUiState.defaultDraftProvider()
+        _providerLab.value = _providerLab.value.copy(
+            isOpen = true,
+            draft = draft,
+            report = null,
+            generatedJson = scraperRepository.formatProviderAsJson(draft),
+            statusNote = null,
+        )
+    }
+
+    fun closeProviderLab() {
+        _providerLab.value = _providerLab.value.copy(isOpen = false)
+    }
+
+    fun updateLabDraft(transform: (ScraperProviderConfig) -> ScraperProviderConfig) {
+        val updated = transform(_providerLab.value.draft)
+        _providerLab.value = _providerLab.value.copy(
+            draft = updated,
+            generatedJson = scraperRepository.formatProviderAsJson(updated),
+        )
+    }
+
+    fun updateLabInputs(
+        autoDetectUrl: String = _providerLab.value.autoDetectUrl,
+        testTitle: String = _providerLab.value.testTitle,
+        testYear: String = _providerLab.value.testYear,
+        testImdbId: String = _providerLab.value.testImdbId,
+        testIsSeries: Boolean = _providerLab.value.testIsSeries,
+        testSeason: String = _providerLab.value.testSeason,
+        testEpisode: String = _providerLab.value.testEpisode,
+    ) {
+        _providerLab.value = _providerLab.value.copy(
+            autoDetectUrl = autoDetectUrl,
+            testTitle = testTitle,
+            testYear = testYear,
+            testImdbId = testImdbId,
+            testIsSeries = testIsSeries,
+            testSeason = testSeason,
+            testEpisode = testEpisode,
+        )
+    }
+
+    fun runLabDiagnostic() {
+        val lab = _providerLab.value
+        val title = lab.testTitle.trim().ifBlank { "Dune" }
+        val year = lab.testYear.trim().toIntOrNull()
+        val imdb = lab.testImdbId.trim().takeIf { it.startsWith("tt") }
+        val season = lab.testSeason.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val episode = lab.testEpisode.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val meta = MetadataRecord(
+            cacheKey = "lab|$title|${year ?: 0}",
+            normalizedTitle = title.lowercase(),
+            year = year,
+            contentType = if (lab.testIsSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
+            displayTitle = title,
+            imdbId = imdb,
+        )
+
+        viewModelScope.launch {
+            _providerLab.value = _providerLab.value.copy(isRunning = true, report = null, statusNote = "Running step-by-step trace...")
+            val report = scraperRepository.diagnoseProvider(
+                provider = lab.draft,
+                metadata = meta,
+                season = season,
+                episode = episode,
+                runProbe = true,
+            )
+            val summary = when (val r = report.result) {
+                is ProviderResult.Success -> "✓ Playable (${r.candidates.size} stream(s) verified)"
+                is ProviderResult.Blocked -> "Blocked: ${r.reason}"
+                is ProviderResult.Error -> "Error: ${r.message}"
+                is ProviderResult.Empty -> "No streams found — check trace steps below"
+            }
+            _providerLab.value = _providerLab.value.copy(
+                isRunning = false,
+                report = report,
+                generatedJson = scraperRepository.formatProviderAsJson(lab.draft),
+                statusNote = summary,
+            )
+        }
+    }
+
+    fun runLabAutoDetect() {
+        val lab = _providerLab.value
+        val url = lab.autoDetectUrl.trim()
+        if (url.isBlank()) {
+            _providerLab.value = lab.copy(statusNote = "Paste a site, search, or embed URL first")
+            return
+        }
+        val title = lab.testTitle.trim().ifBlank { "Dune" }
+        val year = lab.testYear.trim().toIntOrNull()
+        val imdb = lab.testImdbId.trim().takeIf { it.startsWith("tt") }
+
+        viewModelScope.launch {
+            _providerLab.value = _providerLab.value.copy(isRunning = true, report = null, statusNote = "Auto-detecting site structure & streams...")
+            val report = scraperRepository.autoDetectProvider(
+                rawUrl = url,
+                sampleTitle = title,
+                sampleYear = year,
+                sampleImdbId = imdb,
+            )
+            val nextDraft = report.suggestedConfig ?: _providerLab.value.draft
+            val summary = when (val r = report.result) {
+                is ProviderResult.Success -> "✓ Auto-detected '${nextDraft.extract.mode}' with ${r.candidates.size} stream(s)!"
+                is ProviderResult.Blocked -> "Site blocked (${r.reason}) — cannot scrape"
+                is ProviderResult.Error -> "Auto-detect error: ${r.message}"
+                is ProviderResult.Empty -> "Suggested '${nextDraft.extract.mode}' config — review & test"
+            }
+            _providerLab.value = _providerLab.value.copy(
+                isRunning = false,
+                draft = nextDraft,
+                report = report,
+                generatedJson = scraperRepository.formatProviderAsJson(nextDraft),
+                statusNote = summary,
+            )
+        }
+    }
+
+    fun saveLabDraft() {
+        val draft = _providerLab.value.draft
+        viewModelScope.launch {
+            scraperRepository.saveProvider(draft)
+            val formatted = scraperRepository.formatProviderAsJson(draft)
+            _providerLab.value = _providerLab.value.copy(
+                generatedJson = formatted,
+                statusNote = "✓ Saved '${draft.name}' to app providers! Copy the JSON below to add to providers.json.",
+            )
+            _statusMessage.value = "✓ Saved provider '${draft.name}'"
+        }
+    }
+
+    fun buildFullProvidersFileJson(): String {
+        val currentList = scraperProviders.value
+        val draft = _providerLab.value.draft
+        val merged = if (_providerLab.value.isOpen) {
+            (currentList.filterNot { it.id == draft.id } + draft).sortedBy { it.priority }
+        } else {
+            currentList
+        }
+        return scraperRepository.formatProvidersFileJson(merged)
     }
 }

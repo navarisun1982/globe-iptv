@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
+import com.globeiptv.core.player.StreamFailoverQueue
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -35,6 +36,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -115,8 +119,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -165,6 +172,7 @@ import com.globeiptv.feature.catalog.SearchViewModel
 import com.globeiptv.feature.player.PlayerViewModel
 import com.globeiptv.feature.playlists.PlaylistsViewModel
 import com.globeiptv.feature.settings.AdultPinViewModel
+import com.globeiptv.feature.settings.ProviderLabUiState
 import com.globeiptv.feature.settings.SettingsViewModel
 import com.globeiptv.feature.settings.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -1247,6 +1255,19 @@ private fun MobileDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
+    var pendingAutoPlay by remember(entryId, discoveryId) { mutableStateOf(false) }
+
+    LaunchedEffect(state.streamCandidates, state.isResolvingScrapers, state.isLoadingMetadata, pendingAutoPlay) {
+        if (!pendingAutoPlay) return@LaunchedEffect
+        val first = state.streamCandidates.firstOrNull()
+        if (first != null) {
+            pendingAutoPlay = false
+            StreamFailoverQueue.prepare(state.streamCandidates, 0)
+            onPlayDirectUrl(title, first.streamUrl)
+        } else if (!state.isResolvingScrapers && !state.isLoadingMetadata) {
+            pendingAutoPlay = false
+        }
+    }
 
     fun openTrailer() {
         onPlayTrailer(state.metadata?.trailerYoutubeId, "$title ${state.metadata?.year ?: ""}".trim())
@@ -1382,24 +1403,55 @@ private fun MobileDetailScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val entry = state.entry
                 val firstStream = state.streamCandidates.firstOrNull()
-                if (entry != null || firstStream != null) {
-                    item {
-                        Button(
-                            onClick = {
-                                if (entry != null) {
-                                    onPlayEntry(entry.id)
-                                } else if (firstStream != null) {
-                                    onPlayDirectUrl(title, firstStream.streamUrl)
-                                }
+                val isLoadingStreams = state.isResolvingScrapers || state.isLoadingMetadata
+                item {
+                    Button(
+                        onClick = {
+                            if (entry != null) {
+                                onPlayEntry(entry.id)
+                            } else if (firstStream != null) {
+                                StreamFailoverQueue.prepare(state.streamCandidates, 0)
+                                onPlayDirectUrl(title, firstStream.streamUrl)
+                            } else if (isLoadingStreams) {
+                                pendingAutoPlay = true
+                            } else {
+                                pendingAutoPlay = true
+                                viewModel.resolveScraperSources(clearExistingScrapers = true)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (entry != null || firstStream != null || isLoadingStreams) {
+                                GlobeColors.ElectricCyan
+                            } else {
+                                GlobeColors.SurfaceContainerHigh
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = GlobeColors.ElectricCyan,
-                                contentColor = GlobeColors.OnPrimary,
-                            ),
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Watch")
+                            contentColor = if (entry != null || firstStream != null || isLoadingStreams) {
+                                GlobeColors.OnPrimary
+                            } else {
+                                GlobeColors.OnSurface
+                            },
+                        ),
+                    ) {
+                        when {
+                            entry != null || firstStream != null -> {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Watch")
+                            }
+                            isLoadingStreams -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = GlobeColors.OnPrimary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (pendingAutoPlay) "Starting..." else "Watch")
+                            }
+                            else -> {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry Watch")
+                            }
                         }
                     }
                 }
@@ -1467,7 +1519,7 @@ private fun MobileDetailScreen(
                 Text(note, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-        items(state.streamCandidates) { candidate ->
+        itemsIndexed(state.streamCandidates) { index, candidate ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
                 modifier = Modifier
@@ -1476,6 +1528,7 @@ private fun MobileDetailScreen(
                         if (candidate.isDirectM3u && state.entry != null) {
                             onPlayEntry(state.entry!!.id)
                         } else {
+                            StreamFailoverQueue.prepare(state.streamCandidates, index)
                             onPlayDirectUrl(title, candidate.streamUrl)
                         }
                     },
@@ -1871,11 +1924,26 @@ private fun MobilePlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (state.isBuffering) {
-            CircularProgressIndicator(
-                color = GlobeColors.ElectricCyan,
+        if (state.isBuffering || state.failoverStatus != null) {
+            Column(
                 modifier = Modifier.align(Alignment.Center),
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                state.failoverStatus?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = GlobeColors.OnSurface,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(GlobeColors.NearBlack.copy(alpha = 0.78f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
         }
 
         if (showControls) {
@@ -2324,6 +2392,9 @@ private fun MobileSettingsScreen(
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
+    val labState by viewModel.providerLab.collectAsStateWithLifecycle()
+    val clipboardManager = LocalClipboardManager.current
+    var copiedNotice by remember { mutableStateOf<String?>(null) }
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
@@ -2697,14 +2768,36 @@ private fun MobileSettingsScreen(
                         enabled = !scraperImportState.isLoading,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Button(
-                        onClick = { viewModel.importProvidersJson(providersJson) },
-                        enabled = !scraperImportState.isLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
-                    ) {
-                        Text("Import Pasted JSON")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.importProvidersJson(providersJson) },
+                            enabled = !scraperImportState.isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
+                        ) {
+                            Text("Import Pasted JSON")
+                        }
+                        Button(
+                            onClick = { viewModel.openProviderLab(null) },
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                        ) {
+                            Text("Provider Lab", fontWeight = FontWeight.Bold)
+                        }
                     }
-                    // Configured Providers List with ON/OFF, Test, Delete
+                    if (providers.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                val fullJson = viewModel.buildFullProvidersFileJson()
+                                clipboardManager.setText(AnnotatedString(fullJson))
+                                copiedNotice = "✓ Copied full providers.json (${providers.size} providers)"
+                            },
+                        ) {
+                            Text("Copy Full providers.json", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                        }
+                    }
+                    copiedNotice?.let { msg ->
+                        Text(msg, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    // Configured Providers List with ON/OFF, Lab, Test, Delete
                     providers.forEach { p ->
                         HorizontalDivider(color = GlobeColors.OutlineVariant)
                         Row(
@@ -2720,6 +2813,9 @@ private fun MobileSettingsScreen(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { viewModel.openProviderLab(p) }) {
+                                    Text("Lab", color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                                 TextButton(onClick = { viewModel.testProvider(p) }) {
                                     Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                 }
@@ -2807,6 +2903,277 @@ private fun MobileSettingsScreen(
             }
         }
     }
+
+    if (labState.isOpen) {
+        ProviderLabDialog(
+            state = labState,
+            viewModel = viewModel,
+        )
+    }
+}
+
+@Composable
+private fun ProviderLabDialog(
+    state: ProviderLabUiState,
+    viewModel: SettingsViewModel,
+) {
+    val clipboard = LocalClipboardManager.current
+    var copyFeedback by remember { mutableStateOf<String?>(null) }
+    val draft = state.draft
+    val modes = listOf("webview_sniffer", "css", "stremio_addon", "json_api", "archive_org")
+
+    AlertDialog(
+        onDismissRequest = viewModel::closeProviderLab,
+        containerColor = GlobeColors.SurfaceContainer,
+        title = {
+            Text(
+                "Admin Provider Lab & Auto-Detector",
+                color = GlobeColors.ElectricCyan,
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // 1. Auto-Detector
+                Text("1. Auto-Detect Site", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = state.autoDetectUrl,
+                    onValueChange = { viewModel.updateLabInputs(autoDetectUrl = it) },
+                    label = { Text("Site / Search / Embed URL") },
+                    placeholder = { Text("https://site.com/?s=Dune or https://vidsrc.to/embed/movie/tt1160419") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = viewModel::runLabAutoDetect,
+                    enabled = !state.isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (state.isRunning) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.OnPrimary)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Auto-Detect Selectors, Regex & Mode", fontWeight = FontWeight.Bold)
+                }
+
+                HorizontalDivider(color = GlobeColors.OutlineVariant)
+
+                // 2. Test Target
+                Text("2. Live Test Target", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = state.testTitle,
+                        onValueChange = { viewModel.updateLabInputs(testTitle = it) },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    OutlinedTextField(
+                        value = state.testYear,
+                        onValueChange = { viewModel.updateLabInputs(testYear = it) },
+                        label = { Text("Year") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.7f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = state.testImdbId,
+                        onValueChange = { viewModel.updateLabInputs(testImdbId = it) },
+                        label = { Text("IMDb ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = state.testIsSeries,
+                        onClick = { viewModel.updateLabInputs(testIsSeries = !state.testIsSeries) },
+                        label = { Text(if (state.testIsSeries) "Series" else "Movie") },
+                    )
+                }
+                if (state.testIsSeries) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.testSeason,
+                            onValueChange = { viewModel.updateLabInputs(testSeason = it) },
+                            label = { Text("Season") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = state.testEpisode,
+                            onValueChange = { viewModel.updateLabInputs(testEpisode = it) },
+                            label = { Text("Episode") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Button(
+                    onClick = viewModel::runLabDiagnostic,
+                    enabled = !state.isRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.ElectricCyan),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Run Step-by-Step Diagnostic Trace", fontWeight = FontWeight.Bold)
+                }
+
+                // 3. Diagnostic Trace Output
+                state.statusNote?.let { note ->
+                    Text(note, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                state.report?.let { rep ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(GlobeColors.NearBlack)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rep.steps.forEach { st ->
+                            val badgeColor = when (st.status) {
+                                "OK" -> GlobeColors.ElectricCyan
+                                "WARN" -> Color(0xFFF5C518)
+                                "FAIL" -> GlobeColors.Error
+                                else -> GlobeColors.OnSurfaceVariant
+                            }
+                            Column {
+                                Text("[${st.status}] ${st.step}", color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(st.detail, color = GlobeColors.OnSurface, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = GlobeColors.OutlineVariant)
+
+                // 4. Live Config Editor
+                Text("3. Provider Config Editor", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(modes) { m ->
+                        FilterChip(
+                            selected = draft.extract.mode.equals(m, ignoreCase = true),
+                            onClick = { viewModel.updateLabDraft { it.copy(extract = it.extract.copy(mode = m)) } },
+                            label = { Text(m, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draft.id,
+                        onValueChange = { v -> viewModel.updateLabDraft { it.copy(id = v) } },
+                        label = { Text("ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = draft.name,
+                        onValueChange = { v -> viewModel.updateLabDraft { it.copy(name = v) } },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    value = draft.baseUrl,
+                    onValueChange = { v -> viewModel.updateLabDraft { it.copy(baseUrl = v) } },
+                    label = { Text("baseUrl") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = draft.search.urlTemplate,
+                    onValueChange = { v -> viewModel.updateLabDraft { it.copy(search = it.search.copy(urlTemplate = v)) } },
+                    label = { Text("search.urlTemplate") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = draft.search.resultSelector,
+                    onValueChange = { v -> viewModel.updateLabDraft { it.copy(search = it.search.copy(resultSelector = v)) } },
+                    label = { Text("search.resultSelector") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = draft.extract.streamSelector,
+                    onValueChange = { v -> viewModel.updateLabDraft { it.copy(extract = it.extract.copy(streamSelector = v)) } },
+                    label = { Text("extract.streamSelector") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = draft.extract.regexFallback.orEmpty(),
+                    onValueChange = { v -> viewModel.updateLabDraft { it.copy(extract = it.extract.copy(regexFallback = v.ifBlank { null })) } },
+                    label = { Text("extract.regexFallback") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                HorizontalDivider(color = GlobeColors.OutlineVariant)
+
+                // 5. Generated JSON Ready for providers.json
+                Text("4. Generated JSON (Ready for providers.json)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(GlobeColors.NearBlack)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = state.generatedJson,
+                        color = GlobeColors.ElectricCyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(state.generatedJson))
+                            copyFeedback = "✓ Copied Provider JSON object!"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Copy Provider JSON", color = GlobeColors.ElectricCyan, fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(viewModel.buildFullProvidersFileJson()))
+                            copyFeedback = "✓ Copied full providers.json!"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Copy Full File", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                    }
+                }
+                copyFeedback?.let { fb ->
+                    Text(fb, color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = viewModel::saveLabDraft,
+                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+            ) {
+                Text("Save Provider", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::closeProviderLab) {
+                Text("Close", color = GlobeColors.OnSurface)
+            }
+        },
+    )
 }
 
 @Composable

@@ -19,6 +19,7 @@ import com.globeiptv.core.pairing.GlobeCastSender
 import com.globeiptv.core.player.GlobePlayerController
 import com.globeiptv.core.player.OnlineSubtitle
 import com.globeiptv.core.player.PlaybackUiState
+import com.globeiptv.core.player.StreamFailoverQueue
 import com.globeiptv.core.player.TrackOption
 import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
@@ -97,13 +98,23 @@ class PlayerViewModel @Inject constructor(
         currentEntry = null
         val s = settingsRepository.settings.value
         controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
-        controller.playStream(
-            title = title,
-            streamUrl = streamUrl,
-            isLive = isLive,
-            headers = headers,
-            resumePositionMs = 0L,
-        )
+        val queued = StreamFailoverQueue.consumeMatching(streamUrl)
+        if (queued != null) {
+            controller.playCandidateQueue(
+                title = title,
+                candidates = queued.first,
+                startIndex = queued.second,
+                isLive = isLive,
+            )
+        } else {
+            controller.playStream(
+                title = title,
+                streamUrl = streamUrl,
+                isLive = isLive,
+                headers = headers,
+                resumePositionMs = 0L,
+            )
+        }
         if (!isLive && title.isNotBlank()) {
             val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(title)
             val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()

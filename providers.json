@@ -16,7 +16,7 @@
         "Accept": "application/json"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json"
+        "urlTemplate": "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title,year&rows=5&output=json"
       },
       "extract": {
         "mode": "archive_org"
@@ -147,7 +147,7 @@
     },
     {
       "id": "vidsrc_to",
-      "name": "Vidsrc.to (Embed)",
+      "name": "Vidsrc.to (WebView)",
       "enabled": true,
       "priority": 7,
       "supports": [
@@ -164,7 +164,7 @@
         "resultSelector": "iframe[src]"
       },
       "extract": {
-        "mode": "css",
+        "mode": "webview_sniffer",
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
@@ -172,7 +172,7 @@
     },
     {
       "id": "autoembed_me",
-      "name": "AutoEmbed.me (Embed)",
+      "name": "AutoEmbed.me (WebView)",
       "enabled": true,
       "priority": 8,
       "supports": [
@@ -189,7 +189,7 @@
         "resultSelector": "iframe[src]"
       },
       "extract": {
-        "mode": "css",
+        "mode": "webview_sniffer",
         "streamSelector": "iframe[src]",
         "streamAttr": "src",
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"

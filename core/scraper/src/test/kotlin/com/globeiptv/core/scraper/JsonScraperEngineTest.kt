@@ -292,4 +292,203 @@ class JsonScraperEngineTest {
         val err = results.first() as ProviderResult.Error
         assertTrue(err.message.contains("iframe", ignoreCase = true))
     }
+
+    @Test
+    fun rejectsUnrelatedArchiveOrgMoviesByTitleAndYear() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "response": {
+                    "docs": [
+                      {"identifier": "dune_buggy_1974", "title": "Dune Buggy Adventure", "year": "1974"},
+                      {"identifier": "dune_trailer_2021", "title": "Dune Official Trailer (2021)", "year": "2021"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "archive_strict",
+            name = "Archive.org",
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/advancedsearch.php?q={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "archive_org"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "dune|2021|MOVIE",
+            normalizedTitle = "dune",
+            year = 2021,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Dune",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta)
+        assertTrue(results.first() is ProviderResult.Empty)
+    }
+
+    @Test
+    fun probeRejectsHtml404AndTinyFilesAndAcceptsValidHlsAndVideo() {
+        // 1. 404 dead link
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(false, engine.probeStreamUrl(server.url("/dead.mp4").toString(), emptyMap()))
+
+        // 2. HTML error page disguised as .mp4
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody("<!DOCTYPE html><html><body>Not found</body></html>"),
+        )
+        assertEquals(false, engine.probeStreamUrl(server.url("/fake.mp4").toString(), emptyMap()))
+
+        // 3. Tiny 500KB mp4 for a full movie (likely promo/broken)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setHeader("Content-Type", "video/mp4")
+                .setHeader("Content-Range", "bytes 0-2047/500000")
+                .setBody("ftypisom"),
+        )
+        assertEquals(false, engine.probeStreamUrl(server.url("/tiny.mp4").toString(), emptyMap(), ContentType.MOVIE))
+
+        // 4. Valid HLS playlist
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                .setBody("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10.0,\nseg0.ts\n"),
+        )
+        assertEquals(true, engine.probeStreamUrl(server.url("/master.m3u8").toString(), emptyMap(), ContentType.MOVIE))
+
+        // 5. Valid full-length MP4 (>= 2MB total)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setHeader("Content-Type", "video/mp4")
+                .setHeader("Content-Range", "bytes 0-2047/1500000000")
+                .setBody("ftypisom"),
+        )
+        assertEquals(true, engine.probeStreamUrl(server.url("/movie.mp4").toString(), emptyMap(), ContentType.MOVIE))
+    }
+
+    @Test
+    fun cssSearchSkipsUnrelatedFirstResultAndPicksMatchingTitle() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                <html><body>
+                  <div class="card"><a href="/watch/wrong" title="Totally Different Movie 2019">Totally Different Movie</a></div>
+                  <div class="card"><a href="/watch/right" title="Inception (2010)">Inception</a></div>
+                </body></html>
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """<html><body><video><source src="https://cdn.example/inception/master.m3u8" /></video></body></html>""",
+            ),
+        )
+
+        val provider = ScraperProviderConfig(
+            id = "css_match_test",
+            name = "CSS Source",
+            baseUrl = server.url("/").toString(),
+            search = ScraperSearchConfig(
+                urlTemplate = "{baseUrl}/search?q={titleEncoded}",
+                resultSelector = ".card a",
+                hrefAttr = "href",
+            ),
+            extract = ScraperExtractConfig(streamSelector = "video source", streamAttr = "src"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "inception|2010|MOVIE",
+            normalizedTitle = "inception",
+            year = 2010,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Inception",
+        )
+
+        val results = engine.resolveStreams(listOf(provider), meta)
+        val success = results.first() as ProviderResult.Success
+        assertEquals("https://cdn.example/inception/master.m3u8", success.candidates.first().streamUrl)
+    }
+
+    @Test
+    fun webviewSnifferModeCapturesJsStreamAndHeaders() = runTest {
+        val fakeSniffer = object : StreamSniffer {
+            override suspend fun sniff(pageUrl: String, headers: Map<String, String>, timeoutMs: Long): SniffResult {
+                return SniffResult(
+                    streams = listOf(
+                        SniffedStream(
+                            url = "https://edge.cdn.example/hls/master.m3u8",
+                            headers = mapOf("Referer" to pageUrl, "Origin" to "https://embed.example"),
+                        ),
+                    ),
+                )
+            }
+        }
+        val snifferEngine = JsonScraperEngine(OkHttpClient(), fakeSniffer)
+        val provider = ScraperProviderConfig(
+            id = "js_embed",
+            name = "JS Embed",
+            baseUrl = "https://embed.example",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/movie/{imdbId}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "dune|2021|MOVIE",
+            normalizedTitle = "dune",
+            year = 2021,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Dune",
+            imdbId = "tt1160419",
+        )
+
+        val results = snifferEngine.resolveStreams(listOf(provider), meta)
+        val success = results.first() as ProviderResult.Success
+        assertEquals("https://edge.cdn.example/hls/master.m3u8", success.candidates.first().streamUrl)
+        assertEquals("https://embed.example/movie/tt1160419", success.candidates.first().headers["Referer"])
+    }
+
+    @Test
+    fun autoDetectorBuildsConfigAndGeneratesRoundTripJson() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                <html><body>
+                  <div class="film-card"><a href="/movie/dune-2021" title="Dune (2021)">Dune (2021)</a></div>
+                </body></html>
+                """.trimIndent(),
+            ),
+        )
+        val fakeSniffer = object : StreamSniffer {
+            override suspend fun sniff(pageUrl: String, headers: Map<String, String>, timeoutMs: Long): SniffResult {
+                return SniffResult(
+                    streams = listOf(SniffedStream(url = "https://cdn.example/dune_1080p.m3u8", headers = headers)),
+                )
+            }
+        }
+        val snifferEngine = JsonScraperEngine(OkHttpClient(), fakeSniffer)
+        val searchUrl = server.url("/?s=Dune").toString()
+
+        val report = snifferEngine.autoDetectProvider(
+            rawUrl = searchUrl,
+            sampleTitle = "Dune",
+            sampleYear = 2021,
+            sampleImdbId = "tt1160419",
+        )
+        val suggested = report.suggestedConfig!!
+        assertEquals("webview_sniffer", suggested.extract.mode)
+        assertTrue(suggested.search.urlTemplate.contains("{titleEncoded}"))
+        assertTrue(suggested.search.resultSelector.contains("/movie"))
+
+        val prettySingle = snifferEngine.formatProviderAsJson(suggested)
+        val reparsed = snifferEngine.parseProvidersJson(prettySingle)
+        assertEquals(1, reparsed.size)
+        assertEquals(suggested.id, reparsed.first().id)
+        assertEquals("webview_sniffer", reparsed.first().extract.mode)
+    }
 }

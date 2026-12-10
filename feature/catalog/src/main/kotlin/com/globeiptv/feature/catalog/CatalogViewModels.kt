@@ -33,6 +33,7 @@ import com.globeiptv.feature.settings.AppSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -360,6 +361,8 @@ class DetailViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
+    private var scraperJob: Job? = null
+
     fun loadEntry(entryId: Long) {
         viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
@@ -472,7 +475,11 @@ class DetailViewModel @Inject constructor(
                 isFavorite = isFav,
                 isWatched = isWatched,
                 isLoadingMetadata = true,
+                isResolvingScrapers = true,
             )
+
+            // Start resolving streams IMMEDIATELY in parallel instead of waiting for Wikipedia/Similar Items
+            resolveScraperSources(clearExistingScrapers = true)
 
             // Enrich with IMDb/Cinemeta (IMDb rating, cast, director, writer, runtime, trailer, awards) + Arabic Wikipedia
             val enriched = metadataRepository.resolveMetadata(
@@ -507,6 +514,8 @@ class DetailViewModel @Inject constructor(
                 initialMeta
             }
 
+            val imdbIdNewlyDiscovered = initialMeta.imdbId.isNullOrBlank() && !merged.imdbId.isNullOrBlank()
+
             val franchise = metadataRepository.findFranchiseRelated(
                 title = merged.displayTitle,
                 currentImdbId = merged.imdbId,
@@ -528,8 +537,10 @@ class DetailViewModel @Inject constructor(
                 similarItems = similar,
                 isLoadingMetadata = false,
             )
-            // Silently check enabled providers configured in Settings (no button needed on Detail screen)
-            resolveScraperSources()
+            // If IMDb ID was not known initially, re-run scrapers so IMDb-based Stremio addons can match now
+            if (imdbIdNewlyDiscovered) {
+                resolveScraperSources(clearExistingScrapers = false)
+            }
         }
     }
 
@@ -612,15 +623,19 @@ class DetailViewModel @Inject constructor(
 
     fun selectSeason(season: Int) {
         _uiState.value = _uiState.value.copy(selectedSeason = season.coerceAtLeast(1))
-        resolveScraperSources()
+        resolveScraperSources(clearExistingScrapers = true)
     }
 
     fun selectEpisode(episode: Int) {
         _uiState.value = _uiState.value.copy(selectedEpisode = episode.coerceAtLeast(1))
-        resolveScraperSources()
+        resolveScraperSources(clearExistingScrapers = true)
     }
 
-    fun resolveScraperSources(season: Int? = null, episode: Int? = null) {
+    fun resolveScraperSources(
+        season: Int? = null,
+        episode: Int? = null,
+        clearExistingScrapers: Boolean = false,
+    ) {
         val current = _uiState.value
         val entry = current.entry
         val disc = current.discoveryItem
@@ -645,30 +660,53 @@ class DetailViewModel @Inject constructor(
             )
         }
 
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isResolvingScrapers = true)
-            val results = scraperRepository.resolveForMetadata(meta, effectiveSeason, effectiveEpisode)
-            val addedStreams = mutableListOf<StreamCandidate>()
-            val notes = mutableListOf<String>()
-
-            if (results.isEmpty()) {
-                // No providers configured in Settings; stay silent on the Detail screen
+        scraperJob?.cancel()
+        scraperJob = viewModelScope.launch {
+            val baseStreams = if (clearExistingScrapers) {
+                _uiState.value.streamCandidates.filter { it.isDirectM3u }
             } else {
-                results.forEach { res ->
+                _uiState.value.streamCandidates
+            }
+            _uiState.value = _uiState.value.copy(
+                isResolvingScrapers = true,
+                streamCandidates = baseStreams,
+                providerStatusNotes = if (clearExistingScrapers) emptyList() else _uiState.value.providerStatusNotes,
+            )
+
+            try {
+                scraperRepository.resolveForMetadataFlow(
+                    metadata = meta,
+                    season = effectiveSeason,
+                    episode = effectiveEpisode,
+                    validateLinks = true,
+                ).collect { res ->
+                    val curState = _uiState.value
                     when (res) {
-                        is ProviderResult.Success -> addedStreams.addAll(res.candidates)
-                        is ProviderResult.Blocked -> notes.add("${res.providerId}: Blocked (${res.reason})")
-                        is ProviderResult.Error -> notes.add("${res.providerId}: ${res.message}")
-                        is ProviderResult.Empty -> notes.add("${res.providerId}: No match")
+                        is ProviderResult.Success -> {
+                            val merged = (curState.streamCandidates + res.candidates)
+                                .distinctBy { it.streamUrl }
+                            _uiState.value = curState.copy(streamCandidates = merged)
+                        }
+                        is ProviderResult.Blocked -> {
+                            _uiState.value = curState.copy(
+                                providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: Blocked (${res.reason})").distinct(),
+                            )
+                        }
+                        is ProviderResult.Error -> {
+                            _uiState.value = curState.copy(
+                                providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: ${res.message}").distinct(),
+                            )
+                        }
+                        is ProviderResult.Empty -> {
+                            _uiState.value = curState.copy(
+                                providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: No match").distinct(),
+                            )
+                        }
                     }
                 }
+            } finally {
+                _uiState.value = _uiState.value.copy(isResolvingScrapers = false)
             }
-
-            _uiState.value = _uiState.value.copy(
-                isResolvingScrapers = false,
-                streamCandidates = (_uiState.value.streamCandidates + addedStreams).distinctBy { it.streamUrl },
-                providerStatusNotes = notes,
-            )
         }
     }
 }

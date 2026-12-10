@@ -14,7 +14,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -24,36 +27,74 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
 import java.net.URLEncoder
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.abs
+import kotlin.math.max
+
+data class ProviderTraceStep(
+    val step: String,
+    val status: String, // "OK", "WARN", "FAIL", "INFO"
+    val detail: String,
+)
+
+data class ProviderDiagnosticReport(
+    val providerId: String,
+    val steps: List<ProviderTraceStep>,
+    val result: ProviderResult,
+    val suggestedConfig: ScraperProviderConfig? = null,
+)
 
 /**
- * Declarative JSON-driven metadata-to-stream scraper engine (v2).
- * Supports 3 open provider modes inside `providers.json`:
- * 1. `stremio_addon` — Standard Stremio Addon HTTP JSON (`/stream/movie/{imdbId}.json` & `/stream/series/{imdbId}:{season}:{episode}.json`)
- * 2. `json_api`      — Generic REST JSON APIs using dot-path extraction (e.g. `streams`, `data.sources`)
- * 3. `css`           — 1-step or 2-step HTML scraping via Jsoup CSS selectors + regex fallback
+ * Declarative JSON-driven metadata-to-stream scraper engine (v3).
+ * Supports 5 provider modes inside `providers.json`:
+ * 1. `stremio_addon`   — Standard Stremio Addon HTTP JSON (`/stream/movie/{imdbId}.json` & `/stream/series/{imdbId}:{season}:{episode}.json`)
+ * 2. `json_api`        — Generic REST JSON APIs using dot-path extraction (e.g. `streams`, `data.sources`)
+ * 3. `css`             — 1-step or 2-step HTML scraping via Jsoup CSS selectors + regex + WebView iframe fallback
+ * 4. `webview_sniffer` — Headless Android WebView network sniffer for JS-rendered pages and nested embeds
+ * 5. `archive_org`     — Archive.org public-domain API with strict title/year matching
  *
  * Always enforces strict timeouts, bounded concurrency, and fail-clean anti-bot / CAPTCHA reporting.
  */
 @Singleton
 class JsonScraperEngine @Inject constructor(
     private val okHttpClient: OkHttpClient,
+    private val streamSniffer: StreamSniffer?,
 ) {
+    constructor(okHttpClient: OkHttpClient) : this(okHttpClient, null)
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
+    private val prettyJson = Json {
+        prettyPrint = true
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+    }
     private val concurrencyGate = Semaphore(MAX_CONCURRENT_PROVIDERS)
+    private val probeClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     fun parseProvidersJson(rawJson: String): List<ScraperProviderConfig> {
         val cleaned = rawJson.removePrefix("\uFEFF").trim()
@@ -125,6 +166,201 @@ class JsonScraperEngine @Inject constructor(
             .awaitAll()
     }
 
+    /**
+     * Streams provider results as soon as each provider completes (no waiting for the slowest provider),
+     * optionally probing candidate URLs to filter out dead links, HTML error pages, and tiny trailers.
+     */
+    fun resolveStreamsFlow(
+        providers: List<ScraperProviderConfig>,
+        metadata: MetadataRecord,
+        season: Int? = null,
+        episode: Int? = null,
+        validateLinks: Boolean = true,
+    ): Flow<ProviderResult> = channelFlow {
+        val typeKey = when (metadata.contentType) {
+            ContentType.MOVIE -> "movie"
+            ContentType.SERIES_EPISODE -> "series"
+            ContentType.LIVE -> "live"
+        }
+
+        val matching = providers
+            .filter { it.enabled && it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } }
+            .sortedBy { it.priority }
+
+        for (provider in matching) {
+            launch(Dispatchers.IO) {
+                val rawResult = concurrencyGate.withPermit {
+                    withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        runSingleProvider(provider, metadata, season, episode)
+                    } ?: ProviderResult.Error(provider.id, "Timed out after ${PROVIDER_TIMEOUT_MS}ms")
+                }
+
+                val finalResult = if (validateLinks && rawResult is ProviderResult.Success) {
+                    val checked = filterWorkingCandidates(rawResult.candidates, metadata.contentType)
+                    if (checked.isNotEmpty()) {
+                        ProviderResult.Success(rawResult.providerId, checked)
+                    } else {
+                        ProviderResult.Error(rawResult.providerId, "Found links failed playback check")
+                    }
+                } else {
+                    rawResult
+                }
+                send(finalResult)
+            }
+        }
+    }
+
+    internal suspend fun filterWorkingCandidates(
+        candidates: List<StreamCandidate>,
+        contentType: ContentType,
+    ): List<StreamCandidate> = coroutineScope {
+        val toProbe = candidates.take(MAX_PROBES_PER_PROVIDER)
+        toProbe.map { candidate ->
+            async(Dispatchers.IO) {
+                val ok = withTimeoutOrNull(PROBE_TIMEOUT_MS + 1_000L) {
+                    probeStreamUrl(candidate.streamUrl, candidate.headers, contentType)
+                } ?: false
+                if (ok) candidate else null
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /**
+     * Lightweight 2KB Range probe to reject 404/403/5xx dead links, HTML error/ad pages,
+     * invalid HLS playlists, and tiny video clips (< 2 MB for full movies).
+     */
+    internal fun probeStreamUrl(
+        url: String,
+        headers: Map<String, String>,
+        contentType: ContentType = ContentType.MOVIE,
+    ): Boolean {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Range", "bytes=0-2047")
+            .get()
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            reqBuilder.header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
+        }
+
+        return runCatching {
+            probeClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code !in 200..299) return@use false
+
+                val mime = resp.header("Content-Type")?.lowercase().orEmpty()
+                val lowerUrl = url.lowercase()
+                val isHls = lowerUrl.contains(".m3u8") || mime.contains("mpegurl") || mime.contains("x-mpegurl")
+
+                val source = resp.body?.source()
+                val peekBytes = runCatching {
+                    if (source != null) {
+                        source.request(2048)
+                        val buf = source.buffer.clone()
+                        val count = minOf(buf.size, 2048L)
+                        buf.readUtf8(count)
+                    } else {
+                        ""
+                    }
+                }.getOrDefault("")
+
+                if (isHls) {
+                    return@use peekBytes.contains("#EXTM3U", ignoreCase = true)
+                }
+
+                // Reject HTML pages disguised as stream URLs
+                val trimmedStart = peekBytes.trimStart().lowercase()
+                if (mime.contains("text/html") ||
+                    trimmedStart.startsWith("<!doctype html") ||
+                    trimmedStart.startsWith("<html")
+                ) {
+                    return@use false
+                }
+
+                // Reject tiny files (< 2 MB) for full movies when total size is known
+                if (contentType == ContentType.MOVIE) {
+                    val totalSize = parseTotalBytes(resp.header("Content-Range"), resp.header("Content-Length"))
+                    if (totalSize != null && totalSize in 1 until MIN_MOVIE_BYTES) {
+                        return@use false
+                    }
+                }
+
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun parseTotalBytes(contentRange: String?, contentLength: String?): Long? {
+        if (!contentRange.isNullOrBlank()) {
+            val slashIdx = contentRange.lastIndexOf('/')
+            if (slashIdx != -1) {
+                val total = contentRange.substring(slashIdx + 1).trim().toLongOrNull()
+                if (total != null) return total
+            }
+        }
+        return contentLength?.trim()?.toLongOrNull()
+    }
+
+    internal fun isSuspiciousNonFeatureLabel(text: String): Boolean {
+        val lower = text.lowercase()
+        return SUSPICIOUS_KEYWORDS.any { kw ->
+            Regex("""\b${Regex.escape(kw)}\b""").containsMatchIn(lower)
+        }
+    }
+
+    /**
+     * Strict title + year matcher to prevent text-search scrapers (like Archive.org or CSS search)
+     * from returning unrelated movies or trailers.
+     */
+    internal fun isTitleAndYearMatch(
+        expectedTitle: String,
+        expectedYear: Int?,
+        candidateTitle: String,
+        candidateYear: Int? = null,
+    ): Boolean {
+        if (candidateTitle.isBlank()) return false
+        if (isSuspiciousNonFeatureLabel(candidateTitle)) return false
+
+        val detectedYear = candidateYear ?: extractYearFromText(candidateTitle)
+        if (expectedYear != null && detectedYear != null && abs(expectedYear - detectedYear) > 1) {
+            return false
+        }
+
+        val expectedTokens = normalizeMatchTokens(expectedTitle)
+        val candidateTokens = normalizeMatchTokens(candidateTitle)
+        if (expectedTokens.isEmpty() || candidateTokens.isEmpty()) return false
+
+        if (expectedTokens == candidateTokens) return true
+
+        val expectedSet = expectedTokens.toSet()
+        val candidateSet = candidateTokens.toSet()
+        val intersection = expectedSet.intersect(candidateSet).size
+
+        // For 1-word titles (e.g. "Dune"), require exact word match and no extra unrelated words
+        if (expectedSet.size == 1) {
+            return intersection == 1 && candidateSet.size <= 2
+        }
+
+        val expectedCoverage = intersection.toDouble() / expectedSet.size.toDouble()
+        val overallSimilarity = intersection.toDouble() / max(expectedSet.size, candidateSet.size).toDouble()
+        return expectedCoverage >= 0.75 && overallSimilarity >= 0.60
+    }
+
+    private fun extractYearFromText(text: String): Int? {
+        return YEAR_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    private fun normalizeMatchTokens(raw: String): List<String> {
+        val cleaned = raw.lowercase()
+            .replace(YEAR_REGEX, " ")
+            .replace(QUALITY_NOISE_REGEX, " ")
+            .replace(Regex("""[^a-z0-9\u0600-\u06FF\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val tokens = cleaned.split(" ").filter { it.isNotBlank() }
+        val withoutStop = tokens.filterNot { it in TITLE_STOP_WORDS }
+        return withoutStop.ifEmpty { tokens }
+    }
+
     internal fun renderTemplate(
         template: String,
         baseUrl: String,
@@ -147,7 +383,7 @@ class JsonScraperEngine @Inject constructor(
             .replace("{episodePadded}", (episode ?: 1).toString().padStart(2, '0'))
     }
 
-    internal fun runSingleProvider(
+    internal suspend fun runSingleProvider(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
         season: Int?,
@@ -158,10 +394,69 @@ class JsonScraperEngine @Inject constructor(
                 "stremio_addon" -> runStremioAddon(provider, metadata, season, episode)
                 "archive_org" -> runArchiveOrg(provider, metadata)
                 "json_api" -> runJsonApi(provider, metadata, season, episode)
+                "webview_sniffer" -> runWebViewSniffer(provider, metadata, season, episode)
                 else -> runCssHtml(provider, metadata, season, episode)
             }
         }.getOrElse { t ->
             ProviderResult.Error(provider.id, t.message ?: "Provider execution failed")
+        }
+    }
+
+    private suspend fun runWebViewSniffer(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult {
+        val sniffer = streamSniffer
+            ?: return ProviderResult.Error(provider.id, "WebView sniffer unavailable in this environment")
+
+        val template = provider.search.urlTemplate.trim()
+        if (template.contains("{imdbId}", ignoreCase = true) && metadata.imdbId.isNullOrBlank()) {
+            return ProviderResult.Empty(provider.id)
+        }
+        val renderedUrl = renderTemplate(template, provider.baseUrl, metadata, season, episode)
+        if (!renderedUrl.startsWith("http://", true) && !renderedUrl.startsWith("https://", true)) {
+            return ProviderResult.Error(provider.id, "Invalid rendered URL: $renderedUrl")
+        }
+
+        // If a non-iframe resultSelector is configured, resolve the detail page via HTML search first
+        val pageToSniff = if (provider.search.resultSelector.isNotBlank() &&
+            !provider.search.resultSelector.contains("iframe", ignoreCase = true)
+        ) {
+            val searchHtml = fetchBody(renderedUrl, provider.headers)
+                ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on search")
+            val doc = Jsoup.parse(searchHtml, provider.baseUrl)
+            doc.select(provider.search.resultSelector)
+                .take(10)
+                .firstNotNullOfOrNull { el ->
+                    val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
+                    if (href.isBlank()) return@firstNotNullOfOrNull null
+                    val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
+                    if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle)) href else null
+                } ?: return ProviderResult.Empty(provider.id)
+        } else {
+            renderedUrl
+        }
+
+        val sniffed = sniffer.sniff(pageToSniff, provider.headers, SNIFFER_TIMEOUT_MS)
+        if (sniffed.blockedReason != null) {
+            return ProviderResult.Blocked(provider.id, sniffed.blockedReason)
+        }
+        val candidates = sniffed.streams.map { s ->
+            StreamCandidate(
+                sourceName = "${provider.name} (Sniffed)",
+                streamUrl = s.url,
+                qualityLabel = inferQualityLabel(s.url),
+                headers = s.headers,
+                isDirectM3u = false,
+            )
+        }.distinctBy { it.streamUrl }
+
+        return if (candidates.isNotEmpty()) {
+            ProviderResult.Success(provider.id, candidates)
+        } else {
+            ProviderResult.Empty(provider.id)
         }
     }
 
@@ -174,7 +469,7 @@ class JsonScraperEngine @Inject constructor(
         val searchUrl = if (provider.search.urlTemplate.isNotBlank()) {
             renderTemplate(provider.search.urlTemplate, base, metadata, null, null)
         } else {
-            "$base/advancedsearch.php?q=title:($encodedTitle)+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json"
+            "$base/advancedsearch.php?q=title:($encodedTitle)+AND+mediatype:movies&fl[]=identifier,title,year&rows=5&output=json"
         }
 
         val searchBody = fetchBody(searchUrl, provider.headers)
@@ -185,10 +480,18 @@ class JsonScraperEngine @Inject constructor(
             ?: return ProviderResult.Empty(provider.id)
 
         val candidates = mutableListOf<StreamCandidate>()
-        for (docElem in docs.take(3)) {
+        for (docElem in docs.take(5)) {
             val docObj = runCatching { docElem.jsonObject }.getOrNull() ?: continue
             val identifier = docObj["identifier"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() } ?: continue
             val docTitle = docObj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
+            val docYear = docObj["year"]?.jsonPrimitive?.content?.trim()?.toIntOrNull()
+                ?: extractYearFromText(docTitle)
+                ?: extractYearFromText(identifier)
+
+            // Reject unrelated Archive.org items (wrong movie title or wrong year)
+            if (!isTitleAndYearMatch(metadata.displayTitle, metadata.year, docTitle.ifBlank { identifier }, docYear)) {
+                continue
+            }
 
             val filesBody = runCatching { fetchBody("$base/metadata/$identifier/files", provider.headers) }.getOrNull()
                 ?: continue
@@ -202,8 +505,15 @@ class JsonScraperEngine @Inject constructor(
                 if (!lower.endsWith(".mp4") && !lower.endsWith(".m3u8") && !lower.endsWith(".mkv") && !lower.endsWith(".webm")) {
                     return@mapNotNull null
                 }
-                if (lower.contains(".thumbs/") || lower.contains("preview") || lower.contains("sample")) {
+                if (lower.contains(".thumbs/") || isSuspiciousNonFeatureLabel(lower)) {
                     return@mapNotNull null
+                }
+                // For full movies, skip short clips (< 10 min) or tiny files (< 15 MB) when metadata reports them
+                if (metadata.contentType == ContentType.MOVIE) {
+                    val lengthSec = fObj["length"]?.jsonPrimitive?.content?.toDoubleOrNull()
+                    if (lengthSec != null && lengthSec in 1.0..599.0) return@mapNotNull null
+                    val sizeBytes = fObj["size"]?.jsonPrimitive?.content?.toLongOrNull()
+                    if (sizeBytes != null && sizeBytes in 1L until 15_000_000L) return@mapNotNull null
                 }
                 val height = fObj["height"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
                 val quality = when {
@@ -279,6 +589,7 @@ class JsonScraperEngine @Inject constructor(
             val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
             val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
             val labelText = listOf(name, title).filter { it.isNotBlank() }.joinToString(" • ")
+            if (isSuspiciousNonFeatureLabel("$labelText $streamUrl")) return@mapNotNull null
             val quality = inferQualityLabel("$labelText $streamUrl")
 
             val reqHeaders = buildMap {
@@ -377,7 +688,7 @@ class JsonScraperEngine @Inject constructor(
         else ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
     }
 
-    private fun runCssHtml(
+    private suspend fun runCssHtml(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
         season: Int?,
@@ -395,11 +706,30 @@ class JsonScraperEngine @Inject constructor(
 
         val targetHtml = if (provider.search.resultSelector.isNotBlank()) {
             val doc = Jsoup.parse(searchHtml, provider.baseUrl)
-            val firstHref = doc.selectFirst(provider.search.resultSelector)
-                ?.absUrl(provider.search.hrefAttr)
-                ?.takeIf { it.isNotBlank() }
-                ?: return ProviderResult.Empty(provider.id)
-            fetchBody(firstHref, provider.headers)
+            val isIdBasedLookup = provider.search.urlTemplate.contains("{imdbId}", ignoreCase = true) ||
+                provider.search.urlTemplate.contains("{tmdbId}", ignoreCase = true) ||
+                provider.search.resultSelector.contains("iframe", ignoreCase = true)
+
+            val matchedHref = if (isIdBasedLookup) {
+                doc.selectFirst(provider.search.resultSelector)
+                    ?.absUrl(provider.search.hrefAttr)
+                    ?.takeIf { it.isNotBlank() }
+            } else {
+                doc.select(provider.search.resultSelector)
+                    .take(10)
+                    .firstNotNullOfOrNull { el ->
+                        val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
+                        if (href.isBlank()) return@firstNotNullOfOrNull null
+                        val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
+                        if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle)) {
+                            href
+                        } else {
+                            null
+                        }
+                    }
+            } ?: return ProviderResult.Empty(provider.id)
+
+            fetchBody(matchedHref, provider.headers)
                 ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on detail page")
         } else {
             searchHtml
@@ -489,6 +819,29 @@ class JsonScraperEngine @Inject constructor(
             }
         }
 
+        // If static iframe HTML exposed no direct stream, fall back to headless WebView Sniffer for JS players
+        if (candidates.isEmpty() && iframeUrlsToInspect.isNotEmpty() && streamSniffer != null) {
+            for (iframeUrl in iframeUrlsToInspect.distinct().take(2)) {
+                val iframeHeaders = provider.headers + ("Referer" to provider.baseUrl)
+                val sniffed = streamSniffer.sniff(iframeUrl, iframeHeaders, SNIFFER_TIMEOUT_MS)
+                if (sniffed.blockedReason != null) {
+                    return ProviderResult.Blocked(provider.id, sniffed.blockedReason)
+                }
+                sniffed.streams.forEach { s ->
+                    candidates.add(
+                        StreamCandidate(
+                            sourceName = "${provider.name} (Sniffed)",
+                            streamUrl = s.url,
+                            qualityLabel = inferQualityLabel(s.url),
+                            headers = s.headers,
+                            isDirectM3u = false,
+                        ),
+                    )
+                }
+                if (candidates.isNotEmpty()) break
+            }
+        }
+
         return when {
             candidates.isNotEmpty() -> ProviderResult.Success(provider.id, candidates.distinctBy { it.streamUrl })
             iframeUrlsToInspect.isNotEmpty() -> ProviderResult.Error(
@@ -497,6 +850,396 @@ class JsonScraperEngine @Inject constructor(
             )
             else -> ProviderResult.Empty(provider.id)
         }
+    }
+
+    /**
+     * Step-by-step diagnostic trace for the Admin Provider Lab so you can see exactly where
+     * a provider succeeded or failed (URL template, HTTP status, CSS selector, Regex, Sniffer, Link Probe).
+     */
+    suspend fun diagnoseProvider(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int = 1,
+        episode: Int = 1,
+        runProbe: Boolean = true,
+    ): ProviderDiagnosticReport = withContext(Dispatchers.IO) {
+        val steps = mutableListOf<ProviderTraceStep>()
+        val mode = provider.extract.mode.lowercase()
+        steps.add(ProviderTraceStep("1. Config", "INFO", "Mode=$mode • Base=${provider.baseUrl}"))
+
+        val renderedUrl = if (mode == "stremio_addon") {
+            val imdb = metadata.imdbId?.takeIf { it.startsWith("tt") }
+            if (imdb == null) {
+                steps.add(ProviderTraceStep("2. Template", "FAIL", "Missing IMDb ID (tt...) required for stremio_addon"))
+                return@withContext ProviderDiagnosticReport(provider.id, steps, ProviderResult.Empty(provider.id))
+            }
+            val base = provider.baseUrl.trimEnd('/').removeSuffix("/manifest.json")
+            if (metadata.contentType == ContentType.MOVIE) "$base/stream/movie/$imdb.json"
+            else "$base/stream/series/$imdb:$season:$episode.json"
+        } else {
+            renderTemplate(provider.search.urlTemplate, provider.baseUrl, metadata, season, episode)
+        }
+        steps.add(ProviderTraceStep("2. Rendered URL", "OK", renderedUrl))
+
+        // Quick HTTP inspection for non-webview modes
+        if (mode != "webview_sniffer") {
+            val httpDiag = runCatching {
+                val reqBuilder = Request.Builder().url(renderedUrl).get()
+                provider.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                if (provider.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                    reqBuilder.header("User-Agent", "GlobeIPTV/1.3 (Android)")
+                }
+                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val mime = resp.header("Content-Type").orEmpty()
+                    Triple(resp.code, mime, body)
+                }
+            }
+            httpDiag.onFailure { err ->
+                steps.add(ProviderTraceStep("3. HTTP Fetch", "FAIL", err.message ?: "Network error"))
+            }.onSuccess { (code, mime, body) ->
+                val lower = body.lowercase()
+                val blocked = code == 403 || code == 429 || code == 503 ||
+                    lower.contains("cf-turnstile") || lower.contains("just a moment...") || lower.contains("g-recaptcha")
+                val status = when {
+                    blocked -> "FAIL"
+                    code in 200..299 -> "OK"
+                    else -> "FAIL"
+                }
+                steps.add(
+                    ProviderTraceStep(
+                        "3. HTTP Fetch",
+                        status,
+                        "HTTP $code • ${mime.substringBefore(';')} • ${body.length} chars" +
+                            if (blocked) " (Anti-bot / Blocked)" else "",
+                    ),
+                )
+                if (mode == "css" && code in 200..299 && !blocked && provider.search.resultSelector.isNotBlank()) {
+                    val doc = Jsoup.parse(body, provider.baseUrl)
+                    val elems = doc.select(provider.search.resultSelector)
+                    if (elems.isEmpty()) {
+                        steps.add(
+                            ProviderTraceStep(
+                                "4. Search Selector",
+                                "FAIL",
+                                "Selector '${provider.search.resultSelector}' matched 0 elements",
+                            ),
+                        )
+                    } else {
+                        val sampleTitles = elems.take(3).map {
+                            it.attr(provider.search.titleAttr).ifBlank { it.text() }.trim().take(35)
+                        }
+                        steps.add(
+                            ProviderTraceStep(
+                                "4. Search Selector",
+                                "OK",
+                                "Matched ${elems.size} element(s). Top: ${sampleTitles.joinToString(" | ")}",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        val rawResult = withTimeoutOrNull(PROVIDER_TIMEOUT_MS + SNIFFER_TIMEOUT_MS) {
+            runSingleProvider(provider, metadata, season, episode)
+        } ?: ProviderResult.Error(provider.id, "Timed out")
+
+        when (rawResult) {
+            is ProviderResult.Success -> {
+                steps.add(
+                    ProviderTraceStep(
+                        "5. Extraction",
+                        "OK",
+                        "Found ${rawResult.candidates.size} candidate(s): ${rawResult.candidates.first().streamUrl.take(90)}",
+                    ),
+                )
+                if (runProbe) {
+                    val working = mutableListOf<StreamCandidate>()
+                    rawResult.candidates.take(MAX_PROBES_PER_PROVIDER).forEachIndexed { idx, c ->
+                        val ok = probeStreamUrl(c.streamUrl, c.headers, metadata.contentType)
+                        steps.add(
+                            ProviderTraceStep(
+                                "6. Probe #${idx + 1}",
+                                if (ok) "OK" else "WARN",
+                                (if (ok) "Playable ✓ " else "Rejected ✗ ") + c.streamUrl.take(85),
+                            ),
+                        )
+                        if (ok) working.add(c)
+                    }
+                    val finalRes = if (working.isNotEmpty()) {
+                        ProviderResult.Success(provider.id, working)
+                    } else {
+                        ProviderResult.Error(provider.id, "All extracted links failed playback probe")
+                    }
+                    return@withContext ProviderDiagnosticReport(provider.id, steps, finalRes)
+                }
+                return@withContext ProviderDiagnosticReport(provider.id, steps, rawResult)
+            }
+            is ProviderResult.Blocked -> {
+                steps.add(ProviderTraceStep("5. Extraction", "FAIL", "Blocked: ${rawResult.reason}"))
+            }
+            is ProviderResult.Empty -> {
+                val hint = if (mode == "css") " — Try switching mode to 'webview_sniffer' or adjusting resultSelector/streamSelector" else ""
+                steps.add(ProviderTraceStep("5. Extraction", "WARN", "No streams extracted$hint"))
+            }
+            is ProviderResult.Error -> {
+                steps.add(ProviderTraceStep("5. Extraction", "FAIL", rawResult.message))
+            }
+        }
+        ProviderDiagnosticReport(provider.id, steps, rawResult)
+    }
+
+    /**
+     * Auto-Detector for the Admin Provider Lab:
+     * Inspects a site/search/embed URL, detects its format (Stremio / JSON API / CSS HTML / JS WebView),
+     * derives working selectors & regex, and builds a ready-to-save ScraperProviderConfig + JSON.
+     */
+    suspend fun autoDetectProvider(
+        rawUrl: String,
+        sampleTitle: String = "Dune",
+        sampleYear: Int? = 2021,
+        sampleImdbId: String? = "tt1160419",
+    ): ProviderDiagnosticReport = withContext(Dispatchers.IO) {
+        val steps = mutableListOf<ProviderTraceStep>()
+        val trimmed = rawUrl.trim()
+        val parsed = trimmed.toHttpUrlOrNull()
+        if (parsed == null) {
+            steps.add(ProviderTraceStep("1. URL Check", "FAIL", "Invalid URL: must start with http:// or https://"))
+            return@withContext ProviderDiagnosticReport("auto", steps, ProviderResult.Error("auto", "Invalid URL"))
+        }
+
+        val baseUrl = "${parsed.scheme}://${parsed.host}" + if (parsed.port != 80 && parsed.port != 443) ":${parsed.port}" else ""
+        val cleanId = parsed.host.removePrefix("www.").replace(Regex("[^a-zA-Z0-9]+"), "_").lowercase().trim('_')
+        val displayName = parsed.host.removePrefix("www.").replaceFirstChar { it.uppercase() }
+        val defaultHeaders = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            "Accept-Language" to "en-US,en;q=0.9",
+        )
+
+        val meta = MetadataRecord(
+            cacheKey = "autodetect|$cleanId",
+            normalizedTitle = sampleTitle.lowercase(),
+            year = sampleYear,
+            contentType = ContentType.MOVIE,
+            displayTitle = sampleTitle,
+            imdbId = sampleImdbId,
+        )
+
+        // Build template by replacing sample title or IMDb ID if present in the input URL
+        var urlTemplate = trimmed
+        val encodedSample = URLEncoder.encode(sampleTitle, "UTF-8")
+        if (!sampleImdbId.isNullOrBlank() && urlTemplate.contains(sampleImdbId, ignoreCase = true)) {
+            urlTemplate = urlTemplate.replace(sampleImdbId, "{imdbId}", ignoreCase = true)
+        }
+        if (urlTemplate.contains(encodedSample, ignoreCase = true)) {
+            urlTemplate = urlTemplate.replace(encodedSample, "{titleEncoded}", ignoreCase = true)
+        } else if (urlTemplate.contains(sampleTitle, ignoreCase = true)) {
+            urlTemplate = urlTemplate.replace(sampleTitle, "{titleEncoded}", ignoreCase = true)
+        }
+        if (urlTemplate.startsWith(baseUrl, ignoreCase = true)) {
+            urlTemplate = "{baseUrl}" + urlTemplate.substring(baseUrl.length)
+        }
+
+        // Case 1: Stremio Addon URL (/manifest.json or /stream/)
+        if (trimmed.endsWith("/manifest.json", ignoreCase = true) || trimmed.contains("/stream/", ignoreCase = true)) {
+            steps.add(ProviderTraceStep("1. Format", "OK", "Detected Stremio Addon endpoint"))
+            val suggested = ScraperProviderConfig(
+                id = "${cleanId}_stremio",
+                name = "$displayName (Stremio)",
+                enabled = true,
+                priority = 10,
+                supports = listOf("movie", "series"),
+                baseUrl = trimmed.substringBefore("/manifest.json").substringBefore("/stream/").trimEnd('/'),
+                headers = mapOf("Accept" to "application/json"),
+                search = ScraperSearchConfig(urlTemplate = ""),
+                extract = ScraperExtractConfig(mode = "stremio_addon"),
+            )
+            val diag = diagnoseProvider(suggested, meta, runProbe = false)
+            return@withContext diag.copy(steps = steps + diag.steps, suggestedConfig = suggested)
+        }
+
+        // Fetch the page with OkHttp first
+        val fetched = runCatching {
+            val req = Request.Builder().url(trimmed).header("User-Agent", defaultHeaders["User-Agent"]!!).get().build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                Triple(resp.code, resp.header("Content-Type").orEmpty(), resp.body?.string().orEmpty())
+            }
+        }.getOrNull()
+
+        if (fetched == null) {
+            steps.add(ProviderTraceStep("1. Fetch", "FAIL", "Could not connect to $trimmed"))
+            return@withContext ProviderDiagnosticReport(cleanId, steps, ProviderResult.Error(cleanId, "Connection failed"))
+        }
+
+        val (code, mime, body) = fetched
+        steps.add(ProviderTraceStep("1. Fetch", if (code in 200..299) "OK" else "FAIL", "HTTP $code • ${mime.substringBefore(';')} • ${body.length} chars"))
+
+        if (code == 403 || code == 429 || code == 503 || body.lowercase().contains("cf-turnstile")) {
+            steps.add(ProviderTraceStep("2. Protection", "FAIL", "Site returned HTTP $code / anti-bot challenge"))
+            return@withContext ProviderDiagnosticReport(cleanId, steps, ProviderResult.Blocked(cleanId, "HTTP $code / anti-bot"))
+        }
+
+        // Case 2: JSON API response
+        val trimmedBody = body.trimStart()
+        if (trimmedBody.startsWith("{") || trimmedBody.startsWith("[")) {
+            steps.add(ProviderTraceStep("2. Format", "OK", "Detected JSON API response"))
+            val rootEl = runCatching { json.parseToJsonElement(trimmedBody) }.getOrNull()
+            val detectedArrayKey = (rootEl as? JsonObject)?.entries?.firstOrNull { it.value is JsonArray }?.key.orEmpty()
+            val suggested = ScraperProviderConfig(
+                id = "${cleanId}_api",
+                name = "$displayName (JSON API)",
+                enabled = true,
+                priority = 10,
+                supports = listOf("movie", "series"),
+                baseUrl = baseUrl,
+                headers = mapOf("Accept" to "application/json"),
+                search = ScraperSearchConfig(urlTemplate = urlTemplate),
+                extract = ScraperExtractConfig(
+                    mode = "json_api",
+                    streamSelector = detectedArrayKey,
+                    streamAttr = "url",
+                    regexFallback = DEFAULT_REGEX_FALLBACK,
+                ),
+            )
+            val diag = diagnoseProvider(suggested, meta, runProbe = false)
+            return@withContext diag.copy(steps = steps + diag.steps, suggestedConfig = suggested)
+        }
+
+        // Case 3: HTML page — inspect DOM for direct video, media regex, iframes, or search result links
+        val doc = Jsoup.parse(body, baseUrl)
+        val hasDirectVideoTag = doc.select("video source[src], video[src]").isNotEmpty()
+        val hasDirectRegexMatch = DIRECT_MEDIA_REGEX.containsMatchIn(body)
+        val iframes = doc.select("iframe[src]")
+
+        if (hasDirectVideoTag || hasDirectRegexMatch) {
+            steps.add(ProviderTraceStep("2. Direct Media", "OK", "Found direct media in static HTML (no JS needed)"))
+            val suggested = ScraperProviderConfig(
+                id = cleanId,
+                name = displayName,
+                enabled = true,
+                priority = 10,
+                supports = listOf("movie", "series"),
+                baseUrl = baseUrl,
+                headers = defaultHeaders,
+                search = ScraperSearchConfig(urlTemplate = urlTemplate),
+                extract = ScraperExtractConfig(
+                    mode = "css",
+                    streamSelector = if (hasDirectVideoTag) "video source[src], video[src]" else "",
+                    streamAttr = "src",
+                    regexFallback = DEFAULT_REGEX_FALLBACK,
+                ),
+            )
+            val diag = diagnoseProvider(suggested, meta, runProbe = false)
+            return@withContext diag.copy(steps = steps + diag.steps, suggestedConfig = suggested)
+        }
+
+        // Check if this looks like a Search Results page with links matching sampleTitle
+        val matchingAnchor = doc.select("a[href]").firstOrNull { el ->
+            val t = el.attr("title").ifBlank { el.text() }.trim()
+            isTitleAndYearMatch(sampleTitle, sampleYear, t)
+        }
+        val detectedResultSelector = if (matchingAnchor != null) {
+            val href = matchingAnchor.attr("href")
+            val parentTag = matchingAnchor.parent()?.tagName().orEmpty()
+            val parentClass = matchingAnchor.parent()?.className()?.split(" ")?.firstOrNull { it.isNotBlank() }
+            when {
+                href.contains("/movie", true) -> "a[href*='/movie']"
+                href.contains("/watch", true) -> "a[href*='/watch']"
+                href.contains("/film", true) -> "a[href*='/film']"
+                !parentClass.isNullOrBlank() -> ".$parentClass a[href]"
+                parentTag == "article" -> "article a[href]"
+                else -> "a[href]"
+            }
+        } else {
+            ""
+        }
+
+        if (detectedResultSelector.isNotBlank()) {
+            steps.add(ProviderTraceStep("2. Search Selector", "OK", "Detected search link selector: '$detectedResultSelector'"))
+        }
+
+        val targetUrlForSniff = matchingAnchor?.absUrl("href")?.takeIf { it.isNotBlank() } ?: trimmed
+        val useSnifferMode = iframes.isNotEmpty() || streamSniffer != null
+
+        if (useSnifferMode && streamSniffer != null) {
+            steps.add(ProviderTraceStep("3. JS Sniffer Probe", "INFO", "Testing headless WebView sniffer on $targetUrlForSniff"))
+            val sniffed = streamSniffer.sniff(targetUrlForSniff, defaultHeaders, SNIFFER_TIMEOUT_MS)
+            if (sniffed.streams.isNotEmpty()) {
+                steps.add(ProviderTraceStep("4. Sniffer Result", "OK", "Captured ${sniffed.streams.size} live stream(s) via JS! Recommend mode='webview_sniffer'"))
+                val suggested = ScraperProviderConfig(
+                    id = "${cleanId}_sniffer",
+                    name = "$displayName (WebView)",
+                    enabled = true,
+                    priority = 10,
+                    supports = listOf("movie", "series"),
+                    baseUrl = baseUrl,
+                    headers = defaultHeaders,
+                    search = ScraperSearchConfig(
+                        urlTemplate = urlTemplate,
+                        resultSelector = detectedResultSelector,
+                        hrefAttr = "href",
+                    ),
+                    extract = ScraperExtractConfig(
+                        mode = "webview_sniffer",
+                        streamSelector = if (iframes.isNotEmpty()) "iframe[src]" else "",
+                        streamAttr = "src",
+                        regexFallback = DEFAULT_REGEX_FALLBACK,
+                    ),
+                )
+                return@withContext ProviderDiagnosticReport(
+                    providerId = suggested.id,
+                    steps = steps,
+                    result = ProviderResult.Success(
+                        suggested.id,
+                        sniffed.streams.map {
+                            StreamCandidate(suggested.name, it.url, inferQualityLabel(it.url), it.headers)
+                        },
+                    ),
+                    suggestedConfig = suggested,
+                )
+            } else if (sniffed.blockedReason != null) {
+                steps.add(ProviderTraceStep("4. Sniffer Result", "FAIL", "Blocked: ${sniffed.blockedReason}"))
+            } else {
+                steps.add(ProviderTraceStep("4. Sniffer Result", "WARN", "No direct media intercepted within timeout"))
+            }
+        }
+
+        // Fallback suggestion: CSS with iframe + regex
+        val suggested = ScraperProviderConfig(
+            id = cleanId,
+            name = displayName,
+            enabled = true,
+            priority = 10,
+            supports = listOf("movie", "series"),
+            baseUrl = baseUrl,
+            headers = defaultHeaders,
+            search = ScraperSearchConfig(
+                urlTemplate = urlTemplate,
+                resultSelector = detectedResultSelector,
+                hrefAttr = "href",
+            ),
+            extract = ScraperExtractConfig(
+                mode = if (iframes.isNotEmpty()) "webview_sniffer" else "css",
+                streamSelector = if (iframes.isNotEmpty()) "iframe[src]" else "video source[src], iframe[src]",
+                streamAttr = "src",
+                regexFallback = DEFAULT_REGEX_FALLBACK,
+            ),
+        )
+        ProviderDiagnosticReport(cleanId, steps, ProviderResult.Empty(cleanId), suggestedConfig = suggested)
+    }
+
+    fun formatProviderAsJson(config: ScraperProviderConfig): String {
+        return prettyJson.encodeToString(config)
+    }
+
+    fun formatProvidersFileJson(configs: List<ScraperProviderConfig>): String {
+        val wrapper = buildJsonObject {
+            put("schemaVersion", 1)
+            put("updatedAtUtc", Instant.now().toString())
+            put("providers", prettyJson.encodeToJsonElement(configs))
+        }
+        return prettyJson.encodeToString(JsonObject.serializer(), wrapper)
     }
 
     internal fun isLikelyDirectMediaUrl(url: String): Boolean {
@@ -553,7 +1296,28 @@ class JsonScraperEngine @Inject constructor(
 
     companion object {
         private const val PROVIDER_TIMEOUT_MS = 10_000L
+        private const val SNIFFER_TIMEOUT_MS = 9_000L
+        private const val PROBE_TIMEOUT_MS = 3_000L
         private const val MAX_CONCURRENT_PROVIDERS = 4
+        private const val MAX_PROBES_PER_PROVIDER = 4
+        private const val MIN_MOVIE_BYTES = 2_000_000L
+        private const val DEFAULT_REGEX_FALLBACK = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)"""
+        private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+        private val QUALITY_NOISE_REGEX = Regex("""\b(4k|2160p|1080p|720p|480p|hd|fhd|uhd|bluray|webrip|web-dl|x264|x265|hevc|mp4|mkv|full|movie|watch|online|free)\b""", RegexOption.IGNORE_CASE)
+        private val TITLE_STOP_WORDS = setOf("the", "a", "an", "of", "and", "in", "on", "at", "to", "for")
+        private val SUSPICIOUS_KEYWORDS = listOf(
+            "trailer",
+            "teaser",
+            "sample",
+            "preview",
+            "promo",
+            "behind the scenes",
+            "making of",
+            "soundtrack",
+            "ost",
+            "review",
+            "reaction",
+        )
         private val DIRECT_MEDIA_REGEX = Regex("""https?://[^"'\s<>\\]+(?:\.m3u8|\.mp4|\.mkv|\.webm|\.mpd)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
     }
 }
@@ -638,7 +1402,7 @@ class ScraperRepository @Inject constructor(
             supports = listOf("movie", "series"),
             baseUrl = "https://archive.org",
             search = ScraperSearchConfig(
-                urlTemplate = "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title&rows=3&output=json",
+                urlTemplate = "{baseUrl}/advancedsearch.php?q=title:({titleEncoded})+AND+mediatype:movies&fl[]=identifier,title,year&rows=5&output=json",
             ),
             extract = ScraperExtractConfig(
                 mode = "archive_org",
@@ -665,6 +1429,47 @@ class ScraperRepository @Inject constructor(
 
     suspend fun deleteProvider(id: String) = dao.deleteById(id)
 
+    suspend fun saveProvider(config: ScraperProviderConfig) = withContext(Dispatchers.IO) {
+        val entity = ScraperProviderEntity(
+            id = config.id.trim().ifBlank { "custom_${System.currentTimeMillis()}" },
+            name = config.name.trim().ifBlank { config.id },
+            enabled = config.enabled,
+            priority = config.priority,
+            configJson = json.encodeToString(config),
+        )
+        dao.upsertAll(listOf(entity))
+    }
+
+    suspend fun diagnoseProvider(
+        provider: ScraperProviderConfig,
+        metadata: MetadataRecord,
+        season: Int = 1,
+        episode: Int = 1,
+        runProbe: Boolean = true,
+    ): ProviderDiagnosticReport = engine.diagnoseProvider(provider, metadata, season, episode, runProbe)
+
+    suspend fun autoDetectProvider(
+        rawUrl: String,
+        sampleTitle: String = "Dune",
+        sampleYear: Int? = 2021,
+        sampleImdbId: String? = "tt1160419",
+    ): ProviderDiagnosticReport = engine.autoDetectProvider(rawUrl, sampleTitle, sampleYear, sampleImdbId)
+
+    fun formatProviderAsJson(config: ScraperProviderConfig): String = engine.formatProviderAsJson(config)
+
+    suspend fun exportAllProvidersJson(): String = withContext(Dispatchers.IO) {
+        val all = dao.getEnabled().ifEmpty { emptyList() }
+        // Observe or fetch all configured providers by reading from engine formatter
+        val configs = all.mapNotNull { entity ->
+            runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
+                ?.copy(enabled = entity.enabled, priority = entity.priority)
+        }
+        engine.formatProvidersFileJson(configs)
+    }
+
+    fun formatProvidersFileJson(configs: List<ScraperProviderConfig>): String =
+        engine.formatProvidersFileJson(configs)
+
     suspend fun resolveForMetadata(
         metadata: MetadataRecord,
         season: Int? = null,
@@ -675,5 +1480,25 @@ class ScraperRepository @Inject constructor(
                 ?.copy(enabled = true)
         }
         return engine.resolveStreams(enabledConfigs, metadata, season, episode)
+    }
+
+    fun resolveForMetadataFlow(
+        metadata: MetadataRecord,
+        season: Int? = null,
+        episode: Int? = null,
+        validateLinks: Boolean = true,
+    ): Flow<ProviderResult> = flow {
+        val enabledConfigs = dao.getEnabled().mapNotNull { entity ->
+            runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
+                ?.copy(enabled = true)
+        }
+        if (enabledConfigs.isEmpty()) return@flow
+        engine.resolveStreamsFlow(
+            providers = enabledConfigs,
+            metadata = metadata,
+            season = season,
+            episode = episode,
+            validateLinks = validateLinks,
+        ).collect { emit(it) }
     }
 }

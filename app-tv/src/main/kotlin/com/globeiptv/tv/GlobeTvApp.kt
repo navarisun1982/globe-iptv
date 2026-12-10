@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
+import com.globeiptv.core.player.StreamFailoverQueue
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -1064,6 +1066,19 @@ private fun TvDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
+    var pendingAutoPlay by remember(entryId, discoveryId) { mutableStateOf(false) }
+
+    LaunchedEffect(state.streamCandidates, state.isResolvingScrapers, state.isLoadingMetadata, pendingAutoPlay) {
+        if (!pendingAutoPlay) return@LaunchedEffect
+        val first = state.streamCandidates.firstOrNull()
+        if (first != null) {
+            pendingAutoPlay = false
+            StreamFailoverQueue.prepare(state.streamCandidates, 0)
+            onPlayDirectUrl(title, first.streamUrl)
+        } else if (!state.isResolvingScrapers && !state.isLoadingMetadata) {
+            pendingAutoPlay = false
+        }
+    }
 
     fun openTrailer() {
         onPlayTrailer(state.metadata?.trailerYoutubeId, "$title ${state.metadata?.year ?: ""}".trim())
@@ -1158,25 +1173,44 @@ private fun TvDetailScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val entry = state.entry
                         val firstStream = state.streamCandidates.firstOrNull()
-                        if (entry != null || firstStream != null) {
-                            item {
-                                Button(
-                                    onClick = {
-                                        if (entry != null) {
-                                            onPlayEntry(entry.id)
-                                        } else if (firstStream != null) {
-                                            onPlayDirectUrl(title, firstStream.streamUrl)
-                                        }
+                        val isLoadingStreams = state.isResolvingScrapers || state.isLoadingMetadata
+                        item {
+                            Button(
+                                onClick = {
+                                    if (entry != null) {
+                                        onPlayEntry(entry.id)
+                                    } else if (firstStream != null) {
+                                        StreamFailoverQueue.prepare(state.streamCandidates, 0)
+                                        onPlayDirectUrl(title, firstStream.streamUrl)
+                                    } else if (isLoadingStreams) {
+                                        pendingAutoPlay = true
+                                    } else {
+                                        pendingAutoPlay = true
+                                        viewModel.resolveScraperSources(clearExistingScrapers = true)
+                                    }
+                                },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = if (entry != null || firstStream != null || isLoadingStreams) {
+                                        GlobeColors.ElectricCyan
+                                    } else {
+                                        GlobeColors.SurfaceContainerHigh
                                     },
-                                    colors = ButtonDefaults.colors(
-                                        containerColor = GlobeColors.ElectricCyan,
-                                        contentColor = GlobeColors.OnPrimary,
-                                        focusedContainerColor = GlobeColors.ElectricCyan,
-                                        focusedContentColor = GlobeColors.OnPrimary,
-                                    ),
-                                ) {
-                                    Text("Play Now", fontWeight = FontWeight.Bold)
+                                    contentColor = if (entry != null || firstStream != null || isLoadingStreams) {
+                                        GlobeColors.OnPrimary
+                                    } else {
+                                        GlobeColors.OnSurface
+                                    },
+                                    focusedContainerColor = GlobeColors.ElectricCyan,
+                                    focusedContentColor = GlobeColors.OnPrimary,
+                                ),
+                            ) {
+                                val label = when {
+                                    entry != null || firstStream != null -> "▶ Play Now"
+                                    isLoadingStreams && pendingAutoPlay -> "⏳ Starting..."
+                                    isLoadingStreams -> "⏳ Play Now"
+                                    else -> "↻ Retry Play"
                                 }
+                                Text(label, fontWeight = FontWeight.Bold)
                             }
                         }
                         item {
@@ -1252,12 +1286,13 @@ private fun TvDetailScreen(
                 Text(note, color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
             }
         }
-        items(state.streamCandidates) { candidate ->
+        itemsIndexed(state.streamCandidates) { index, candidate ->
             Button(
                 onClick = {
                     if (candidate.isDirectM3u && state.entry != null) {
                         onPlayEntry(state.entry!!.id)
                     } else {
+                        StreamFailoverQueue.prepare(state.streamCandidates, index)
                         onPlayDirectUrl(title, candidate.streamUrl)
                     }
                 },
@@ -1592,6 +1627,9 @@ private fun TvPlayerScreen(
                 .padding(horizontal = 32.dp, vertical = 18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.failoverStatus?.let { msg ->
+                    Text(msg, color = GlobeColors.ElectricCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
                 state.errorMessage?.let { err ->
                     Text(err, color = GlobeColors.Error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }

@@ -1,10 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "1.3.3.4",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.4/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.4/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.4: Bundled FFmpeg software audio decoder (fixes silent AC-3/EAC-3/DTS/MP2 audio), fixed player stuttering & buffering (removed 1s AndroidView redraw & 24MB buffer cap + enabled CBR seeking), added live Subtitle Size & Color controls inside the Player, and added Globe Cast (Mobile to TV direct casting WITH subtitles & timestamp).",
-  "changelogAr": "الإصدار 1.3.3.4: دمج مفكّك الصوت FFmpeg لإصلاح انقطاع الصوت في ملفات AC-3/EAC-3/DTS/MP2، إصلاح التقطيع والبطء في المشغّل، إضافة تحكم مباشر بلون وحجم خط الترجمة من داخل المشغّل، وإضافة ميزة الكاستينج Globe Cast من الموبايل إلى التلفزيون مع نقل الترجمة والوقت الحالي تلقائياً.",
+  "versionCode": 13,
+  "versionName": "1.3.3.5",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.5/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.5/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.5: Always-visible Watch/Play button with parallel streaming link resolution, fast link probe & strict title/year filtering (eliminates dead links & wrong movies), automatic player failover across backup sources, headless WebView JS stream sniffer, and Admin Provider Lab with Auto-Detector, step-by-step trace, and one-tap JSON export.",
+  "changelogAr": "الإصدار 1.3.3.5: إظهار زر المشاهدة دائماً مع تحميل الروابط بالتوازي وعرضها فور وصولها، فحص سريع لاستبعاد الروابط المعطلة والأفلام الخاطئة، تبديل تلقائي بين الروابط الاحتياطية داخل المشغّل، محرك WebView Sniffer لالتقاط روابط JavaScript، ولوحة Admin Provider Lab مع Auto-Detector وتوليد ونسخ كود JSON جاهز.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""
