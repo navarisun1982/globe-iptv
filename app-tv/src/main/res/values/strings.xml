@@ -9,6 +9,8 @@
     <string name="tab_all">All</string>
     <string name="tab_movies">Movies</string>
     <string name="tab_series">TV Series</string>
+    <string name="tab_arabic">Arabic</string>
+    <string name="tab_programs">Programs</string>
     <string name="tab_kdrama">K-Drama</string>
     <string name="tab_kids">Kids</string>
     <string name="tab_live">Live TV</string>

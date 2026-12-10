@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -163,6 +164,7 @@ import com.globeiptv.core.designsystem.LtrTemporalBox
 import com.globeiptv.core.designsystem.StreamingServiceLogo
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
+import com.globeiptv.core.model.CategorySubFilter
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoverSortOption
 import com.globeiptv.core.model.DiscoverTypeFilter
@@ -315,6 +317,7 @@ private fun GlobeMobileRoot(
                     Triple(HomeTab.ALL, stringResource(R.string.nav_home), Icons.Default.Home),
                     Triple(HomeTab.MOVIES, stringResource(R.string.tab_movies), Icons.Default.Movie),
                     Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
+                    Triple(HomeTab.ARABIC, stringResource(R.string.tab_arabic), Icons.Default.Language),
                     Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
                     Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
                     Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
@@ -515,6 +518,7 @@ private fun MobileHomeScreen(
         HomeTab.ALL to stringResource(R.string.tab_all),
         HomeTab.MOVIES to stringResource(R.string.tab_movies),
         HomeTab.TV_SERIES to stringResource(R.string.tab_series),
+        HomeTab.ARABIC to stringResource(R.string.tab_arabic),
         HomeTab.KOREAN_DRAMA to stringResource(R.string.tab_kdrama),
         HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
         HomeTab.LIVE_TV to stringResource(R.string.tab_live),
@@ -679,6 +683,17 @@ private fun MobileHomeScreen(
                             }
                         }
                     }
+                    if (state.discovery.arabic.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_arabic),
+                                    itemsList = state.discovery.arabic,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
                     if (state.discovery.koreanDrama.isNotEmpty()) {
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
@@ -712,24 +727,76 @@ private fun MobileHomeScreen(
 
                 HomeTab.MOVIES,
                 HomeTab.TV_SERIES,
+                HomeTab.ARABIC,
                 HomeTab.KOREAN_DRAMA,
                 HomeTab.KIDS_ANIMATION -> {
-                    val tabItems = when (state.selectedTab) {
-                        HomeTab.MOVIES -> state.discovery.movies
-                        HomeTab.TV_SERIES -> state.discovery.series
-                        HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
-                        HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
-                        else -> emptyList()
-                    }
-                    val rows = tabItems.chunked(3)
-                    itemsIndexed(rows) { rowIndex, rowItems ->
-                        if (rowIndex >= rows.lastIndex - 2) {
-                            LaunchedEffect(state.selectedTab, rows.size) {
-                                viewModel.loadMoreForTab(state.selectedTab)
+                    if (state.selectedTab == HomeTab.ARABIC ||
+                        state.selectedTab == HomeTab.KOREAN_DRAMA ||
+                        state.selectedTab == HomeTab.KIDS_ANIMATION
+                    ) {
+                        item {
+                            val subOptions = buildList {
+                                add(CategorySubFilter.ALL to stringResource(R.string.tab_all))
+                                add(CategorySubFilter.MOVIES to stringResource(R.string.tab_movies))
+                                add(CategorySubFilter.SERIES to stringResource(R.string.tab_series))
+                                if (state.selectedTab == HomeTab.ARABIC) {
+                                    add(CategorySubFilter.PROGRAMS to stringResource(R.string.tab_programs))
+                                }
+                            }
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = GlobeMetrics.MobilePagePadding),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(subOptions, key = { it.first.name }) { (sub, label) ->
+                                    val selected = state.selectedSubFilter == sub
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectSubFilter(sub) },
+                                        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = GlobeColors.PrimaryContainer,
+                                            selectedLabelColor = GlobeColors.ElectricCyan,
+                                            containerColor = GlobeColors.SurfaceContainerLow,
+                                            labelColor = GlobeColors.OnSurfaceVariant,
+                                        ),
+                                    )
+                                }
                             }
                         }
-                        Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                            MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                    }
+
+                    if (state.selectedSubFilter != CategorySubFilter.ALL && state.isLoadingSubFilter) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                            }
+                        }
+                    } else {
+                        val tabItems = if (state.selectedSubFilter != CategorySubFilter.ALL) {
+                            state.subFilterItems
+                        } else {
+                            when (state.selectedTab) {
+                                HomeTab.MOVIES -> state.discovery.movies
+                                HomeTab.TV_SERIES -> state.discovery.series
+                                HomeTab.ARABIC -> state.discovery.arabic
+                                HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+                                HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
+                                else -> emptyList()
+                            }
+                        }
+                        val rows = tabItems.chunked(3)
+                        itemsIndexed(rows) { rowIndex, rowItems ->
+                            if (rowIndex >= rows.lastIndex - 2) {
+                                LaunchedEffect(state.selectedTab, state.selectedSubFilter, rows.size) {
+                                    viewModel.loadMoreForTab(state.selectedTab)
+                                }
+                            }
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                            }
                         }
                     }
                     if (state.discovery.isLoadingMore) {

@@ -1,5 +1,6 @@
 package com.globeiptv.core.metadata
 
+import com.globeiptv.core.model.CategorySubFilter
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoverFilterState
 import com.globeiptv.core.model.DiscoverSortOption
@@ -36,7 +37,9 @@ import javax.inject.Singleton
 @Singleton
 class FreeDiscoveryClient @Inject constructor(
     private val okHttpClient: OkHttpClient,
+    private val tmdbProxyClient: TmdbProxyClient,
 ) {
+    constructor(okHttpClient: OkHttpClient) : this(okHttpClient, TmdbProxyClient(okHttpClient))
     var tvMazeBaseUrl: String = "https://api.tvmaze.com"
     var itunesBaseUrl: String = "https://itunes.apple.com"
     var cinemetaBaseUrl: String = "https://v3-cinemeta.strem.io"
@@ -156,18 +159,41 @@ class FreeDiscoveryClient @Inject constructor(
         }
     }
 
-    suspend fun fetchCategory(category: DiscoveryCategory): List<DiscoveryItem> =
-        fetchCategoryPage(category, page = 0)
+    suspend fun fetchCategory(
+        category: DiscoveryCategory,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> =
+        fetchCategoryPage(category, page = 0, subFilter = subFilter)
 
     /**
-     * Infinite-scroll category pagination so Movies, TV Series, Korean Drama, and Kids & Animation
+     * Infinite-scroll category pagination so Movies, TV Series, Arabic, Korean, and Kids & Animation
      * tabs act as full directories instead of capping at 20–40 cards.
      */
-    suspend fun fetchCategoryPage(category: DiscoveryCategory, page: Int): List<DiscoveryItem> = when (category) {
+    suspend fun fetchCategoryPage(
+        category: DiscoveryCategory,
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = when (category) {
         DiscoveryCategory.MOVIES -> fetchMoviesPage(page)
         DiscoveryCategory.TV_SERIES -> fetchTvSeriesPage(page)
-        DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramasPage(page)
-        DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimationPage(page)
+        DiscoveryCategory.ARABIC -> fetchArabicPage(page, subFilter)
+        DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramasPage(page, subFilter)
+        DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimationPage(page, subFilter)
+    }
+
+    private suspend fun fetchArabicPage(
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        val tmdbItems = tmdbProxyClient.fetchArabicPage(page, subFilter)
+        if (tmdbItems.isNotEmpty()) return@withContext tmdbItems
+
+        // Keyless fallback if TMDB proxy/key is not configured yet
+        val body = getString("$tvMazeBaseUrl/shows?page=${page.coerceAtLeast(0)}") ?: return@withContext emptyList()
+        parseTvMazeShowsArray(body, DiscoveryCategory.ARABIC) { showObj ->
+            val lang = showObj["language"]?.jsonPrimitive?.content.orEmpty()
+            lang.equals("Arabic", ignoreCase = true)
+        }
     }
 
     /**
@@ -243,6 +269,11 @@ class FreeDiscoveryClient @Inject constructor(
         val cleaned = query.trim()
         if (cleaned.length < 2) return@coroutineScope emptyList()
 
+        val hasArabicChars = cleaned.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' }
+        val tmdbDef = async(Dispatchers.IO) {
+            if (tmdbProxyClient.isConfigured) tmdbProxyClient.searchMulti(cleaned) else emptyList()
+        }
+
         val imdbDef = async(Dispatchers.IO) {
             val slug = URLEncoder.encode(cleaned.lowercase().replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim(), "UTF-8")
                 .replace("+", "_")
@@ -260,8 +291,15 @@ class FreeDiscoveryClient @Inject constructor(
         }
 
         buildList {
-            addAll(imdbDef.await())
-            addAll(tvMazeDef.await())
+            if (hasArabicChars) {
+                addAll(tmdbDef.await())
+                addAll(imdbDef.await())
+                addAll(tvMazeDef.await())
+            } else {
+                addAll(imdbDef.await())
+                addAll(tmdbDef.await())
+                addAll(tvMazeDef.await())
+            }
         }.distinctBy { it.imdbId ?: it.id }.take(30)
     }
 
@@ -367,7 +405,14 @@ class FreeDiscoveryClient @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun fetchKoreanDramasPage(page: Int): List<DiscoveryItem> = coroutineScope {
+    private suspend fun fetchKoreanDramasPage(
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = coroutineScope {
+        val tmdbItems = tmdbProxyClient.fetchKoreanPage(page, subFilter)
+        if (tmdbItems.isNotEmpty()) return@coroutineScope tmdbItems
+
+        if (subFilter == CategorySubFilter.MOVIES) return@coroutineScope emptyList()
         if (page > 0) {
             val tvMazePage = (page - 1).coerceAtLeast(0)
             val body = withContext(Dispatchers.IO) { getString("$tvMazeBaseUrl/shows?page=$tvMazePage") }
@@ -405,24 +450,34 @@ class FreeDiscoveryClient @Inject constructor(
         combined.distinctBy { it.id }
     }
 
-    private suspend fun fetchKidsAndAnimationPage(page: Int): List<DiscoveryItem> = coroutineScope {
+    private suspend fun fetchKidsAndAnimationPage(
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = coroutineScope {
+        val tmdbItems = tmdbProxyClient.fetchAnimationPage(page, subFilter)
+        if (tmdbItems.isNotEmpty()) return@coroutineScope tmdbItems
+
         val skip = page.coerceAtLeast(0) * 40
         val movieUrl = if (skip == 0) "$cinemetaBaseUrl/catalog/movie/top/genre=Animation.json"
         else "$cinemetaBaseUrl/catalog/movie/top/genre=Animation&skip=$skip.json"
         val seriesUrl = if (skip == 0) "$cinemetaBaseUrl/catalog/series/top/genre=Animation.json"
         else "$cinemetaBaseUrl/catalog/series/top/genre=Animation&skip=$skip.json"
 
-        val animMoviesDef = async(Dispatchers.IO) {
-            val body = getString(movieUrl) ?: return@async emptyList()
-            parseCinemetaCatalog(body, ContentType.MOVIE, DiscoveryCategory.KIDS_ANIMATION)
-        }
-        val animSeriesDef = async(Dispatchers.IO) {
-            val body = getString(seriesUrl) ?: return@async emptyList()
-            parseCinemetaCatalog(body, ContentType.SERIES_EPISODE, DiscoveryCategory.KIDS_ANIMATION)
-        }
+        val animMoviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
+            async<List<DiscoveryItem>>(Dispatchers.IO) {
+                val body = getString(movieUrl) ?: return@async emptyList()
+                parseCinemetaCatalog(body, ContentType.MOVIE, DiscoveryCategory.KIDS_ANIMATION)
+            }
+        } else null
+        val animSeriesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.SERIES) {
+            async<List<DiscoveryItem>>(Dispatchers.IO) {
+                val body = getString(seriesUrl) ?: return@async emptyList()
+                parseCinemetaCatalog(body, ContentType.SERIES_EPISODE, DiscoveryCategory.KIDS_ANIMATION)
+            }
+        } else null
 
-        val movies = animMoviesDef.await()
-        val shows = animSeriesDef.await()
+        val movies = animMoviesDef?.await().orEmpty()
+        val shows = animSeriesDef?.await().orEmpty()
         val combined = buildList {
             val max = maxOf(movies.size, shows.size)
             for (i in 0 until max) {
@@ -600,8 +655,12 @@ class DiscoveryCatalogRepository @Inject constructor(
         return fetched
     }
 
-    suspend fun getCategoryPage(category: DiscoveryCategory, page: Int): List<DiscoveryItem> {
-        val fetched = client.fetchCategoryPage(category, page)
+    suspend fun getCategoryPage(
+        category: DiscoveryCategory,
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> {
+        val fetched = client.fetchCategoryPage(category, page, subFilter)
         fetched.forEach { itemsById[it.id] = it }
         return fetched
     }

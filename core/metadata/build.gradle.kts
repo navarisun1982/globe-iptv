@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
@@ -6,12 +8,34 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun localProp(name: String): String =
+    (localProps.getProperty(name) ?: System.getenv(name.uppercase().replace('.', '_')) ?: "")
+        .trim()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
 android {
     namespace = "com.globeiptv.core.metadata"
     compileSdk = 35
 
     defaultConfig {
         minSdk = 26
+        val proxyUrl = localProp("tmdb.proxy.url").ifBlank {
+            "https://globe-iptv-tmdb-proxy.navarisun.workers.dev"
+        }
+        buildConfigField("String", "TMDB_PROXY_URL", "\"$proxyUrl\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"${localProp("tmdb.api.key")}\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

@@ -27,6 +27,7 @@ class MetadataRepository @Inject constructor(
     private val imdbCinemetaClient: ImdbCinemetaClient,
     private val tvMazeClient: TvMazeClient,
     private val wikidataClient: WikidataClient,
+    private val tmdbProxyClient: TmdbProxyClient,
 ) {
     private val inflight = ConcurrentHashMap<String, Deferred<MetadataRecord?>>()
 
@@ -36,6 +37,7 @@ class MetadataRepository @Inject constructor(
         year: Int?,
         contentType: ContentType,
         knownImdbId: String? = null,
+        knownTmdbId: String? = null,
     ): MetadataRecord? = coroutineScope {
         val cacheKey = "$normalizedTitle|${year ?: 0}|${contentType.name}"
 
@@ -53,6 +55,20 @@ class MetadataRepository @Inject constructor(
             async {
                 if (contentType == ContentType.LIVE) return@async null
 
+                val tmdbDef = async {
+                    if (tmdbProxyClient.isConfigured) {
+                        tmdbProxyClient.lookupMetadata(
+                            cacheKey = cacheKey,
+                            normalizedTitle = normalizedTitle,
+                            queryTitle = displayTitle,
+                            year = year,
+                            contentType = contentType,
+                            knownTmdbId = knownTmdbId,
+                        )
+                    } else {
+                        null
+                    }
+                }
                 val imdbDef = async {
                     imdbCinemetaClient.lookupImdbMetadata(
                         cacheKey = cacheKey,
@@ -74,22 +90,30 @@ class MetadataRepository @Inject constructor(
                     wikidataClient.lookupSummary(cacheKey, normalizedTitle, displayTitle, year, contentType)
                 }
 
+                val tmdb = tmdbDef.await()
                 val imdb = imdbDef.await()
                 val tvmaze = tvMazeDef.await()
                 val wiki = wikiDef.await()
                 val tvMazeCast = tvmaze?.tvmazeId?.let { tvMazeClient.fetchShowCast(it) }.orEmpty()
                 val resolvedTrailerId = imdb?.trailerYoutubeId?.takeIf { it.isNotBlank() }
+                    ?: tmdb?.trailerYoutubeId?.takeIf { it.isNotBlank() }
                     ?: imdbCinemetaClient.searchYoutubeTrailerId(
-                        title = imdb?.displayTitle ?: tvmaze?.displayTitle ?: displayTitle,
-                        year = imdb?.year ?: tvmaze?.year ?: year,
+                        title = imdb?.displayTitle ?: tmdb?.displayTitle ?: tvmaze?.displayTitle ?: displayTitle,
+                        year = imdb?.year ?: tmdb?.year ?: tvmaze?.year ?: year,
                     )
 
-                val base = imdb ?: tvmaze ?: wiki ?: return@async null
+                val base = imdb ?: tmdb ?: tvmaze ?: wiki ?: return@async null
                 val combinedCastMembers = buildList {
                     val existingNames = mutableSetOf<String>()
                     // Put Director & Writers first
-                    imdb?.castMembers
-                        ?.filter { it.role == "Director" || it.role == "Writer" }
+                    (imdb?.castMembers.orEmpty() + tmdb?.castMembers.orEmpty())
+                        .filter { it.role == "Director" || it.role == "Writer" }
+                        .forEach { m ->
+                            if (existingNames.add(m.name.lowercase())) add(m)
+                        }
+                    // Add TMDB cast with real actor photos first (strong for Arabic & global)
+                    tmdb?.castMembers
+                        ?.filter { it.role != "Director" && it.role != "Writer" }
                         ?.forEach { m ->
                             if (existingNames.add(m.name.lowercase())) add(m)
                         }
@@ -106,28 +130,31 @@ class MetadataRepository @Inject constructor(
                 }
 
                 val merged = base.copy(
-                    displayTitle = imdb?.displayTitle ?: tvmaze?.displayTitle ?: wiki?.displayTitle ?: displayTitle,
-                    year = imdb?.year ?: tvmaze?.year ?: year,
-                    posterUrl = imdb?.posterUrl ?: tvmaze?.posterUrl ?: wiki?.posterUrl,
-                    backdropUrl = imdb?.backdropUrl ?: tvmaze?.backdropUrl ?: wiki?.backdropUrl,
-                    rating = imdb?.imdbRating ?: imdb?.rating ?: tvmaze?.rating,
+                    displayTitle = imdb?.displayTitle ?: tmdb?.displayTitle ?: tvmaze?.displayTitle ?: wiki?.displayTitle ?: displayTitle,
+                    year = imdb?.year ?: tmdb?.year ?: tvmaze?.year ?: year,
+                    posterUrl = imdb?.posterUrl ?: tmdb?.posterUrl ?: tvmaze?.posterUrl ?: wiki?.posterUrl,
+                    backdropUrl = imdb?.backdropUrl ?: tmdb?.backdropUrl ?: tvmaze?.backdropUrl ?: wiki?.backdropUrl,
+                    rating = imdb?.imdbRating ?: imdb?.rating ?: tmdb?.rating ?: tvmaze?.rating,
                     imdbRating = imdb?.imdbRating ?: imdb?.rating,
-                    genres = imdb?.genres?.ifEmpty { tvmaze?.genres.orEmpty() } ?: tvmaze?.genres.orEmpty(),
-                    cast = imdb?.cast.orEmpty(),
+                    genres = imdb?.genres?.ifEmpty { tmdb?.genres.orEmpty().ifEmpty { tvmaze?.genres.orEmpty() } }
+                        ?: tmdb?.genres?.ifEmpty { tvmaze?.genres.orEmpty() }
+                        ?: tvmaze?.genres.orEmpty(),
+                    cast = imdb?.cast?.ifEmpty { tmdb?.cast.orEmpty() } ?: tmdb?.cast.orEmpty(),
                     castMembers = combinedCastMembers,
-                    director = imdb?.director,
+                    director = imdb?.director ?: tmdb?.director,
                     writers = imdb?.writers.orEmpty(),
-                    runtime = imdb?.runtime,
+                    runtime = imdb?.runtime ?: tmdb?.runtime,
                     awards = imdb?.awards,
                     trailerYoutubeId = resolvedTrailerId,
-                    synopsisAr = wiki?.synopsisAr,
+                    synopsisAr = tmdb?.synopsisAr ?: wiki?.synopsisAr,
                     synopsisEn = imdb?.synopsisEn ?: tvmaze?.synopsisEn ?: wiki?.synopsisEn,
-                    imdbId = imdb?.imdbId ?: tvmaze?.imdbId ?: knownImdbId,
+                    imdbId = imdb?.imdbId ?: tmdb?.imdbId ?: tvmaze?.imdbId ?: knownImdbId,
                     tvmazeId = tvmaze?.tvmazeId,
                     wikidataId = wiki?.wikidataId,
-                    tmdbId = imdb?.tmdbId,
+                    tmdbId = tmdb?.tmdbId ?: imdb?.tmdbId,
                     attribution = listOfNotNull(
                         imdb?.attribution?.takeIf { it.isNotBlank() },
+                        tmdb?.attribution?.takeIf { it.isNotBlank() },
                         tvmaze?.attribution?.takeIf { it.isNotBlank() },
                         wiki?.attribution?.takeIf { it.isNotBlank() },
                     ).distinct().joinToString(" • "),

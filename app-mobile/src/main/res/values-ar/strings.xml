@@ -9,6 +9,8 @@
     <string name="tab_all">الكل</string>
     <string name="tab_movies">أفلام</string>
     <string name="tab_series">مسلسلات</string>
+    <string name="tab_arabic">محتوى عربي</string>
+    <string name="tab_programs">برامج</string>
     <string name="tab_kdrama">دراما كورية</string>
     <string name="tab_kids">أطفال وأنيميشن</string>
     <string name="tab_live">بث مباشر</string>

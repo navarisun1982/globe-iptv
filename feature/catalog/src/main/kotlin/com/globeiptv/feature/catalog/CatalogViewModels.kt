@@ -19,6 +19,7 @@ import com.globeiptv.core.database.WatchedDao
 import com.globeiptv.core.database.WatchedItemEntity
 import com.globeiptv.core.metadata.DiscoveryCatalogRepository
 import com.globeiptv.core.metadata.MetadataRepository
+import com.globeiptv.core.model.CategorySubFilter
 import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoverFilterState
 import com.globeiptv.core.model.DiscoverSortOption
@@ -56,6 +57,7 @@ enum class HomeTab {
     ALL,
     MOVIES,
     TV_SERIES,
+    ARABIC,
     KOREAN_DRAMA,
     KIDS_ANIMATION,
     LIVE_TV,
@@ -64,6 +66,7 @@ enum class HomeTab {
 data class DiscoveryState(
     val movies: List<DiscoveryItem> = emptyList(),
     val series: List<DiscoveryItem> = emptyList(),
+    val arabic: List<DiscoveryItem> = emptyList(),
     val koreanDrama: List<DiscoveryItem> = emptyList(),
     val kidsAnimation: List<DiscoveryItem> = emptyList(),
     val isLoading: Boolean = true,
@@ -73,6 +76,9 @@ data class DiscoveryState(
 
 data class HomeUiState(
     val selectedTab: HomeTab = HomeTab.ALL,
+    val selectedSubFilter: CategorySubFilter = CategorySubFilter.ALL,
+    val subFilterItems: List<DiscoveryItem> = emptyList(),
+    val isLoadingSubFilter: Boolean = false,
     val selectedService: StreamingService? = null,
     val serviceItems: List<DiscoveryItem> = emptyList(),
     val isLoadingService: Boolean = false,
@@ -101,11 +107,18 @@ class HomeViewModel @Inject constructor(
     private val _selectedTab = MutableStateFlow(HomeTab.ALL)
     private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
     private val _serviceFilter = MutableStateFlow(ServiceFilterState())
-    private val categoryPages = mutableMapOf<DiscoveryCategory, Int>()
-    private val exhaustedCategories = mutableSetOf<DiscoveryCategory>()
+    private val _subFilterState = MutableStateFlow(SubFilterState())
+    private val categoryPages = mutableMapOf<Pair<DiscoveryCategory, CategorySubFilter>, Int>()
+    private val exhaustedCategories = mutableSetOf<Pair<DiscoveryCategory, CategorySubFilter>>()
 
     private data class ServiceFilterState(
         val selected: StreamingService? = null,
+        val items: List<DiscoveryItem> = emptyList(),
+        val isLoading: Boolean = false,
+    )
+
+    private data class SubFilterState(
+        val selected: CategorySubFilter = CategorySubFilter.ALL,
         val items: List<DiscoveryItem> = emptyList(),
         val isLoading: Boolean = false,
     )
@@ -117,6 +130,36 @@ class HomeViewModel @Inject constructor(
     fun selectTab(tab: HomeTab) {
         _selectedTab.value = tab
         _serviceFilter.value = ServiceFilterState()
+        _subFilterState.value = SubFilterState()
+    }
+
+    fun selectSubFilter(subFilter: CategorySubFilter) {
+        val category = _selectedTab.value.toDiscoveryCategory() ?: return
+        if (_subFilterState.value.selected == subFilter && !_subFilterState.value.isLoading) return
+        if (subFilter == CategorySubFilter.ALL) {
+            _subFilterState.value = SubFilterState(selected = CategorySubFilter.ALL)
+            return
+        }
+        val key = category to subFilter
+        categoryPages[key] = 0
+        exhaustedCategories.remove(key)
+        _subFilterState.value = SubFilterState(selected = subFilter, items = emptyList(), isLoading = true)
+        viewModelScope.launch {
+            val items = runCatching { discoveryRepository.getCategoryPage(category, page = 0, subFilter = subFilter) }
+                .getOrDefault(emptyList())
+            if (_selectedTab.value.toDiscoveryCategory() == category && _subFilterState.value.selected == subFilter) {
+                _subFilterState.value = SubFilterState(selected = subFilter, items = items, isLoading = false)
+            }
+        }
+    }
+
+    private fun HomeTab.toDiscoveryCategory(): DiscoveryCategory? = when (this) {
+        HomeTab.MOVIES -> DiscoveryCategory.MOVIES
+        HomeTab.TV_SERIES -> DiscoveryCategory.TV_SERIES
+        HomeTab.ARABIC -> DiscoveryCategory.ARABIC
+        HomeTab.KOREAN_DRAMA -> DiscoveryCategory.KOREAN_DRAMA
+        HomeTab.KIDS_ANIMATION -> DiscoveryCategory.KIDS_ANIMATION
+        else -> null
     }
 
     fun selectService(service: StreamingService?) {
@@ -140,36 +183,41 @@ class HomeViewModel @Inject constructor(
     }
 
     fun loadMoreForTab(tab: HomeTab) {
-        val category = when (tab) {
-            HomeTab.MOVIES -> DiscoveryCategory.MOVIES
-            HomeTab.TV_SERIES -> DiscoveryCategory.TV_SERIES
-            HomeTab.KOREAN_DRAMA -> DiscoveryCategory.KOREAN_DRAMA
-            HomeTab.KIDS_ANIMATION -> DiscoveryCategory.KIDS_ANIMATION
-            else -> return
-        }
+        val category = tab.toDiscoveryCategory() ?: return
+        val subFilter = if (_selectedTab.value == tab) _subFilterState.value.selected else CategorySubFilter.ALL
+        val key = category to subFilter
         val cur = _discovery.value
-        if (cur.isLoading || cur.isLoadingMore || category in exhaustedCategories) return
-        val nextPage = (categoryPages[category] ?: 0) + 1
+        if (cur.isLoading || cur.isLoadingMore || _subFilterState.value.isLoading || key in exhaustedCategories) return
+        val nextPage = (categoryPages[key] ?: 0) + 1
         viewModelScope.launch {
             _discovery.value = _discovery.value.copy(isLoadingMore = true)
-            val newItems = runCatching { discoveryRepository.getCategoryPage(category, nextPage) }
+            val newItems = runCatching { discoveryRepository.getCategoryPage(category, nextPage, subFilter) }
                 .getOrDefault(emptyList())
             if (newItems.isEmpty()) {
-                exhaustedCategories.add(category)
+                exhaustedCategories.add(key)
                 _discovery.value = _discovery.value.copy(isLoadingMore = false)
                 return@launch
             }
-            categoryPages[category] = nextPage
-            val latest = _discovery.value
+            categoryPages[key] = nextPage
             fun List<DiscoveryItem>.appendUnique(added: List<DiscoveryItem>): List<DiscoveryItem> {
                 val seen = map { it.imdbId ?: it.id }.toSet()
                 return this + added.filterNot { (it.imdbId ?: it.id) in seen }
             }
-            _discovery.value = when (category) {
-                DiscoveryCategory.MOVIES -> latest.copy(movies = latest.movies.appendUnique(newItems), isLoadingMore = false)
-                DiscoveryCategory.TV_SERIES -> latest.copy(series = latest.series.appendUnique(newItems), isLoadingMore = false)
-                DiscoveryCategory.KOREAN_DRAMA -> latest.copy(koreanDrama = latest.koreanDrama.appendUnique(newItems), isLoadingMore = false)
-                DiscoveryCategory.KIDS_ANIMATION -> latest.copy(kidsAnimation = latest.kidsAnimation.appendUnique(newItems), isLoadingMore = false)
+            if (subFilter != CategorySubFilter.ALL) {
+                val curSub = _subFilterState.value
+                if (_selectedTab.value == tab && curSub.selected == subFilter) {
+                    _subFilterState.value = curSub.copy(items = curSub.items.appendUnique(newItems))
+                }
+                _discovery.value = _discovery.value.copy(isLoadingMore = false)
+            } else {
+                val latest = _discovery.value
+                _discovery.value = when (category) {
+                    DiscoveryCategory.MOVIES -> latest.copy(movies = latest.movies.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.TV_SERIES -> latest.copy(series = latest.series.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.ARABIC -> latest.copy(arabic = latest.arabic.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.KOREAN_DRAMA -> latest.copy(koreanDrama = latest.koreanDrama.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.KIDS_ANIMATION -> latest.copy(kidsAnimation = latest.kidsAnimation.appendUnique(newItems), isLoadingMore = false)
+                }
             }
         }
     }
@@ -181,12 +229,14 @@ class HomeViewModel @Inject constructor(
                 coroutineScope {
                     val moviesDef = async { discoveryRepository.getCategory(DiscoveryCategory.MOVIES, forceRefresh) }
                     val seriesDef = async { discoveryRepository.getCategory(DiscoveryCategory.TV_SERIES, forceRefresh) }
+                    val arabicDef = async { discoveryRepository.getCategory(DiscoveryCategory.ARABIC, forceRefresh) }
                     val kdramaDef = async { discoveryRepository.getCategory(DiscoveryCategory.KOREAN_DRAMA, forceRefresh) }
                     val kidsDef = async { discoveryRepository.getCategory(DiscoveryCategory.KIDS_ANIMATION, forceRefresh) }
 
                     DiscoveryState(
                         movies = moviesDef.await(),
                         series = seriesDef.await(),
+                        arabic = arabicDef.await(),
                         koreanDrama = kdramaDef.await(),
                         kidsAnimation = kidsDef.await(),
                         isLoading = false,
@@ -228,9 +278,9 @@ class HomeViewModel @Inject constructor(
         _selectedTab,
         localCatalogFlow,
         _discovery,
-        _serviceFilter,
+        combine(_serviceFilter, _subFilterState) { svc, sub -> svc to sub },
         combine(watchedDao.observeWatchedKeys(), settingsRepository.settings) { w, s -> w to s },
-    ) { tab, local, disc, svc, (watchedList, settings) ->
+    ) { tab, local, disc, (svc, sub), (watchedList, settings) ->
         val watchedSet = watchedList.toSet()
         val hideWatched = settings.hideWatchedItems
         fun List<DiscoveryItem>.filterWatched(): List<DiscoveryItem> {
@@ -244,6 +294,9 @@ class HomeViewModel @Inject constructor(
         }
         HomeUiState(
             selectedTab = tab,
+            selectedSubFilter = sub.selected,
+            subFilterItems = sub.items.filterWatched(),
+            isLoadingSubFilter = sub.isLoading,
             selectedService = svc.selected,
             serviceItems = svc.items.filterWatched(),
             isLoadingService = svc.isLoading,
@@ -255,6 +308,7 @@ class HomeViewModel @Inject constructor(
             discovery = disc.copy(
                 movies = disc.movies.filterWatched(),
                 series = disc.series.filterWatched(),
+                arabic = disc.arabic.filterWatched(),
                 koreanDrama = disc.koreanDrama.filterWatched(),
                 kidsAnimation = disc.kidsAnimation.filterWatched(),
             ),
@@ -619,6 +673,7 @@ class DetailViewModel @Inject constructor(
                 year = item.year,
                 contentType = item.contentType,
                 knownImdbId = item.imdbId,
+                knownTmdbId = item.id.takeIf { it.startsWith("tmdb_") },
             )
             val merged = if (enriched != null) {
                 initialMeta.copy(

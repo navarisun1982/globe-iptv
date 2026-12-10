@@ -13,8 +13,17 @@ enum class ContentType {
 enum class DiscoveryCategory {
     MOVIES,
     TV_SERIES,
+    ARABIC,
     KOREAN_DRAMA,
     KIDS_ANIMATION,
+}
+
+@Serializable
+enum class CategorySubFilter {
+    ALL,
+    MOVIES,
+    SERIES,
+    PROGRAMS,
 }
 
 @Serializable
