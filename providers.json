@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T20:46:00Z",
+  "updatedAtUtc": "2026-12-10T21:40:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -168,7 +168,7 @@
     {
       "id": "autoembed_me",
       "name": "AutoEmbed.me (IMDb WebView)",
-      "enabled": true,
+      "enabled": false,
       "priority": 7,
       "supports": [
         "movie",
@@ -226,7 +226,7 @@
     {
       "id": "vidsrc_net_tmdb",
       "name": "VidSrc.net (TMDB Multi-Lang)",
-      "enabled": true,
+      "enabled": false,
       "priority": 9,
       "supports": [
         "movie",
@@ -255,7 +255,7 @@
     {
       "id": "twoembed_cc_tmdb",
       "name": "2Embed (TMDB Multi-Lang)",
-      "enabled": true,
+      "enabled": false,
       "priority": 10,
       "supports": [
         "movie",
@@ -342,7 +342,7 @@
     {
       "id": "prstej_arabic_movies",
       "name": "Prstej Arabic Movies (عربي)",
-      "enabled": true,
+      "enabled": false,
       "priority": 13,
       "supports": [
         "movie"
@@ -371,7 +371,7 @@
     {
       "id": "prstej_arabic_series",
       "name": "Prstej Arabic Series (مسلسلات عربي)",
-      "enabled": true,
+      "enabled": false,
       "priority": 14,
       "supports": [
         "series"
@@ -412,7 +412,7 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
-        "resultSelector": "a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
         "hrefAttr": "href"
       },
       "extract": {
@@ -441,7 +441,7 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}+%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9+{episode}",
-        "resultSelector": "a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
         "hrefAttr": "href"
       },
       "extract": {
@@ -471,7 +471,7 @@
       },
       "search": {
         "urlTemplate": "{baseUrl}/find/?word={titleEncoded}",
-        "resultSelector": "article a[href], .card a[href], .movie-card a[href], .item a[href], h2 a[href], h3 a[href]",
+        "resultSelector": "a[title][href]",
         "hrefAttr": "href"
       },
       "extract": {
