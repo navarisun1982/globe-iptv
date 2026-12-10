@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T22:40:00Z",
+  "updatedAtUtc": "2026-12-10T23:35:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -472,6 +472,66 @@
       "search": {
         "urlTemplate": "{baseUrl}/find/?word={titleEncoded}",
         "resultSelector": "a[title][href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "tuktukcinemas_arabic",
+      "name": "TukTukCinemas (توك توك سينما)",
+      "enabled": true,
+      "priority": 13,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://www.tuktukcinemas.com",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[title][href], article a[href], h2 a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "akwam_arabic",
+      "name": "Akwam (أكوام عربي)",
+      "enabled": true,
+      "priority": 14,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://akwam.ss",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search?q={titleEncoded}",
+        "resultSelector": "a[href*='/movie/'], a[href*='/series/'], a[href*='/episode/']",
         "hrefAttr": "href"
       },
       "extract": {
