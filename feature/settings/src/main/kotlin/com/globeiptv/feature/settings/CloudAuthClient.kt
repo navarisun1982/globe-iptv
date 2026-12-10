@@ -193,6 +193,35 @@ class CloudAuthClient @Inject constructor(
             }
         }
 
+    suspend fun publishProvidersToGitHub(
+        token: String,
+        providersJson: String,
+        commitMessage: String = "Admin Provider Lab: publish providers.json",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("providersJson", providersJson)
+            put("commitMessage", commitMessage)
+        }.toString()
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/admin/providers/publish")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .post(body.toRequestBody(jsonMediaType))
+            .build()
+        runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    error(extractError(text) ?: "GitHub publish failed (HTTP ${resp.code})")
+                }
+                val root = json.parseToJsonElement(text).jsonObject
+                val count = root["count"]?.jsonPrimitive?.content ?: "?"
+                val sha = root["commitSha"]?.jsonPrimitive?.content?.take(7).orEmpty()
+                "✓ Published $count provider(s) live to GitHub" + if (sha.isNotBlank()) " ($sha)" else ""
+            }
+        }
+    }
+
     private fun executeAuthRequest(req: Request, fallbackToken: String): CloudAuthResult {
         return runCatching {
             okHttpClient.newCall(req).execute().use { resp ->

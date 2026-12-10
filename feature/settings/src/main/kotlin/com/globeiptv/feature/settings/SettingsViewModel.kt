@@ -239,6 +239,12 @@ class SettingsViewModel @Inject constructor(
     private val _providerLab = MutableStateFlow(ProviderLabUiState())
     val providerLab: StateFlow<ProviderLabUiState> = _providerLab.asStateFlow()
 
+    private val _isPublishingToGitHub = MutableStateFlow(false)
+    val isPublishingToGitHub: StateFlow<Boolean> = _isPublishingToGitHub.asStateFlow()
+
+    private val _githubPublishStatus = MutableStateFlow<String?>(null)
+    val githubPublishStatus: StateFlow<String?> = _githubPublishStatus.asStateFlow()
+
     private val _authUiState = MutableStateFlow(AccountAuthUiState())
     val authUiState: StateFlow<AccountAuthUiState> = _authUiState.asStateFlow()
 
@@ -864,5 +870,35 @@ class SettingsViewModel @Inject constructor(
             currentList.filter { it.id in selectedIds }
         }.sortedBy { it.priority }
         return scraperRepository.formatProvidersFileJson(selected)
+    }
+
+    fun publishProvidersToGitHub(selectedIds: Set<String> = emptySet()) {
+        val s = settingsRepository.settings.value
+        if (!s.isAdminSignedIn || s.authToken.isBlank()) {
+            _githubPublishStatus.value = "Admin sign-in required to publish to GitHub"
+            return
+        }
+        if (_isPublishingToGitHub.value) return
+        val jsonOut = if (selectedIds.isNotEmpty()) {
+            buildSelectedProvidersFileJson(selectedIds)
+        } else {
+            buildFullProvidersFileJson()
+        }
+        viewModelScope.launch {
+            _isPublishingToGitHub.value = true
+            _githubPublishStatus.value = "Publishing providers.json to GitHub..."
+            cloudAuthClient.publishProvidersToGitHub(
+                token = s.authToken,
+                providersJson = jsonOut,
+            ).onSuccess { msg ->
+                _githubPublishStatus.value = msg
+                _statusMessage.value = msg
+            }.onFailure { err ->
+                val msg = "✗ ${err.message ?: "Publish failed"}"
+                _githubPublishStatus.value = msg
+                _statusMessage.value = msg
+            }
+            _isPublishingToGitHub.value = false
+        }
     }
 }

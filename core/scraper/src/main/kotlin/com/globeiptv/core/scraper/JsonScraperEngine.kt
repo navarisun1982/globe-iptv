@@ -355,12 +355,13 @@ class JsonScraperEngine @Inject constructor(
                     return@use ProbeVerdict.DEAD
                 }
 
+                // Always verify valid HLS manifests even when proxied without .m3u8 extension or with text/plain MIME
+                if (peekBytes.contains("#EXTM3U", ignoreCase = true)) {
+                    return@use ProbeVerdict.VERIFIED
+                }
+
                 if (isHls) {
-                    return@use if (peekBytes.contains("#EXTM3U", ignoreCase = true)) {
-                        ProbeVerdict.VERIFIED
-                    } else {
-                        ProbeVerdict.INCONCLUSIVE
-                    }
+                    return@use ProbeVerdict.INCONCLUSIVE
                 }
 
                 // Reject tiny files (< 2 MB) for full movies when total size is known
@@ -1849,8 +1850,8 @@ class JsonScraperEngine @Inject constructor(
     }
 
     companion object {
-        private const val PROVIDER_TIMEOUT_MS = 10_000L
-        private const val SNIFFER_TIMEOUT_MS = 9_000L
+        private const val PROVIDER_TIMEOUT_MS = 18_000L
+        private const val SNIFFER_TIMEOUT_MS = 12_000L
         private const val PROBE_TIMEOUT_MS = 6_000L
         private const val MAX_CONCURRENT_PROVIDERS = 4
         private const val MAX_PROBES_PER_PROVIDER = 4

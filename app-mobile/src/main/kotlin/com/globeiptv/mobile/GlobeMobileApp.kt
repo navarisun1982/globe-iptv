@@ -3443,6 +3443,8 @@ private fun MobileAccountScreen(
     val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
     val isCheckingHealth by viewModel.isCheckingProvidersHealth.collectAsStateWithLifecycle()
     val labState by viewModel.providerLab.collectAsStateWithLifecycle()
+    val isPublishingToGitHub by viewModel.isPublishingToGitHub.collectAsStateWithLifecycle()
+    val githubPublishStatus by viewModel.githubPublishStatus.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -3769,11 +3771,22 @@ private fun MobileAccountScreen(
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
+                                    onClick = { viewModel.publishProvidersToGitHub(selectedProviderIds) },
+                                    enabled = selectedProviderIds.isNotEmpty() && !isPublishingToGitHub,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50), contentColor = Color.White),
+                                ) {
+                                    Text(
+                                        text = if (isPublishingToGitHub) "Publishing..." else "Publish to GitHub",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                Button(
                                     onClick = { exportJsonLauncher.launch("providers.json") },
                                     enabled = selectedProviderIds.isNotEmpty(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
                                 ) {
-                                    Text("Export JSON File", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Export JSON", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -3783,7 +3796,7 @@ private fun MobileAccountScreen(
                                     },
                                     enabled = selectedProviderIds.isNotEmpty(),
                                 ) {
-                                    Text("Copy JSON", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                    Text("Copy", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -3801,6 +3814,14 @@ private fun MobileAccountScreen(
                                 }
                             }
 
+                            githubPublishStatus?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    color = if (msg.startsWith("✓")) Color(0xFF4ADE80) else GlobeColors.Error,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                             exportNotice?.let { msg ->
                                 Text(msg, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }

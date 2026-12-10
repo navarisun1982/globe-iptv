@@ -1,10 +1,10 @@
 {
-  "versionCode": 21,
-  "versionName": "1.3.4.3",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.3/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.3/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.4.3: Eliminated cross-category stream mixups (ID-first priority + strict category/language routing for Arabic, Korean, Anime/Kids, and Global), Hardcoded URL Guard, Clean-Replace providers.json import, and upgraded Admin Provider Auto-Detector to synthesize real dynamic templates.",
-  "changelogAr": "الإصدار 1.3.4.3: القضاء نهائياً على تداخل الأقسام والروابط الغلط (أولوية مصادر الـ ID + عزل وتوجيه المصادر حسب القسم عربي/كوري/أنمي/عالمي، حماية ضد الروابط الثابتة، تنظيف تلقائي عند استيراد providers.json، وإصلاح Provider Auto-Detector ليولّد قوالب بحث ديناميكية سليمة).",
+  "versionCode": 22,
+  "versionName": "1.3.4.4",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.4/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.4/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.4.4: Fixed WebView stream sniffer (720p virtual layout, auto-play/server trigger, proxied #EXTM3U probe fix, 18s timeout & 2-WebView concurrency gate) + Admin one-tap 'Publish to GitHub' in Provider Lab via secure Cloudflare Worker backend.",
+  "changelogAr": "الإصدار 1.3.4.4: إصلاح استخراج الروابط من المصادر (تفعيل شاشة افتراضية 720p للـ WebView، ضغط تلقائي على أزرار التشغيل والسيرفرات، إصلاح فحص روابط HLS المموهة، وتمديد المهلة) + زر 'Publish to GitHub' في Provider Lab لتحديث providers.json مباشرة على GitHub للأدمن.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

@@ -62,6 +62,13 @@ function fromHex(hex) {
   return bytes;
 }
 
+function base64EncodeUtf8(str) {
+  const bytes = encoder.encode(str);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
 function base64UrlEncode(input) {
   const bytes = typeof input === "string" ? encoder.encode(input) : new Uint8Array(input);
   let binary = "";
@@ -406,6 +413,77 @@ async function handleAuthAndAdmin(request, env, pathname) {
       }
       await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId).run();
       return jsonResponse({ ok: true, userId: targetId });
+    }
+
+    // Publish updated providers.json directly to GitHub (Admin-only, GITHUB_TOKEN stored safely as Worker secret)
+    if (pathname === "/admin/providers/publish" && request.method === "POST") {
+      if (!env.GITHUB_TOKEN) {
+        return jsonResponse({ error: "GITHUB_TOKEN secret is not configured on Worker" }, 500);
+      }
+      const body = await readJsonBody(request);
+      const providersJson = typeof body?.providersJson === "string" ? body.providersJson.trim() : "";
+      const commitMessage = String(body?.commitMessage || "Admin Provider Lab: publish providers.json").trim();
+      if (!providersJson) {
+        return jsonResponse({ error: "providersJson string is required" }, 400);
+      }
+      let parsedCount = 0;
+      try {
+        const parsed = JSON.parse(providersJson);
+        const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.providers) ? parsed.providers : [];
+        parsedCount = arr.length;
+        if (parsedCount === 0) {
+          return jsonResponse({ error: "providers.json contains 0 providers" }, 400);
+        }
+      } catch {
+        return jsonResponse({ error: "Invalid providersJson syntax" }, 400);
+      }
+
+      const repo = env.GITHUB_REPO || "navarisun1982/globe-iptv";
+      const filePath = env.GITHUB_PROVIDERS_PATH || "providers.json";
+      const branch = env.GITHUB_BRANCH || "main";
+      const apiUrl = `https://api.github.com/repos/${repo}/contents/${filePath}`;
+      const ghHeaders = {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "GlobeIPTV-Worker/1.0",
+        "Content-Type": "application/json",
+      };
+
+      // 1. Get current file SHA from GitHub
+      let currentSha = undefined;
+      const getResp = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders });
+      if (getResp.ok) {
+        const meta = await getResp.json();
+        currentSha = meta?.sha;
+      } else if (getResp.status !== 404) {
+        const errText = await getResp.text();
+        return jsonResponse({ error: `GitHub GET failed (${getResp.status}): ${errText.slice(0, 180)}` }, 502);
+      }
+
+      // 2. Commit updated providers.json to GitHub
+      const putPayload = {
+        message: `${commitMessage} (${parsedCount} providers)`,
+        content: base64EncodeUtf8(providersJson),
+        branch,
+      };
+      if (currentSha) putPayload.sha = currentSha;
+
+      const putResp = await fetch(apiUrl, {
+        method: "PUT",
+        headers: ghHeaders,
+        body: JSON.stringify(putPayload),
+      });
+      if (!putResp.ok) {
+        const errText = await putResp.text();
+        return jsonResponse({ error: `GitHub PUT failed (${putResp.status}): ${errText.slice(0, 180)}` }, 502);
+      }
+      const result = await putResp.json();
+      return jsonResponse({
+        ok: true,
+        count: parsedCount,
+        commitSha: result?.commit?.sha || "",
+        rawUrl: `https://raw.githubusercontent.com/${repo}/${branch}/${filePath}`,
+      });
     }
   }
 
