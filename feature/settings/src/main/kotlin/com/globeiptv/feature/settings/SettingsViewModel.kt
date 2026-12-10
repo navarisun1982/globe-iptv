@@ -72,6 +72,7 @@ class AppSettingsRepository @Inject constructor(
             subtitleEncoding = prefs.getString(KEY_SUB_ENC, "UTF-8").orEmpty(),
             signedInUserName = prefs.getString(KEY_SIGNED_IN_USER, "").orEmpty(),
             isAdminSignedIn = prefs.getBoolean(KEY_IS_ADMIN, false),
+            authToken = prefs.getString(KEY_AUTH_TOKEN, "").orEmpty(),
             optionalTmdbApiKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             optionalOmdbApiKey = prefs.getString(KEY_OMDB_KEY, "").orEmpty(),
             updateManifestUrl = prefs.getString(KEY_UPDATE_URL, "").orEmpty(),
@@ -101,6 +102,7 @@ class AppSettingsRepository @Inject constructor(
             .putString(KEY_SUB_ENC, updated.subtitleEncoding)
             .putString(KEY_SIGNED_IN_USER, updated.signedInUserName)
             .putBoolean(KEY_IS_ADMIN, updated.isAdminSignedIn)
+            .putString(KEY_AUTH_TOKEN, updated.authToken)
             .putString(KEY_TMDB_KEY, updated.optionalTmdbApiKey)
             .putString(KEY_OMDB_KEY, updated.optionalOmdbApiKey)
             .putString(KEY_UPDATE_URL, updated.updateManifestUrl)
@@ -132,34 +134,26 @@ class AppSettingsRepository @Inject constructor(
         private const val KEY_SUB_ENC = "sub_enc"
         private const val KEY_SIGNED_IN_USER = "signed_in_user"
         private const val KEY_IS_ADMIN = "is_admin_signed_in"
-        private const val KEY_ADMIN_PASS_HASH = "admin_pass_hash"
+        private const val KEY_AUTH_TOKEN = "auth_jwt_token"
         private const val KEY_TMDB_KEY = "tmdb_api_key"
         private const val KEY_OMDB_KEY = "omdb_api_key"
         private const val KEY_UPDATE_URL = "update_manifest_url"
-        private const val DEFAULT_ADMIN_USERNAME = "admin"
-        private const val DEFAULT_ADMIN_PASSWORD = "GlobeAdmin@2026"
-    }
-
-    fun verifyAdminCredentials(username: String, password: String): Boolean {
-        if (!username.trim().equals(DEFAULT_ADMIN_USERNAME, ignoreCase = true)) return false
-        val savedHash = prefs.getString(KEY_ADMIN_PASS_HASH, null)
-        return if (savedHash.isNullOrBlank()) {
-            password == DEFAULT_ADMIN_PASSWORD
-        } else {
-            sha256(password) == savedHash
-        }
-    }
-
-    fun changeAdminPassword(newPassword: String) {
-        if (newPassword.length < 4) return
-        prefs.edit().putString(KEY_ADMIN_PASS_HASH, sha256(newPassword)).apply()
-    }
-
-    private fun sha256(input: String): String {
-        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
     }
 }
+
+data class AccountAuthUiState(
+    val isBusy: Boolean = false,
+    val error: String? = null,
+    val info: String? = null,
+)
+
+data class AdminUsersUiState(
+    val isLoading: Boolean = false,
+    val total: Int = 0,
+    val users: List<CloudUser> = emptyList(),
+    val query: String = "",
+    val error: String? = null,
+)
 
 data class ScraperImportUiState(
     val isLoading: Boolean = false,
@@ -217,6 +211,7 @@ class SettingsViewModel @Inject constructor(
     private val metadataRepository: MetadataRepository,
     private val scraperRepository: ScraperRepository,
     private val adultPinManager: AdultPinManager,
+    private val cloudAuthClient: CloudAuthClient,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -235,6 +230,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _providerLab = MutableStateFlow(ProviderLabUiState())
     val providerLab: StateFlow<ProviderLabUiState> = _providerLab.asStateFlow()
+
+    private val _authUiState = MutableStateFlow(AccountAuthUiState())
+    val authUiState: StateFlow<AccountAuthUiState> = _authUiState.asStateFlow()
+
+    private val _adminUsersState = MutableStateFlow(AdminUsersUiState())
+    val adminUsersState: StateFlow<AdminUsersUiState> = _adminUsersState.asStateFlow()
 
     val isPinConfigured: Boolean
         get() = adultPinManager.isPinConfigured()
@@ -301,39 +302,177 @@ class SettingsViewModel @Inject constructor(
         settingsRepository.update { it.copy(subtitleEncoding = next) }
     }
 
-    fun signIn(userName: String) {
-        val cleaned = userName.trim()
-        if (cleaned.isBlank()) return
-        settingsRepository.update { it.copy(signedInUserName = cleaned, isAdminSignedIn = false) }
-        _providerLab.value = _providerLab.value.copy(isOpen = false)
-        _statusMessage.value = "Signed in as $cleaned"
-    }
-
-    fun signInAsAdmin(username: String, password: String): Boolean {
-        val ok = settingsRepository.verifyAdminCredentials(username, password)
-        if (!ok) {
-            _statusMessage.value = "Invalid Admin username or password"
-            return false
+    fun loginOnline(username: String, password: String) {
+        val cleanUser = username.trim()
+        if (cleanUser.isBlank() || password.isBlank()) {
+            _authUiState.value = AccountAuthUiState(error = "Enter username and password")
+            return
         }
-        settingsRepository.update { it.copy(signedInUserName = "Admin", isAdminSignedIn = true) }
-        _statusMessage.value = "✓ Signed in as Admin — Provider Lab unlocked"
-        return true
+        viewModelScope.launch {
+            _authUiState.value = AccountAuthUiState(isBusy = true)
+            val res = cloudAuthClient.login(cleanUser, password)
+            if (res.ok && res.user != null) {
+                settingsRepository.update {
+                    it.copy(
+                        signedInUserName = res.user.username,
+                        isAdminSignedIn = res.user.isAdmin,
+                        authToken = res.token,
+                    )
+                }
+                val note = if (res.user.isAdmin) {
+                    "✓ Signed in as Admin (${res.user.username}) — Provider Lab & User Management unlocked"
+                } else {
+                    "✓ Signed in as ${res.user.username}"
+                }
+                _authUiState.value = AccountAuthUiState(info = note)
+                _statusMessage.value = note
+                if (res.user.isAdmin) loadAdminUsers()
+            } else {
+                _authUiState.value = AccountAuthUiState(error = res.error ?: "Login failed")
+            }
+        }
     }
 
-    fun changeAdminPassword(newPassword: String): Boolean {
-        if (!settings.value.isAdminSignedIn) return false
+    fun registerOnline(username: String, password: String, displayName: String = username) {
+        val cleanUser = username.trim()
+        if (cleanUser.length < 3 || password.length < 4) {
+            _authUiState.value = AccountAuthUiState(error = "Username (3+ chars) & Password (4+ chars) required")
+            return
+        }
+        viewModelScope.launch {
+            _authUiState.value = AccountAuthUiState(isBusy = true)
+            val res = cloudAuthClient.register(cleanUser, password, displayName)
+            if (res.ok && res.user != null) {
+                settingsRepository.update {
+                    it.copy(
+                        signedInUserName = res.user.username,
+                        isAdminSignedIn = res.user.isAdmin,
+                        authToken = res.token,
+                    )
+                }
+                val note = "✓ Account created & signed in as ${res.user.username}"
+                _authUiState.value = AccountAuthUiState(info = note)
+                _statusMessage.value = note
+            } else {
+                _authUiState.value = AccountAuthUiState(error = res.error ?: "Registration failed")
+            }
+        }
+    }
+
+    fun refreshOnlineSession() {
+        val token = settings.value.authToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            val res = cloudAuthClient.fetchMe(token)
+            if (res.ok && res.user != null) {
+                settingsRepository.update {
+                    it.copy(
+                        signedInUserName = res.user.username,
+                        isAdminSignedIn = res.user.isAdmin,
+                    )
+                }
+                if (res.user.isAdmin) loadAdminUsers(_adminUsersState.value.query)
+            } else if (res.statusCode == 401 || res.statusCode == 403) {
+                settingsRepository.update {
+                    it.copy(signedInUserName = "", isAdminSignedIn = false, authToken = "")
+                }
+                _providerLab.value = _providerLab.value.copy(isOpen = false)
+                _adminUsersState.value = AdminUsersUiState()
+                _authUiState.value = AccountAuthUiState(error = res.error ?: "Session expired")
+            }
+        }
+    }
+
+    fun changeOnlinePassword(currentPassword: String, newPassword: String) {
+        val token = settings.value.authToken
+        if (token.isBlank()) {
+            _authUiState.value = AccountAuthUiState(error = "Sign in first")
+            return
+        }
         if (newPassword.length < 4) {
-            _statusMessage.value = "Password must be at least 4 characters"
-            return false
+            _authUiState.value = AccountAuthUiState(error = "New password must be at least 4 characters")
+            return
         }
-        settingsRepository.changeAdminPassword(newPassword)
-        _statusMessage.value = "✓ Admin password updated"
-        return true
+        viewModelScope.launch {
+            _authUiState.value = AccountAuthUiState(isBusy = true)
+            cloudAuthClient.changePassword(token, currentPassword, newPassword)
+                .onSuccess {
+                    _authUiState.value = AccountAuthUiState(info = "✓ Password updated in Cloudflare D1")
+                    _statusMessage.value = "✓ Password updated"
+                }
+                .onFailure { err ->
+                    _authUiState.value = AccountAuthUiState(error = err.message ?: "Password update failed")
+                }
+        }
+    }
+
+    fun loadAdminUsers(query: String = "") {
+        val token = settings.value.authToken
+        if (!settings.value.isAdminSignedIn || token.isBlank()) return
+        viewModelScope.launch {
+            _adminUsersState.value = _adminUsersState.value.copy(isLoading = true, query = query, error = null)
+            val page = cloudAuthClient.listUsers(token, query = query)
+            _adminUsersState.value = AdminUsersUiState(
+                isLoading = false,
+                total = page.total,
+                users = page.users,
+                query = query,
+                error = page.error,
+            )
+        }
+    }
+
+    fun setAdminUserActive(userId: Long, isActive: Boolean) {
+        val token = settings.value.authToken
+        if (!settings.value.isAdminSignedIn || token.isBlank()) return
+        viewModelScope.launch {
+            cloudAuthClient.setUserActive(token, userId, isActive)
+                .onSuccess {
+                    _statusMessage.value = if (isActive) "✓ User activated" else "✓ User suspended"
+                    loadAdminUsers(_adminUsersState.value.query)
+                }
+                .onFailure { err ->
+                    _adminUsersState.value = _adminUsersState.value.copy(error = err.message)
+                }
+        }
+    }
+
+    fun setAdminUserRole(userId: Long, makeAdmin: Boolean) {
+        val token = settings.value.authToken
+        if (!settings.value.isAdminSignedIn || token.isBlank()) return
+        viewModelScope.launch {
+            val role = if (makeAdmin) "admin" else "user"
+            cloudAuthClient.setUserRole(token, userId, role)
+                .onSuccess {
+                    _statusMessage.value = "✓ Role updated to $role"
+                    loadAdminUsers(_adminUsersState.value.query)
+                }
+                .onFailure { err ->
+                    _adminUsersState.value = _adminUsersState.value.copy(error = err.message)
+                }
+        }
+    }
+
+    fun deleteAdminUser(userId: Long) {
+        val token = settings.value.authToken
+        if (!settings.value.isAdminSignedIn || token.isBlank()) return
+        viewModelScope.launch {
+            cloudAuthClient.deleteUser(token, userId)
+                .onSuccess {
+                    _statusMessage.value = "✓ User deleted"
+                    loadAdminUsers(_adminUsersState.value.query)
+                }
+                .onFailure { err ->
+                    _adminUsersState.value = _adminUsersState.value.copy(error = err.message)
+                }
+        }
     }
 
     fun signOut() {
-        settingsRepository.update { it.copy(signedInUserName = "", isAdminSignedIn = false) }
+        settingsRepository.update { it.copy(signedInUserName = "", isAdminSignedIn = false, authToken = "") }
         _providerLab.value = _providerLab.value.copy(isOpen = false)
+        _adminUsersState.value = AdminUsersUiState()
+        _authUiState.value = AccountAuthUiState(info = "Signed out")
         _statusMessage.value = "Signed out"
     }
 

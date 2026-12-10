@@ -1,0 +1,239 @@
+package com.globeiptv.feature.settings
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class CloudUser(
+    val id: Long,
+    val username: String,
+    val displayName: String,
+    val role: String,
+    val isActive: Boolean,
+    val createdAt: Long = 0L,
+    val lastLoginAt: Long = 0L,
+) {
+    val isAdmin: Boolean get() = role.equals("admin", ignoreCase = true)
+}
+
+data class CloudAuthResult(
+    val ok: Boolean,
+    val token: String = "",
+    val user: CloudUser? = null,
+    val error: String? = null,
+    val statusCode: Int = 200,
+)
+
+data class AdminUsersPage(
+    val total: Int = 0,
+    val users: List<CloudUser> = emptyList(),
+    val error: String? = null,
+)
+
+/**
+ * Online Cloud Account & Admin User Management client backed by Cloudflare Workers + D1.
+ */
+@Singleton
+class CloudAuthClient @Inject constructor(
+    private val okHttpClient: OkHttpClient,
+) {
+    var baseUrl: String = DEFAULT_BACKEND_URL
+    private val json = Json { ignoreUnknownKeys = true }
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun register(username: String, password: String, displayName: String = username): CloudAuthResult =
+        postAuth(
+            path = "/auth/register",
+            body = buildJsonObject {
+                put("username", username.trim())
+                put("password", password)
+                put("displayName", displayName.trim().ifBlank { username.trim() })
+            }.toString(),
+        )
+
+    suspend fun login(username: String, password: String): CloudAuthResult =
+        postAuth(
+            path = "/auth/login",
+            body = buildJsonObject {
+                put("username", username.trim())
+                put("password", password)
+            }.toString(),
+        )
+
+    suspend fun fetchMe(token: String): CloudAuthResult = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext CloudAuthResult(ok = false, error = "Not signed in", statusCode = 401)
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/auth/me")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        executeAuthRequest(req, fallbackToken = token)
+    }
+
+    suspend fun changePassword(token: String, currentPassword: String, newPassword: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val payload = buildJsonObject {
+                put("currentPassword", currentPassword)
+                put("newPassword", newPassword)
+            }.toString()
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/auth/change-password")
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/json")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        error(extractError(text) ?: "Failed (${resp.code})")
+                    }
+                }
+            }
+        }
+
+    suspend fun listUsers(token: String, query: String = "", limit: Int = 100): AdminUsersPage =
+        withContext(Dispatchers.IO) {
+            val urlBuilder = "${baseUrl.trimEnd('/')}/admin/users".toHttpUrlOrNull()?.newBuilder()
+                ?: return@withContext AdminUsersPage(error = "Invalid backend URL")
+            if (query.isNotBlank()) urlBuilder.addQueryParameter("q", query.trim())
+            urlBuilder.addQueryParameter("limit", limit.toString())
+            val req = Request.Builder()
+                .url(urlBuilder.build())
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext AdminUsersPage(error = extractError(text) ?: "HTTP ${resp.code}")
+                    }
+                    val root = json.parseToJsonElement(text).jsonObject
+                    val total = root["total"]?.jsonPrimitive?.intOrNull ?: 0
+                    val users = root["users"]?.jsonArray
+                        ?.mapNotNull { runCatching { parseUser(it.jsonObject) }.getOrNull() }
+                        .orEmpty()
+                    AdminUsersPage(total = total, users = users)
+                }
+            }.getOrElse { AdminUsersPage(error = it.message ?: "Network error") }
+        }
+
+    suspend fun setUserActive(token: String, userId: Long, isActive: Boolean): Result<Unit> =
+        postAdminAction(
+            token = token,
+            path = "/admin/users/status",
+            body = buildJsonObject {
+                put("userId", userId)
+                put("isActive", isActive)
+            }.toString(),
+        )
+
+    suspend fun setUserRole(token: String, userId: Long, role: String): Result<Unit> =
+        postAdminAction(
+            token = token,
+            path = "/admin/users/role",
+            body = buildJsonObject {
+                put("userId", userId)
+                put("role", role)
+            }.toString(),
+        )
+
+    suspend fun deleteUser(token: String, userId: Long): Result<Unit> =
+        postAdminAction(
+            token = token,
+            path = "/admin/users/delete",
+            body = buildJsonObject {
+                put("userId", userId)
+            }.toString(),
+        )
+
+    private suspend fun postAuth(path: String, body: String): CloudAuthResult = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}$path")
+            .header("Accept", "application/json")
+            .post(body.toRequestBody(jsonMediaType))
+            .build()
+        executeAuthRequest(req, fallbackToken = "")
+    }
+
+    private suspend fun postAdminAction(token: String, path: String, body: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}$path")
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/json")
+                .post(body.toRequestBody(jsonMediaType))
+                .build()
+            runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        error(extractError(text) ?: "Request failed (${resp.code})")
+                    }
+                }
+            }
+        }
+
+    private fun executeAuthRequest(req: Request, fallbackToken: String): CloudAuthResult {
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return CloudAuthResult(
+                        ok = false,
+                        error = extractError(text) ?: "HTTP ${resp.code}",
+                        statusCode = resp.code,
+                    )
+                }
+                val root = json.parseToJsonElement(text).jsonObject
+                val token = root["token"]?.jsonPrimitive?.content ?: fallbackToken
+                val userObj = root["user"]?.jsonObject ?: return CloudAuthResult(ok = false, error = "Invalid response", statusCode = resp.code)
+                CloudAuthResult(
+                    ok = true,
+                    token = token,
+                    user = parseUser(userObj),
+                    statusCode = resp.code,
+                )
+            }
+        }.getOrElse { err ->
+            CloudAuthResult(ok = false, error = err.message ?: "Network error", statusCode = 0)
+        }
+    }
+
+    private fun parseUser(obj: JsonObject): CloudUser = CloudUser(
+        id = obj["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+        username = obj["username"]?.jsonPrimitive?.content.orEmpty(),
+        displayName = obj["displayName"]?.jsonPrimitive?.content.orEmpty(),
+        role = obj["role"]?.jsonPrimitive?.content ?: "user",
+        isActive = obj["isActive"]?.jsonPrimitive?.booleanOrNull ?: true,
+        createdAt = obj["createdAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+        lastLoginAt = obj["lastLoginAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+    )
+
+    private fun extractError(raw: String): String? = runCatching {
+        json.parseToJsonElement(raw).jsonObject["error"]?.jsonPrimitive?.content
+    }.getOrNull()
+
+    companion object {
+        const val DEFAULT_BACKEND_URL = "https://globe-iptv-tmdb-proxy.navarisun.workers.dev"
+    }
+}

@@ -3334,6 +3334,8 @@ private fun MobileAccountScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val authState by viewModel.authUiState.collectAsStateWithLifecycle()
+    val adminUsers by viewModel.adminUsersState.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val labState by viewModel.providerLab.collectAsStateWithLifecycle()
@@ -3341,17 +3343,19 @@ private fun MobileAccountScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
-    var userNameInput by remember(settings.signedInUserName) {
-        mutableStateOf(if (settings.isAdminSignedIn) "" else settings.signedInUserName)
-    }
-    var adminUserInput by remember { mutableStateOf("admin") }
-    var adminPassInput by remember { mutableStateOf("") }
-    var adminLoginError by remember { mutableStateOf<String?>(null) }
-    var showAdminLoginForm by remember { mutableStateOf(false) }
-    var newAdminPass by remember { mutableStateOf("") }
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var usernameInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var currentPassInput by remember { mutableStateOf("") }
+    var newPassInput by remember { mutableStateOf("") }
+    var userSearchQuery by remember { mutableStateOf("") }
     var exportNotice by remember { mutableStateOf<String?>(null) }
     var selectedProviderIds by remember(providers) {
         mutableStateOf(providers.map { it.id }.toSet())
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshOnlineSession()
     }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -3388,17 +3392,25 @@ private fun MobileAccountScreen(
                 fontWeight = FontWeight.Black,
                 color = GlobeColors.OnSurface,
             )
-            status?.let {
+            authState.info?.let {
                 Spacer(Modifier.height(4.dp))
+                Text(it, color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+            }
+            authState.error?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            }
+            status?.takeIf { it != authState.info }?.let {
+                Spacer(Modifier.height(2.dp))
                 Text(it, color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
 
-        // ── PERSONAL / ACTIVE ACCOUNT CARD ──
+        // ── CLOUD ACCOUNT (PERSONAL OR ADMIN) ──
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (settings.signedInUserName.isNotBlank()) {
+                    if (settings.signedInUserName.isNotBlank() && settings.authToken.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3423,7 +3435,11 @@ private fun MobileAccountScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                     Text(
-                                        text = if (settings.isAdminSignedIn) "Admin Account • Provider Lab Unlocked" else "Personal Account • Favorites & History",
+                                        text = if (settings.isAdminSignedIn) {
+                                            "Cloud Admin • Users & Provider Lab Unlocked"
+                                        } else {
+                                            "Cloud Personal Account • Active"
+                                        },
                                         color = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
@@ -3434,93 +3450,175 @@ private fun MobileAccountScreen(
                             }
                         }
                     } else {
-                        Text("Personal Account", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !isRegisterMode,
+                                onClick = { isRegisterMode = false },
+                                label = { Text("Sign In", fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = GlobeColors.ElectricCyan,
+                                    selectedLabelColor = GlobeColors.OnPrimary,
+                                ),
+                            )
+                            FilterChip(
+                                selected = isRegisterMode,
+                                onClick = { isRegisterMode = true },
+                                label = { Text("Create Account", fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = GlobeColors.ElectricCyan,
+                                    selectedLabelColor = GlobeColors.OnPrimary,
+                                ),
+                            )
+                        }
                         Text(
-                            "Sign in with your personal name or email to keep your Favorites and Watch History organized on this device.",
+                            text = if (isRegisterMode) {
+                                "Create your personal Globe IPTV cloud account."
+                            } else {
+                                "Sign in with your personal account or Admin account (navarisun)."
+                            },
                             color = GlobeColors.OnSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         OutlinedTextField(
-                            value = userNameInput,
-                            onValueChange = { userNameInput = it },
-                            label = { Text("Name or Email") },
+                            value = usernameInput,
+                            onValueChange = { usernameInput = it },
+                            label = { Text("Username") },
                             singleLine = true,
+                            enabled = !authState.isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            enabled = !authState.isBusy,
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Button(
-                            onClick = { viewModel.signIn(userNameInput) },
+                            onClick = {
+                                if (isRegisterMode) {
+                                    viewModel.registerOnline(usernameInput, passwordInput)
+                                } else {
+                                    viewModel.loginOnline(usernameInput, passwordInput)
+                                }
+                            },
+                            enabled = !authState.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                         ) {
-                            Text("Sign In (Personal)", fontWeight = FontWeight.Bold)
+                            if (authState.isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GlobeColors.OnPrimary, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (isRegisterMode) "Create Account" else "Sign In", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // ── ADMIN ACCOUNT SIGN-IN (if not currently Admin) ──
-        if (!settings.isAdminSignedIn) {
+        // ── ADMIN-ONLY CLOUD USER MANAGEMENT (CLOUDFLARE D1) ──
+        if (settings.isAdminSignedIn) {
+            item { SettingsSectionHeader("ADMIN — CLOUD USERS (CLOUDFLARE D1)") }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color(0xFFF5C518))
-                                Column {
-                                    Text("Admin Account", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                                    Text("Sign in as Admin to access Provider Lab & JSON Export", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
-                                }
-                            }
-                            TextButton(onClick = { showAdminLoginForm = !showAdminLoginForm }) {
-                                Text(if (showAdminLoginForm) "Hide" else "Admin Login", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Total Users: ${adminUsers.total}",
+                                color = Color(0xFFF5C518),
+                                fontWeight = FontWeight.Black,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            TextButton(onClick = { viewModel.loadAdminUsers(userSearchQuery) }) {
+                                Text("Refresh", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                             }
                         }
-                        if (showAdminLoginForm) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
-                                value = adminUserInput,
-                                onValueChange = { adminUserInput = it },
-                                label = { Text("Admin Username") },
+                                value = userSearchQuery,
+                                onValueChange = { userSearchQuery = it },
+                                label = { Text("Search username...") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.weight(1f),
                             )
-                            OutlinedTextField(
-                                value = adminPassInput,
-                                onValueChange = { adminPassInput = it },
-                                label = { Text("Admin Password") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            adminLoginError?.let { err ->
-                                Text(err, color = GlobeColors.Error, fontSize = 12.sp)
-                            }
                             Button(
-                                onClick = {
-                                    val ok = viewModel.signInAsAdmin(adminUserInput, adminPassInput)
-                                    if (ok) {
-                                        adminPassInput = ""
-                                        adminLoginError = null
-                                        showAdminLoginForm = false
-                                    } else {
-                                        adminLoginError = "Invalid Admin username or password"
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
+                                onClick = { viewModel.loadAdminUsers(userSearchQuery) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text("Unlock Admin & Provider Lab", fontWeight = FontWeight.Bold)
+                                Text("Find", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (adminUsers.isLoading) {
+                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = GlobeColors.ElectricCyan, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                        adminUsers.error?.let { err ->
+                            Text(err, color = GlobeColors.Error, fontSize = 12.sp)
+                        }
+                        adminUsers.users.forEach { u ->
+                            HorizontalDivider(color = GlobeColors.OutlineVariant)
+                            val isSelf = u.username.equals(settings.signedInUserName, ignoreCase = true)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(u.username, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (u.isAdmin) "ADMIN" else "USER",
+                                            color = if (u.isAdmin) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                        )
+                                    }
+                                    Text(
+                                        text = if (u.isActive) "Active" else "Suspended",
+                                        color = if (u.isActive) Color(0xFF4ADE80) else GlobeColors.Error,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                if (!isSelf) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { viewModel.setAdminUserRole(u.id, !u.isAdmin) }) {
+                                            Text(
+                                                text = if (u.isAdmin) "Set User" else "Make Admin",
+                                                color = Color(0xFFF5C518),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = u.isActive,
+                                            onCheckedChange = { active -> viewModel.setAdminUserActive(u.id, active) },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = GlobeColors.OnPrimary,
+                                                checkedTrackColor = Color(0xFF4ADE80),
+                                            ),
+                                        )
+                                        IconButton(onClick = { viewModel.deleteAdminUser(u.id) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = GlobeColors.Error)
+                                        }
+                                    }
+                                } else {
+                                    Text("(You)", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // ── ADMIN-ONLY PROVIDER LAB & JSON FILE EXPORT ──
-        if (settings.isAdminSignedIn) {
+            // ── ADMIN-ONLY PROVIDER LAB & JSON FILE EXPORT ──
             item { SettingsSectionHeader("ADMIN — PROVIDER LAB & EXPORT") }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
@@ -3556,14 +3654,12 @@ private fun MobileAccountScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            selectedProviderIds = if (allSelected) emptySet() else providers.map { it.id }.toSet()
-                                        },
-                                    ) {
-                                        Text(if (allSelected) "Unselect All" else "Select All", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
-                                    }
+                                TextButton(
+                                    onClick = {
+                                        selectedProviderIds = if (allSelected) emptySet() else providers.map { it.id }.toSet()
+                                    },
+                                ) {
+                                    Text(if (allSelected) "Unselect All" else "Select All", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -3651,28 +3747,40 @@ private fun MobileAccountScreen(
                     }
                 }
             }
+        }
 
+        // ── CHANGE PASSWORD (ANY SIGNED-IN CLOUD USER) ──
+        if (settings.authToken.isNotBlank()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Admin Security", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text("Change Account Password", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
-                            value = newAdminPass,
-                            onValueChange = { newAdminPass = it },
-                            label = { Text("New Admin Password (min 4 chars)") },
+                            value = currentPassInput,
+                            onValueChange = { currentPassInput = it },
+                            label = { Text("Current Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = newPassInput,
+                            onValueChange = { newPassInput = it },
+                            label = { Text("New Password (min 4 chars)") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Button(
                             onClick = {
-                                if (viewModel.changeAdminPassword(newAdminPass)) {
-                                    newAdminPass = ""
-                                }
+                                viewModel.changeOnlinePassword(currentPassInput, newPassInput)
+                                currentPassInput = ""
+                                newPassInput = ""
                             },
+                            enabled = !authState.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.ElectricCyan),
                         ) {
-                            Text("Update Admin Password")
+                            Text("Update Password")
                         }
                     }
                 }

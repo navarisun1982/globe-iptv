@@ -1,10 +1,10 @@
 {
-  "versionCode": 16,
-  "versionName": "1.3.3.8",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.8/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.8/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.3.8: Added dedicated Arabic tab (Movies, Series & Programs) powered by Cloudflare-cached TMDB proxy, fixed Korean & Animation infinite-scroll pagination with Movies/Series sub-filters, moved Provider Lab into a dedicated Admin Account under the new Account menu with Select-All JSON file export, and fixed YouTube trailer playback (origin + 16:9 sizing + Open in YouTube fallback).",
-  "changelogAr": "الإصدار 1.3.3.8: إضافة تبويب «محتوى عربي» (أفلام ومسلسلات وبرامج) عبر TMDB مع Cloudflare Edge Cache، إصلاح التمرير اللانهائي في الكوري والأنيميشن مع فلاتر أفلام/مسلسلات، إضافة قائمة «الحساب» (حساب شخصي لكل مستخدم + حساب Admin مستقل لـ Provider Lab مع تحديد الكل وتصدير ملف providers.json)، وإصلاح تشغيل تريلرات يوتيوب (origin + مقاس 16:9 + فتح مباشر في تطبيق يوتيوب).",
+  "versionCode": 17,
+  "versionName": "1.3.3.9",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.9/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.3.9/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.3.9: Upgraded Account system to live Cloudflare D1 cloud database (register/login, remote Admin user activation/suspension, role promotion, password updates, and Admin-only Provider Lab + Select-All providers.json export).",
+  "changelogAr": "الإصدار 1.3.3.9: ترقية نظام الحسابات ليعمل أونلاين بالكامل عبر قاعدة بيانات Cloudflare D1 (إنشاء حساب/تسجيل دخول أونلاين، تحكم Admin كامل في تفعيل وإيقاف وترقية المستخدمين عن بُعد، تغيير كلمة المرور، مع Provider Lab وتصدير providers.json للـ Admin فقط).",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

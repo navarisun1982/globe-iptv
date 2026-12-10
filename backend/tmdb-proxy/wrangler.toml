@@ -2,3 +2,9 @@ name = "globe-iptv-tmdb-proxy"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "globe-iptv-users"
+database_id = "85074fef-cf82-444f-8504-305a8772042a"

@@ -221,6 +221,7 @@ data class AppSettings(
     val subtitleEncoding: String = "UTF-8",
     val signedInUserName: String = "",
     val isAdminSignedIn: Boolean = false,
+    val authToken: String = "",
     val optionalTmdbApiKey: String = "",
     val optionalOmdbApiKey: String = "",
     val updateManifestUrl: String = "",

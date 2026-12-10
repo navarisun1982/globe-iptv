@@ -1,13 +1,12 @@
 /**
- * Globe IPTV — TMDB Proxy & Edge Cache (Cloudflare Worker)
- *
- * Keeps TMDB_API_KEY strictly on the server (Cloudflare Secret) and caches
- * responses at the Cloudflare Edge so thousands of app installs share 1 TMDB call.
+ * Globe IPTV — Cloudflare Worker Backend
+ * 1. TMDB Proxy & Edge Cache (keeps TMDB_API_KEY secret on Cloudflare, 12h-24h edge cache)
+ * 2. Cloud Accounts & Admin User Management powered by Cloudflare D1 (SQLite)
  */
 
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
 
-const ALLOWED_PATH_PATTERNS = [
+const ALLOWED_TMDB_PATHS = [
   /^\/discover\/(movie|tv)$/,
   /^\/search\/(multi|movie|tv)$/,
   /^\/trending\/(all|movie|tv)\/(day|week)$/,
@@ -18,20 +17,402 @@ const ALLOWED_PATH_PATTERNS = [
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization",
 };
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    },
+  });
+}
 
 function getCacheTtlSeconds(pathname) {
   if (pathname.startsWith("/discover/") || pathname.startsWith("/trending/")) {
     return 43200; // 12 hours
   }
-  return 86400; // 24 hours for details, search, genres
+  return 86400; // 24 hours
 }
 
-function isAllowedPath(pathname) {
-  return ALLOWED_PATH_PATTERNS.some((re) => re.test(pathname));
+function isAllowedTmdbPath(pathname) {
+  return ALLOWED_TMDB_PATHS.some((re) => re.test(pathname));
 }
+
+// ───────────────────── Web Crypto Helpers (PBKDF2 + HMAC-SHA256 JWT) ─────────────────────
+
+const encoder = new TextEncoder();
+
+function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function fromHex(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function base64UrlEncode(input) {
+  const bytes = typeof input === "string" ? encoder.encode(input) : new Uint8Array(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecodeToString(str) {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (str.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function randomHex(byteLen = 16) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return toHex(arr);
+}
+
+async function hashPassword(password, saltHex) {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: fromHex(saltHex),
+      iterations: 100000,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    256,
+  );
+  return toHex(bits);
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function signJwt(payloadObj, secret) {
+  const header = base64UrlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = base64UrlEncode(JSON.stringify(payloadObj));
+  const data = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  return `${data}.${base64UrlEncode(sig)}`;
+}
+
+async function verifyJwt(token, secret) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [header, payload, sig] = parts;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const expectedSig = base64UrlEncode(await crypto.subtle.sign("HMAC", key, encoder.encode(`${header}.${payload}`)));
+  if (!timingSafeEqual(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(base64UrlDecodeToString(payload));
+    if (parsed.exp && Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getJwtSecret(env) {
+  return env.AUTH_JWT_SECRET || env.TMDB_API_KEY;
+}
+
+function formatUserRow(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name || row.username,
+    role: row.role,
+    isActive: row.is_active === 1,
+    createdAt: row.created_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+async function authenticateRequest(request, env) {
+  const authHeader = request.headers.get("Authorization") || "";
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) return { error: "Missing Authorization token", status: 401 };
+
+  const claims = await verifyJwt(match[1].trim(), getJwtSecret(env));
+  if (!claims || !claims.uid) return { error: "Invalid or expired session token", status: 401 };
+
+  const row = await env.DB.prepare(
+    "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE id = ?",
+  )
+    .bind(claims.uid)
+    .first();
+
+  if (!row) return { error: "Account not found", status: 401 };
+  if (row.is_active !== 1) return { error: "Account suspended by administrator", status: 403 };
+  return { user: row };
+}
+
+async function readJsonBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+// ───────────────────── Auth & Admin Route Handlers ─────────────────────
+
+async function handleAuthAndAdmin(request, env, pathname) {
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding is not configured" }, 500);
+  }
+
+  // One-time safe bootstrap for initial admin (navarisun) when zero admins exist
+  if (pathname === "/auth/bootstrap-admin" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const username = String(body?.username || "navarisun").trim();
+    const password = String(body?.password || "");
+    if (username.length < 3 || password.length < 6) {
+      return jsonResponse({ error: "Username (3+) and password (6+) required" }, 400);
+    }
+    const existingAdmin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").first();
+    if (existingAdmin) {
+      return jsonResponse({ error: "Admin account already exists" }, 409);
+    }
+    const salt = randomHex(16);
+    const hash = await hashPassword(password, salt);
+    const now = Date.now();
+    await env.DB.prepare(
+      "INSERT INTO users (username, display_name, password_hash, salt, role, is_active, created_at, last_login_at) VALUES (?, ?, ?, ?, 'admin', 1, ?, ?)",
+    )
+      .bind(username, username, hash, salt, now, now)
+      .run();
+    const created = await env.DB.prepare(
+      "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE username = ?",
+    )
+      .bind(username)
+      .first();
+    return jsonResponse({ ok: true, user: formatUserRow(created) }, 201);
+  }
+
+  // Register personal user
+  if (pathname === "/auth/register" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const username = String(body?.username || "").trim();
+    const password = String(body?.password || "");
+    const displayName = String(body?.displayName || username).trim();
+
+    if (username.length < 3 || username.length > 40) {
+      return jsonResponse({ error: "Username must be between 3 and 40 characters" }, 400);
+    }
+    if (password.length < 4) {
+      return jsonResponse({ error: "Password must be at least 4 characters" }, 400);
+    }
+
+    const exists = await env.DB.prepare("SELECT id FROM users WHERE username = ?").bind(username).first();
+    if (exists) {
+      return jsonResponse({ error: "Username is already taken" }, 409);
+    }
+
+    const salt = randomHex(16);
+    const hash = await hashPassword(password, salt);
+    const now = Date.now();
+    const insertRes = await env.DB.prepare(
+      "INSERT INTO users (username, display_name, password_hash, salt, role, is_active, created_at, last_login_at) VALUES (?, ?, ?, ?, 'user', 1, ?, ?)",
+    )
+      .bind(username, displayName, hash, salt, now, now)
+      .run();
+
+    const userId = insertRes.meta?.last_row_id;
+    const row = await env.DB.prepare(
+      "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE id = ?",
+    )
+      .bind(userId)
+      .first();
+
+    const token = await signJwt(
+      { uid: row.id, u: row.username, r: row.role, exp: Date.now() + 30 * 86400 * 1000 },
+      getJwtSecret(env),
+    );
+    return jsonResponse({ token, user: formatUserRow(row) }, 201);
+  }
+
+  // Login (Personal user or Admin)
+  if (pathname === "/auth/login" && request.method === "POST") {
+    const body = await readJsonBody(request);
+    const username = String(body?.username || "").trim();
+    const password = String(body?.password || "");
+    if (!username || !password) {
+      return jsonResponse({ error: "Username and password are required" }, 400);
+    }
+
+    const row = await env.DB.prepare(
+      "SELECT id, username, display_name, password_hash, salt, role, is_active, created_at, last_login_at FROM users WHERE username = ?",
+    )
+      .bind(username)
+      .first();
+
+    if (!row) {
+      return jsonResponse({ error: "Invalid username or password" }, 401);
+    }
+
+    const computed = await hashPassword(password, row.salt);
+    if (!timingSafeEqual(computed, row.password_hash)) {
+      return jsonResponse({ error: "Invalid username or password" }, 401);
+    }
+
+    if (row.is_active !== 1) {
+      return jsonResponse({ error: "Account suspended by administrator" }, 403);
+    }
+
+    const now = Date.now();
+    await env.DB.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").bind(now, row.id).run();
+    row.last_login_at = now;
+
+    const token = await signJwt(
+      { uid: row.id, u: row.username, r: row.role, exp: Date.now() + 30 * 86400 * 1000 },
+      getJwtSecret(env),
+    );
+    return jsonResponse({ token, user: formatUserRow(row) }, 200);
+  }
+
+  // Session check (live role + isActive verification)
+  if (pathname === "/auth/me" && request.method === "GET") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    return jsonResponse({ user: formatUserRow(auth.user) }, 200);
+  }
+
+  // Change own password
+  if (pathname === "/auth/change-password" && request.method === "POST") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    const body = await readJsonBody(request);
+    const currentPassword = String(body?.currentPassword || "");
+    const newPassword = String(body?.newPassword || "");
+    if (newPassword.length < 4) {
+      return jsonResponse({ error: "New password must be at least 4 characters" }, 400);
+    }
+
+    const fullRow = await env.DB.prepare("SELECT password_hash, salt FROM users WHERE id = ?")
+      .bind(auth.user.id)
+      .first();
+    const computed = await hashPassword(currentPassword, fullRow.salt);
+    if (!timingSafeEqual(computed, fullRow.password_hash)) {
+      return jsonResponse({ error: "Current password is incorrect" }, 401);
+    }
+
+    const newSalt = randomHex(16);
+    const newHash = await hashPassword(newPassword, newSalt);
+    await env.DB.prepare("UPDATE users SET password_hash = ?, salt = ? WHERE id = ?")
+      .bind(newHash, newSalt, auth.user.id)
+      .run();
+    return jsonResponse({ ok: true }, 200);
+  }
+
+  // ── ADMIN-ONLY ROUTES ──
+  if (pathname.startsWith("/admin/")) {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    if (auth.user.role !== "admin") {
+      return jsonResponse({ error: "Admin privileges required" }, 403);
+    }
+
+    if (pathname === "/admin/users" && request.method === "GET") {
+      const url = new URL(request.url);
+      const q = (url.searchParams.get("q") || "").trim();
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "100", 10) || 100, 1), 200);
+      const rows = q
+        ? await env.DB.prepare(
+            "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE username LIKE ? OR display_name LIKE ? ORDER BY id DESC LIMIT ?",
+          )
+            .bind(`%${q}%`, `%${q}%`, limit)
+            .all()
+        : await env.DB.prepare(
+            "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY id DESC LIMIT ?",
+          )
+            .bind(limit)
+            .all();
+      const countRow = await env.DB.prepare("SELECT COUNT(*) as total FROM users").first();
+      return jsonResponse({
+        total: countRow?.total || 0,
+        users: (rows.results || []).map(formatUserRow),
+      });
+    }
+
+    if (pathname === "/admin/users/status" && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const targetId = Number(body?.userId);
+      const isActive = body?.isActive ? 1 : 0;
+      if (!targetId) return jsonResponse({ error: "userId is required" }, 400);
+      if (targetId === auth.user.id && isActive === 0) {
+        return jsonResponse({ error: "Cannot suspend your own Admin account" }, 400);
+      }
+      await env.DB.prepare("UPDATE users SET is_active = ? WHERE id = ?").bind(isActive, targetId).run();
+      return jsonResponse({ ok: true, userId: targetId, isActive: isActive === 1 });
+    }
+
+    if (pathname === "/admin/users/role" && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const targetId = Number(body?.userId);
+      const role = body?.role === "admin" ? "admin" : "user";
+      if (!targetId) return jsonResponse({ error: "userId is required" }, 400);
+      if (targetId === auth.user.id && role !== "admin") {
+        return jsonResponse({ error: "Cannot demote your own Admin account" }, 400);
+      }
+      await env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, targetId).run();
+      return jsonResponse({ ok: true, userId: targetId, role });
+    }
+
+    if (pathname === "/admin/users/delete" && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const targetId = Number(body?.userId);
+      if (!targetId) return jsonResponse({ error: "userId is required" }, 400);
+      if (targetId === auth.user.id) {
+        return jsonResponse({ error: "Cannot delete your own Admin account" }, 400);
+      }
+      await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId).run();
+      return jsonResponse({ ok: true, userId: targetId });
+    }
+  }
+
+  return jsonResponse({ error: "Endpoint not found" }, 404);
+}
+
+// ───────────────────── Main Worker Entrypoint ─────────────────────
 
 export default {
   async fetch(request, env, ctx) {
@@ -39,38 +420,36 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (request.method !== "GET") {
-      return new Response(JSON.stringify({ error: "Method not allowed" }), {
-        status: 405,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      });
-    }
-
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
     if (pathname === "/health") {
-      return new Response(
-        JSON.stringify({ ok: true, service: "globe-iptv-tmdb-proxy", configured: Boolean(env.TMDB_API_KEY) }),
-        { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } },
-      );
+      return jsonResponse({
+        ok: true,
+        service: "globe-iptv-tmdb-proxy",
+        configured: Boolean(env.TMDB_API_KEY),
+        d1Connected: Boolean(env.DB),
+      });
     }
 
-    if (!isAllowedPath(pathname)) {
-      return new Response(JSON.stringify({ error: "Endpoint not allowed" }), {
-        status: 403,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      });
+    // Cloud Accounts & Admin API
+    if (pathname.startsWith("/auth/") || pathname.startsWith("/admin/")) {
+      return handleAuthAndAdmin(request, env, pathname);
+    }
+
+    // TMDB Proxy & Edge Cache (GET only)
+    if (request.method !== "GET") {
+      return jsonResponse({ error: "Method not allowed" }, 405);
+    }
+
+    if (!isAllowedTmdbPath(pathname)) {
+      return jsonResponse({ error: "Endpoint not allowed" }, 403);
     }
 
     if (!env.TMDB_API_KEY) {
-      return new Response(JSON.stringify({ error: "TMDB_API_KEY secret is not configured" }), {
-        status: 500,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      });
+      return jsonResponse({ error: "TMDB_API_KEY secret is not configured" }, 500);
     }
 
-    // Build normalized cache key (strip any client-supplied api_key)
     const cleanParams = new URLSearchParams(url.searchParams);
     cleanParams.delete("api_key");
     cleanParams.sort();
@@ -90,7 +469,6 @@ export default {
       });
     }
 
-    // Forward to TMDB with server-side secret api_key
     const upstreamParams = new URLSearchParams(cleanParams);
     upstreamParams.set("api_key", env.TMDB_API_KEY);
     const upstreamUrl = `${TMDB_API_BASE}${pathname}?${upstreamParams.toString()}`;
@@ -106,7 +484,6 @@ export default {
     const respHeaders = new Headers(CORS_HEADERS);
     respHeaders.set("Content-Type", "application/json; charset=utf-8");
     respHeaders.set("X-Cache", "MISS");
-
     if (upstreamResp.ok) {
       respHeaders.set("Cache-Control", `public, max-age=${ttl}, s-maxage=${ttl}`);
     } else {
