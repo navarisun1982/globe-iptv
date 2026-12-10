@@ -372,6 +372,13 @@ class JsonScraperEngineTest {
                 .setBody("ftypisom"),
         )
         assertEquals(true, engine.probeStreamUrl(server.url("/movie.mp4").toString(), emptyMap(), ContentType.MOVIE))
+
+        // 6. Picky CDN returning 416/403 on probe -> INCONCLUSIVE (kept for ExoPlayer failover, not dropped!)
+        server.enqueue(MockResponse().setResponseCode(416))
+        assertEquals(
+            JsonScraperEngine.ProbeVerdict.INCONCLUSIVE,
+            engine.probeStreamVerdict(server.url("/picky.m3u8").toString(), emptyMap(), ContentType.MOVIE),
+        )
     }
 
     @Test

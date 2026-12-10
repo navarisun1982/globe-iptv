@@ -210,34 +210,59 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
+    internal enum class ProbeVerdict {
+        VERIFIED,
+        INCONCLUSIVE,
+        DEAD,
+    }
+
     internal suspend fun filterWorkingCandidates(
         candidates: List<StreamCandidate>,
         contentType: ContentType,
     ): List<StreamCandidate> = coroutineScope {
         val toProbe = candidates.take(MAX_PROBES_PER_PROVIDER)
-        toProbe.map { candidate ->
+        val remaining = candidates.drop(MAX_PROBES_PER_PROVIDER)
+        val probed = toProbe.map { candidate ->
             async(Dispatchers.IO) {
-                val ok = withTimeoutOrNull(PROBE_TIMEOUT_MS + 1_000L) {
-                    probeStreamUrl(candidate.streamUrl, candidate.headers, contentType)
-                } ?: false
-                if (ok) candidate else null
+                val verdict = withTimeoutOrNull(PROBE_TIMEOUT_MS + 1_000L) {
+                    probeStreamVerdict(candidate.streamUrl, candidate.headers, contentType)
+                } ?: ProbeVerdict.INCONCLUSIVE
+                candidate to verdict
             }
-        }.awaitAll().filterNotNull()
+        }.awaitAll()
+
+        val verified = probed.filter { it.second == ProbeVerdict.VERIFIED }.map { it.first }
+        val inconclusive = probed.filter { it.second == ProbeVerdict.INCONCLUSIVE }.map { it.first }
+        // Verified playable streams go first; inconclusive streams (timeouts/picky CDNs) stay as
+        // fallback for ExoPlayer Auto-Failover; only confirmed DEAD links (404/5xx/HTML/tiny) are dropped.
+        verified + inconclusive + remaining
     }
 
-    /**
-     * Lightweight 2KB Range probe to reject 404/403/5xx dead links, HTML error/ad pages,
-     * invalid HLS playlists, and tiny video clips (< 2 MB for full movies).
-     */
     internal fun probeStreamUrl(
         url: String,
         headers: Map<String, String>,
         contentType: ContentType = ContentType.MOVIE,
-    ): Boolean {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Range", "bytes=0-2047")
-            .get()
+    ): Boolean = probeStreamVerdict(url, headers, contentType) != ProbeVerdict.DEAD
+
+    /**
+     * Lightweight 3-state probe:
+     * - DEAD: HTTP 404/410/5xx, HTML error/ad page, or tiny < 2MB movie file -> strictly dropped.
+     * - VERIFIED: HTTP 2xx with valid HLS (#EXTM3U) or video/binary stream -> sorted to top.
+     * - INCONCLUSIVE: timeout, 403/416/405 picky CDN quirk -> kept below verified links for ExoPlayer failover.
+     */
+    internal fun probeStreamVerdict(
+        url: String,
+        headers: Map<String, String>,
+        contentType: ContentType = ContentType.MOVIE,
+    ): ProbeVerdict {
+        val lowerUrl = url.lowercase()
+        val looksLikeHls = lowerUrl.contains(".m3u8") || lowerUrl.contains("/hls/")
+
+        val reqBuilder = Request.Builder().url(url).get()
+        // Never send Range on HLS playlists (.m3u8) — many CDNs return 416/403/400 on ranged m3u8 requests
+        if (!looksLikeHls) {
+            reqBuilder.header("Range", "bytes=0-2047")
+        }
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             reqBuilder.header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
@@ -245,11 +270,13 @@ class JsonScraperEngine @Inject constructor(
 
         return runCatching {
             probeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code !in 200..299) return@use false
+                when {
+                    resp.code == 404 || resp.code == 410 || resp.code in 500..599 -> return@use ProbeVerdict.DEAD
+                    resp.code !in 200..299 -> return@use ProbeVerdict.INCONCLUSIVE
+                }
 
                 val mime = resp.header("Content-Type")?.lowercase().orEmpty()
-                val lowerUrl = url.lowercase()
-                val isHls = lowerUrl.contains(".m3u8") || mime.contains("mpegurl") || mime.contains("x-mpegurl")
+                val isHls = looksLikeHls || mime.contains("mpegurl") || mime.contains("x-mpegurl")
 
                 val source = resp.body?.source()
                 val peekBytes = runCatching {
@@ -263,30 +290,34 @@ class JsonScraperEngine @Inject constructor(
                     }
                 }.getOrDefault("")
 
-                if (isHls) {
-                    return@use peekBytes.contains("#EXTM3U", ignoreCase = true)
-                }
-
                 // Reject HTML pages disguised as stream URLs
                 val trimmedStart = peekBytes.trimStart().lowercase()
                 if (mime.contains("text/html") ||
                     trimmedStart.startsWith("<!doctype html") ||
                     trimmedStart.startsWith("<html")
                 ) {
-                    return@use false
+                    return@use ProbeVerdict.DEAD
+                }
+
+                if (isHls) {
+                    return@use if (peekBytes.contains("#EXTM3U", ignoreCase = true)) {
+                        ProbeVerdict.VERIFIED
+                    } else {
+                        ProbeVerdict.INCONCLUSIVE
+                    }
                 }
 
                 // Reject tiny files (< 2 MB) for full movies when total size is known
                 if (contentType == ContentType.MOVIE) {
                     val totalSize = parseTotalBytes(resp.header("Content-Range"), resp.header("Content-Length"))
                     if (totalSize != null && totalSize in 1 until MIN_MOVIE_BYTES) {
-                        return@use false
+                        return@use ProbeVerdict.DEAD
                     }
                 }
 
-                true
+                ProbeVerdict.VERIFIED
             }
-        }.getOrDefault(false)
+        }.getOrDefault(ProbeVerdict.INCONCLUSIVE)
     }
 
     private fun parseTotalBytes(contentRange: String?, contentLength: String?): Long? {
@@ -368,8 +399,28 @@ class JsonScraperEngine @Inject constructor(
         season: Int?,
         episode: Int?,
     ): String {
+        val s = (season ?: 1).coerceAtLeast(1)
+        val e = (episode ?: 1).coerceAtLeast(1)
+        var effectiveTemplate = template
+        // Automatically adapt movie-only embed URL templates when resolving a TV Series episode
+        if (metadata.contentType == ContentType.SERIES_EPISODE &&
+            !effectiveTemplate.contains("{season}", ignoreCase = true) &&
+            !effectiveTemplate.contains("{episode}", ignoreCase = true)
+        ) {
+            effectiveTemplate = when {
+                effectiveTemplate.contains("/embed/movie/{imdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/embed/movie/{imdbId}", "/embed/tv/{imdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/movie/imdb/{imdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/movie/imdb/{imdbId}", "/tv/imdb/{imdbId}/{season}/{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/stream/movie/{imdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/stream/movie/{imdbId}", "/stream/series/{imdbId}:{season}:{episode}", ignoreCase = true)
+                effectiveTemplate.contains("/movie/{imdbId}", ignoreCase = true) ->
+                    effectiveTemplate.replace("/movie/{imdbId}", "/tv/{imdbId}/{season}/{episode}", ignoreCase = true)
+                else -> effectiveTemplate
+            }
+        }
         val encodedTitle = URLEncoder.encode(metadata.displayTitle, "UTF-8")
-        return template
+        return effectiveTemplate
             .replace("{baseUrl}", baseUrl.trimEnd('/'))
             .replace("{title}", metadata.displayTitle)
             .replace("{titleEncoded}", encodedTitle)
@@ -377,10 +428,10 @@ class JsonScraperEngine @Inject constructor(
             .replace("{imdbId}", metadata.imdbId.orEmpty())
             .replace("{tmdbId}", metadata.tmdbId.orEmpty())
             .replace("{tvmazeId}", metadata.tvmazeId.orEmpty())
-            .replace("{season}", (season ?: 1).toString())
-            .replace("{episode}", (episode ?: 1).toString())
-            .replace("{seasonPadded}", (season ?: 1).toString().padStart(2, '0'))
-            .replace("{episodePadded}", (episode ?: 1).toString().padStart(2, '0'))
+            .replace("{season}", s.toString())
+            .replace("{episode}", e.toString())
+            .replace("{seasonPadded}", s.toString().padStart(2, '0'))
+            .replace("{episodePadded}", e.toString().padStart(2, '0'))
     }
 
     internal suspend fun runSingleProvider(
@@ -557,17 +608,19 @@ class JsonScraperEngine @Inject constructor(
 
         val base = provider.baseUrl.trimEnd('/').removeSuffix("/manifest.json")
         val template = provider.search.urlTemplate.trim()
+        val isSeries = metadata.contentType == ContentType.SERIES_EPISODE
         val useCustomTemplate = template.isNotBlank() &&
             template.contains("/stream/", ignoreCase = true) &&
-            !template.contains("/catalog/", ignoreCase = true)
+            !template.contains("/catalog/", ignoreCase = true) &&
+            (!isSeries || template.contains("{season}", ignoreCase = true) || template.contains("/series/", ignoreCase = true))
 
         val url = if (useCustomTemplate) {
             renderTemplate(template, base, metadata, season, episode)
-        } else if (metadata.contentType == ContentType.MOVIE) {
+        } else if (!isSeries) {
             "$base/stream/movie/$imdbId.json"
         } else {
-            val s = season ?: 1
-            val e = episode ?: 1
+            val s = (season ?: 1).coerceAtLeast(1)
+            val e = (episode ?: 1).coerceAtLeast(1)
             "$base/stream/series/$imdbId:$s:$e.json"
         }
 
@@ -957,20 +1010,25 @@ class JsonScraperEngine @Inject constructor(
                 if (runProbe) {
                     val working = mutableListOf<StreamCandidate>()
                     rawResult.candidates.take(MAX_PROBES_PER_PROVIDER).forEachIndexed { idx, c ->
-                        val ok = probeStreamUrl(c.streamUrl, c.headers, metadata.contentType)
+                        val verdict = probeStreamVerdict(c.streamUrl, c.headers, metadata.contentType)
+                        val (st, label) = when (verdict) {
+                            ProbeVerdict.VERIFIED -> "OK" to "Playable ✓ "
+                            ProbeVerdict.INCONCLUSIVE -> "WARN" to "Unverified (kept for ExoPlayer) "
+                            ProbeVerdict.DEAD -> "FAIL" to "Dead/Rejected ✗ "
+                        }
                         steps.add(
                             ProviderTraceStep(
                                 "6. Probe #${idx + 1}",
-                                if (ok) "OK" else "WARN",
-                                (if (ok) "Playable ✓ " else "Rejected ✗ ") + c.streamUrl.take(85),
+                                st,
+                                label + c.streamUrl.take(85),
                             ),
                         )
-                        if (ok) working.add(c)
+                        if (verdict != ProbeVerdict.DEAD) working.add(c)
                     }
                     val finalRes = if (working.isNotEmpty()) {
                         ProviderResult.Success(provider.id, working)
                     } else {
-                        ProviderResult.Error(provider.id, "All extracted links failed playback probe")
+                        ProviderResult.Error(provider.id, "All extracted links are dead (404/HTML/broken)")
                     }
                     return@withContext ProviderDiagnosticReport(provider.id, steps, finalRes)
                 }
@@ -1297,7 +1355,7 @@ class JsonScraperEngine @Inject constructor(
     companion object {
         private const val PROVIDER_TIMEOUT_MS = 10_000L
         private const val SNIFFER_TIMEOUT_MS = 9_000L
-        private const val PROBE_TIMEOUT_MS = 3_000L
+        private const val PROBE_TIMEOUT_MS = 6_000L
         private const val MAX_CONCURRENT_PROVIDERS = 4
         private const val MAX_PROBES_PER_PROVIDER = 4
         private const val MIN_MOVIE_BYTES = 2_000_000L

@@ -13,6 +13,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.Abs
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -41,6 +42,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
@@ -107,11 +113,13 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 import coil3.ImageLoader
@@ -130,6 +138,8 @@ import com.globeiptv.core.designsystem.StreamingServiceLogo
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoverSortOption
+import com.globeiptv.core.model.DiscoverTypeFilter
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.model.SubtitleSizeOption
@@ -141,6 +151,7 @@ import kotlinx.coroutines.delay
 import com.globeiptv.core.updater.AppPlatform
 import com.globeiptv.core.updater.UpdateState
 import com.globeiptv.feature.catalog.DetailViewModel
+import com.globeiptv.feature.catalog.DiscoverViewModel
 import com.globeiptv.feature.catalog.FavoritesViewModel
 import com.globeiptv.feature.catalog.HomeTab
 import com.globeiptv.feature.catalog.HomeViewModel
@@ -219,7 +230,7 @@ private fun GlobeTvRoot(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
-    val showRail = currentRoute in setOf("home", "favorites", "search", "playlists", "settings", "adult")
+    val showRail = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "settings", "adult")
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var activeCastRequest by remember { mutableStateOf<CastPlayRequest?>(null) }
@@ -279,6 +290,11 @@ private fun GlobeTvRoot(
                         onOpenPlaylists = { navController.navigate("playlists") },
                     )
                 }
+                composable("discover") {
+                    TvDiscoverScreen(
+                        onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                    )
+                }
                 composable("favorites") {
                     TvFavoritesScreen(
                         onOpenEntry = { id -> navController.navigate("detail/$id") },
@@ -321,6 +337,7 @@ private fun GlobeTvRoot(
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
                         },
                         onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
+                        onOpenSettings = { navController.navigate("settings") },
                     )
                 }
                 composable(
@@ -339,6 +356,7 @@ private fun GlobeTvRoot(
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
                         },
                         onOpenDiscoveryDetail = { nextDiscId -> navController.navigate("discover_detail/${Uri.encode(nextDiscId)}") },
+                        onOpenSettings = { navController.navigate("settings") },
                     )
                 }
                 composable(
@@ -405,6 +423,7 @@ private fun TvNavRail(
         Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
     )
     val utilityIcons = listOf(
+        Triple("discover", "Discover", Icons.Default.Explore),
         Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
         Triple("search", stringResource(R.string.nav_search), Icons.Default.Search),
         Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
@@ -1047,6 +1066,179 @@ private fun TvSearchScreen(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
+private fun TvDiscoverScreen(
+    onOpenDiscoveryDetail: (String) -> Unit,
+    viewModel: DiscoverViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val genres = listOf(
+        "Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
+        "Drama", "Family", "Fantasy", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller",
+    )
+    val years = listOf(2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2015, 2010, 2000)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(GlobeMetrics.TvOverscanPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("Discover", fontSize = 26.sp, fontWeight = FontWeight.Black, color = GlobeColors.OnSurface)
+                Text("${state.items.size} titles loaded • Scroll down for more", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+            }
+            Button(onClick = viewModel::resetFilters) { Text("Reset Filters") }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(DiscoverTypeFilter.entries) { t ->
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(type = t) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.type == t) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                        contentColor = if (state.filter.type == t) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                        focusedContainerColor = GlobeColors.ElectricCyan,
+                        focusedContentColor = GlobeColors.OnPrimary,
+                    ),
+                ) { Text(t.label, fontSize = 12.sp) }
+            }
+            items(DiscoverSortOption.entries) { s ->
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(sort = s) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.sort == s) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh,
+                        contentColor = if (state.filter.sort == s) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                        focusedContainerColor = GlobeColors.ElectricCyan,
+                        focusedContentColor = GlobeColors.OnPrimary,
+                    ),
+                ) { Text("⇅ ${s.label}", fontSize = 12.sp) }
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(genre = null) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.genre == null) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
+                        contentColor = if (state.filter.genre == null) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                    ),
+                ) { Text("All Genres", fontSize = 11.sp) }
+            }
+            items(genres) { g ->
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(genre = if (it.genre == g) null else g) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.genre == g) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
+                        contentColor = if (state.filter.genre == g) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                    ),
+                ) { Text(g, fontSize = 11.sp) }
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(year = null) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.year == null) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
+                        contentColor = if (state.filter.year == null) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                    ),
+                ) { Text("All Years", fontSize = 11.sp) }
+            }
+            items(years) { y ->
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(year = if (it.year == y) null else y) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.year == y) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
+                        contentColor = if (state.filter.year == y) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                    ),
+                ) { Text(y.toString(), fontSize = 11.sp) }
+            }
+            items(StreamingService.entries) { svc ->
+                Button(
+                    onClick = { viewModel.updateFilter { it.copy(network = if (it.network == svc) null else svc) } },
+                    colors = ButtonDefaults.colors(
+                        containerColor = if (state.filter.network == svc) Color(0xFFE50914) else GlobeColors.SurfaceContainer,
+                        contentColor = Color.White,
+                    ),
+                ) { Text(svc.displayName, fontSize = 11.sp) }
+            }
+        }
+
+        if (state.isLoading && state.items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Loading Discover catalog...", color = GlobeColors.ElectricCyan, fontSize = 16.sp)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                gridItemsIndexed(state.items, key = { idx, item -> "${item.id}_$idx" }) { index, item ->
+                    if (index >= state.items.lastIndex - 10 && state.hasMore && !state.isLoadingMore) {
+                        LaunchedEffect(state.items.size) { viewModel.loadNextPage() }
+                    }
+                    Surface(
+                        onClick = { onOpenDiscoveryDetail(item.id) },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = GlobeColors.SurfaceContainer,
+                            focusedContainerColor = GlobeColors.SurfaceContainerHigh,
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(BorderStroke(2.dp, GlobeColors.ElectricCyan), shape = RoundedCornerShape(10.dp)),
+                        ),
+                    ) {
+                        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AsyncImage(
+                                model = item.posterUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(GlobeColors.SurfaceContainerHigh),
+                            )
+                            Text(
+                                text = item.title,
+                                color = GlobeColors.OnSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOfNotNull(item.year?.toString(), item.rating?.let { "★ %.1f".format(it) }).joinToString(" • "),
+                                color = GlobeColors.OnSurfaceVariant,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (state.isLoadingMore) {
+                    item(span = { GridItemSpan(5) }) {
+                        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+                            Text("Loading more titles...", color = GlobeColors.ElectricCyan, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
 private fun TvDetailScreen(
     entryId: Long?,
     discoveryId: String?,
@@ -1054,6 +1246,7 @@ private fun TvDetailScreen(
     onPlayDirectUrl: (String, String) -> Unit,
     onPlayTrailer: (String?, String) -> Unit,
     onOpenDiscoveryDetail: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(entryId, discoveryId) {
@@ -1066,18 +1259,45 @@ private fun TvDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
-    var pendingAutoPlay by remember(entryId, discoveryId) { mutableStateOf(false) }
+    val backdropUrl = state.metadata?.backdropUrl ?: posterUrl
+    var showSourcesScreen by remember(entryId, discoveryId) { mutableStateOf(false) }
 
-    LaunchedEffect(state.streamCandidates, state.isResolvingScrapers, state.isLoadingMetadata, pendingAutoPlay) {
-        if (!pendingAutoPlay) return@LaunchedEffect
-        val first = state.streamCandidates.firstOrNull()
-        if (first != null) {
-            pendingAutoPlay = false
-            StreamFailoverQueue.prepare(state.streamCandidates, 0)
-            onPlayDirectUrl(title, first.streamUrl)
-        } else if (!state.isResolvingScrapers && !state.isLoadingMetadata) {
-            pendingAutoPlay = false
-        }
+    BackHandler(enabled = showSourcesScreen) {
+        showSourcesScreen = false
+    }
+
+    if (showSourcesScreen) {
+        TvSourcesScreen(
+            title = title,
+            backdropUrl = backdropUrl,
+            isSeries = state.discoveryItem?.contentType == ContentType.SERIES_EPISODE ||
+                state.metadata?.contentType == ContentType.SERIES_EPISODE,
+            selectedSeason = state.selectedSeason,
+            selectedEpisode = state.selectedEpisode,
+            isLoading = state.isResolvingScrapers,
+            candidates = state.streamCandidates,
+            statusNotes = state.providerStatusNotes,
+            onBack = { showSourcesScreen = false },
+            onRefresh = { viewModel.resolveScraperSources(clearExistingScrapers = true) },
+            onOpenSettings = {
+                showSourcesScreen = false
+                onOpenSettings()
+            },
+            onSelectCandidate = { index, candidate ->
+                if (candidate.isDirectM3u && state.entry != null) {
+                    onPlayEntry(state.entry!!.id)
+                } else {
+                    StreamFailoverQueue.prepare(state.streamCandidates, index)
+                    val playTitle = if (state.discoveryItem?.contentType == ContentType.SERIES_EPISODE) {
+                        "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
+                    } else {
+                        title
+                    }
+                    onPlayDirectUrl(playTitle, candidate.streamUrl)
+                }
+            },
+        )
+        return
     }
 
     fun openTrailer() {
@@ -1172,45 +1392,24 @@ private fun TvDetailScreen(
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val entry = state.entry
-                        val firstStream = state.streamCandidates.firstOrNull()
-                        val isLoadingStreams = state.isResolvingScrapers || state.isLoadingMetadata
                         item {
                             Button(
                                 onClick = {
                                     if (entry != null) {
                                         onPlayEntry(entry.id)
-                                    } else if (firstStream != null) {
-                                        StreamFailoverQueue.prepare(state.streamCandidates, 0)
-                                        onPlayDirectUrl(title, firstStream.streamUrl)
-                                    } else if (isLoadingStreams) {
-                                        pendingAutoPlay = true
                                     } else {
-                                        pendingAutoPlay = true
+                                        showSourcesScreen = true
                                         viewModel.resolveScraperSources(clearExistingScrapers = true)
                                     }
                                 },
                                 colors = ButtonDefaults.colors(
-                                    containerColor = if (entry != null || firstStream != null || isLoadingStreams) {
-                                        GlobeColors.ElectricCyan
-                                    } else {
-                                        GlobeColors.SurfaceContainerHigh
-                                    },
-                                    contentColor = if (entry != null || firstStream != null || isLoadingStreams) {
-                                        GlobeColors.OnPrimary
-                                    } else {
-                                        GlobeColors.OnSurface
-                                    },
+                                    containerColor = GlobeColors.ElectricCyan,
+                                    contentColor = GlobeColors.OnPrimary,
                                     focusedContainerColor = GlobeColors.ElectricCyan,
                                     focusedContentColor = GlobeColors.OnPrimary,
                                 ),
                             ) {
-                                val label = when {
-                                    entry != null || firstStream != null -> "▶ Play Now"
-                                    isLoadingStreams && pendingAutoPlay -> "⏳ Starting..."
-                                    isLoadingStreams -> "⏳ Play Now"
-                                    else -> "↻ Retry Play"
-                                }
-                                Text(label, fontWeight = FontWeight.Bold)
+                                Text("▶ Play Now", fontWeight = FontWeight.Bold)
                             }
                         }
                         item {
@@ -1281,24 +1480,129 @@ private fun TvDetailScreen(
                 )
             }
         }
-        if (state.providerStatusNotes.isNotEmpty()) {
-            items(state.providerStatusNotes) { note ->
-                Text(note, color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-            }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvSourcesScreen(
+    title: String,
+    backdropUrl: String?,
+    isSeries: Boolean,
+    selectedSeason: Int,
+    selectedEpisode: Int,
+    isLoading: Boolean,
+    candidates: List<com.globeiptv.core.model.StreamCandidate>,
+    statusNotes: List<String>,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSelectCandidate: (Int, com.globeiptv.core.model.StreamCandidate) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0C10)),
+    ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
-        itemsIndexed(state.streamCandidates) { index, candidate ->
-            Button(
-                onClick = {
-                    if (candidate.isDirectM3u && state.entry != null) {
-                        onPlayEntry(state.entry!!.id)
-                    } else {
-                        StreamFailoverQueue.prepare(state.streamCandidates, index)
-                        onPlayDirectUrl(title, candidate.streamUrl)
-                    }
-                },
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xCC090B0E), Color(0xF5090B0E)))),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(GlobeMetrics.TvOverscanPadding),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("[${candidate.qualityLabel}]  ${candidate.sourceName}  —  ${candidate.streamUrl}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onBack) { Text("← Back") }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.5.dp, GlobeColors.ElectricCyan, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(candidates.size.toString(), color = GlobeColors.ElectricCyan, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column {
+                        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        if (isSeries) {
+                            Text("Season $selectedSeason • Episode $selectedEpisode", color = GlobeColors.ElectricCyan, fontSize = 13.sp)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onRefresh) { Text("↻ Refresh") }
+                    Button(onClick = onOpenSettings) { Text("⚙ Providers") }
+                }
+            }
+
+            if (isLoading) {
+                Text("Searching sources...", color = GlobeColors.ElectricCyan, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(candidates) { index, candidate ->
+                    Surface(
+                        onClick = { onSelectCandidate(index, candidate) },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color(0xCC181B22),
+                            focusedContainerColor = GlobeColors.SurfaceContainerHigh,
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(BorderStroke(2.dp, GlobeColors.ElectricCyan), shape = RoundedCornerShape(12.dp)),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "${candidate.qualityLabel} • ${candidate.sourceName}",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (candidate.isDirectM3u) "M3U Direct" else "Direct Stream",
+                                color = GlobeColors.ElectricCyan,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                if (!isLoading && candidates.isEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("No playable sources found", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            statusNotes.take(5).forEach { note ->
+                                Text(note, color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

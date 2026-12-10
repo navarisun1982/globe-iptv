@@ -1,6 +1,9 @@
 package com.globeiptv.core.metadata
 
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoverFilterState
+import com.globeiptv.core.model.DiscoverSortOption
+import com.globeiptv.core.model.DiscoverTypeFilter
 import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
@@ -38,6 +41,120 @@ class FreeDiscoveryClient @Inject constructor(
     var itunesBaseUrl: String = "https://itunes.apple.com"
     var cinemetaBaseUrl: String = "https://v3-cinemeta.strem.io"
     private val json = Json { ignoreUnknownKeys = true }
+
+    /**
+     * Infinite-scroll Discover catalog supporting Type (All/Movies/Series), Genre, Year,
+     * Streaming Network (Netflix, Disney+, Prime, Apple TV+, Max, Hulu, Paramount+),
+     * and Sort (Popularity, Release Date, Top Rated) using keyless Cinemeta + TVmaze pagination.
+     */
+    suspend fun fetchDiscoverPage(
+        filter: DiscoverFilterState,
+        page: Int,
+    ): List<DiscoveryItem> = coroutineScope {
+        val safePage = page.coerceAtLeast(0)
+
+        // 1. Network filter (Streaming Service): page 0 uses flagship + web schedule; page 1+ paginates TVmaze shows
+        val selectedNetwork = filter.network
+        if (selectedNetwork != null) {
+            val rawNetworkItems = if (safePage == 0) {
+                fetchByService(selectedNetwork)
+            } else {
+                val tvMazePage = safePage - 1
+                val body = withContext(Dispatchers.IO) { getString("$tvMazeBaseUrl/shows?page=$tvMazePage") }
+                    ?: return@coroutineScope emptyList()
+                parseTvMazeShowsArray(body, DiscoveryCategory.TV_SERIES) { showObj ->
+                    val webChannel = showObj["webChannel"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                    val network = showObj["network"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty().lowercase()
+                    selectedNetwork.matchKeywords.any { kw -> webChannel.contains(kw) || network.contains(kw) }
+                }
+            }
+            return@coroutineScope applyLocalFiltersAndSort(rawNetworkItems, filter)
+        }
+
+        val skip = safePage * 40
+        val catalogId = when {
+            filter.year != null && filter.genre == null -> "year"
+            filter.sort == DiscoverSortOption.TOP_RATED -> "imdbRating"
+            else -> "top"
+        }
+
+        fun buildCinemetaUrl(typeSlug: String): String {
+            val extraParts = mutableListOf<String>()
+            when {
+                filter.year != null && filter.genre == null -> extraParts.add("genre=${filter.year}")
+                filter.genre != null -> extraParts.add("genre=${URLEncoder.encode(filter.genre, "UTF-8").replace("+", "%20")}")
+            }
+            if (skip > 0) extraParts.add("skip=$skip")
+            return if (extraParts.isEmpty()) {
+                "$cinemetaBaseUrl/catalog/$typeSlug/$catalogId.json"
+            } else {
+                "$cinemetaBaseUrl/catalog/$typeSlug/$catalogId/${extraParts.joinToString("&")}.json"
+            }
+        }
+
+        val moviesDef = if (filter.type == DiscoverTypeFilter.ALL || filter.type == DiscoverTypeFilter.MOVIES) {
+            async<List<DiscoveryItem>>(Dispatchers.IO) {
+                val body = getString(buildCinemetaUrl("movie")) ?: return@async emptyList()
+                parseCinemetaCatalog(body, ContentType.MOVIE, DiscoveryCategory.MOVIES)
+            }
+        } else {
+            null
+        }
+
+        val seriesDef = if (filter.type == DiscoverTypeFilter.ALL || filter.type == DiscoverTypeFilter.SERIES) {
+            async<List<DiscoveryItem>>(Dispatchers.IO) {
+                val body = getString(buildCinemetaUrl("series")) ?: return@async emptyList()
+                parseCinemetaCatalog(body, ContentType.SERIES_EPISODE, DiscoveryCategory.TV_SERIES)
+            }
+        } else {
+            null
+        }
+
+        val movies = moviesDef?.await().orEmpty()
+        val series = seriesDef?.await().orEmpty()
+
+        val combined = if (filter.type == DiscoverTypeFilter.ALL) {
+            buildList {
+                val max = maxOf(movies.size, series.size)
+                for (i in 0 until max) {
+                    if (i < movies.size) add(movies[i])
+                    if (i < series.size) add(series[i])
+                }
+            }
+        } else {
+            movies + series
+        }
+
+        applyLocalFiltersAndSort(combined, filter)
+    }
+
+    private fun applyLocalFiltersAndSort(
+        items: List<DiscoveryItem>,
+        filter: DiscoverFilterState,
+    ): List<DiscoveryItem> {
+        val filtered = items.asSequence()
+            .filter { item ->
+                when (filter.type) {
+                    DiscoverTypeFilter.ALL -> true
+                    DiscoverTypeFilter.MOVIES -> item.contentType == ContentType.MOVIE
+                    DiscoverTypeFilter.SERIES -> item.contentType == ContentType.SERIES_EPISODE
+                }
+            }
+            .filter { item ->
+                filter.genre == null || item.genres.any { it.equals(filter.genre, ignoreCase = true) }
+            }
+            .filter { item ->
+                filter.year == null || item.year == filter.year
+            }
+            .distinctBy { it.imdbId ?: it.id }
+            .toList()
+
+        return when (filter.sort) {
+            DiscoverSortOption.POPULARITY -> filtered
+            DiscoverSortOption.RELEASE_DATE -> filtered.sortedByDescending { it.year ?: 0 }
+            DiscoverSortOption.TOP_RATED -> filtered.sortedByDescending { it.rating ?: 0.0 }
+        }
+    }
 
     suspend fun fetchCategory(category: DiscoveryCategory): List<DiscoveryItem> = when (category) {
         DiscoveryCategory.MOVIES -> fetchMovies()
@@ -436,6 +553,12 @@ class DiscoveryCatalogRepository @Inject constructor(
     private val cache = ConcurrentHashMap<DiscoveryCategory, List<DiscoveryItem>>()
     private val serviceCache = ConcurrentHashMap<StreamingService, List<DiscoveryItem>>()
     private val itemsById = ConcurrentHashMap<String, DiscoveryItem>()
+
+    suspend fun getDiscoverPage(filter: DiscoverFilterState, page: Int): List<DiscoveryItem> {
+        val fetched = client.fetchDiscoverPage(filter, page)
+        fetched.forEach { itemsById[it.id] = it }
+        return fetched
+    }
 
     suspend fun getCategory(category: DiscoveryCategory, forceRefresh: Boolean = false): List<DiscoveryItem> {
         if (!forceRefresh) {

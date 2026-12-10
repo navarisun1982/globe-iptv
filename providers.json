@@ -36,7 +36,7 @@
         "Accept": "application/json"
       },
       "search": {
-        "urlTemplate": "https://addon.notorrent2.workers.dev/stream/movie/{imdbId}.json"
+        "urlTemplate": ""
       },
       "extract": {
         "mode": "stremio_addon",

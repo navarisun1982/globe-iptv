@@ -149,6 +149,28 @@ enum class StreamingService(val displayName: String, val matchKeywords: List<Str
 }
 
 @Serializable
+enum class DiscoverTypeFilter(val label: String) {
+    ALL("All"),
+    MOVIES("Movies"),
+    SERIES("TV Series"),
+}
+
+@Serializable
+enum class DiscoverSortOption(val label: String) {
+    POPULARITY("Popularity"),
+    RELEASE_DATE("Release Date"),
+    TOP_RATED("Top Rated"),
+}
+
+data class DiscoverFilterState(
+    val type: DiscoverTypeFilter = DiscoverTypeFilter.ALL,
+    val genre: String? = null,
+    val year: Int? = null,
+    val network: StreamingService? = null,
+    val sort: DiscoverSortOption = DiscoverSortOption.POPULARITY,
+)
+
+@Serializable
 enum class DefaultPlayerOption(val label: String) {
     INTERNAL_EXOPLAYER("Internal ExoPlayer"),
     EXTERNAL_PLAYER("External Player (VLC / MX)"),

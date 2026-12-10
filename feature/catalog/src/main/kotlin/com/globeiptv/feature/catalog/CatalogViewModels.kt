@@ -20,6 +20,9 @@ import com.globeiptv.core.database.WatchedItemEntity
 import com.globeiptv.core.metadata.DiscoveryCatalogRepository
 import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.DiscoverFilterState
+import com.globeiptv.core.model.DiscoverSortOption
+import com.globeiptv.core.model.DiscoverTypeFilter
 import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
@@ -329,6 +332,97 @@ class SearchViewModel @Inject constructor(
     }
 }
 
+data class DiscoverUiState(
+    val filter: DiscoverFilterState = DiscoverFilterState(),
+    val items: List<DiscoveryItem> = emptyList(),
+    val currentPage: Int = 0,
+    val isLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = true,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class DiscoverViewModel @Inject constructor(
+    private val discoveryRepository: DiscoveryCatalogRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DiscoverUiState())
+    val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
+
+    private var loadJob: Job? = null
+
+    init {
+        loadFirstPage()
+    }
+
+    fun updateFilter(transform: (DiscoverFilterState) -> DiscoverFilterState) {
+        val next = transform(_uiState.value.filter)
+        if (next == _uiState.value.filter) return
+        _uiState.value = _uiState.value.copy(
+            filter = next,
+            items = emptyList(),
+            currentPage = 0,
+            hasMore = true,
+            error = null,
+        )
+        loadFirstPage()
+    }
+
+    fun resetFilters() {
+        updateFilter { DiscoverFilterState() }
+    }
+
+    fun loadFirstPage() {
+        loadJob?.cancel()
+        val filter = _uiState.value.filter
+        loadJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, isLoadingMore = false, error = null)
+            runCatching { discoveryRepository.getDiscoverPage(filter, page = 0) }
+                .onSuccess { pageItems ->
+                    _uiState.value = _uiState.value.copy(
+                        items = pageItems,
+                        currentPage = 0,
+                        isLoading = false,
+                        hasMore = pageItems.isNotEmpty(),
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = err.message ?: "Unable to load Discover catalog",
+                    )
+                }
+        }
+    }
+
+    fun loadNextPage() {
+        val cur = _uiState.value
+        if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
+        val nextPage = cur.currentPage + 1
+        val filter = cur.filter
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingMore = true)
+            runCatching { discoveryRepository.getDiscoverPage(filter, page = nextPage) }
+                .onSuccess { newItems ->
+                    val latest = _uiState.value
+                    if (latest.filter != filter) return@onSuccess
+                    val existingIds = latest.items.map { it.imdbId ?: it.id }.toSet()
+                    val fresh = newItems.filterNot { (it.imdbId ?: it.id) in existingIds }
+                    _uiState.value = latest.copy(
+                        items = latest.items + fresh,
+                        currentPage = nextPage,
+                        isLoadingMore = false,
+                        hasMore = newItems.isNotEmpty(),
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(isLoadingMore = false)
+                }
+        }
+    }
+}
+
 data class DetailUiState(
     val entry: MediaEntryEntity? = null,
     val discoveryItem: DiscoveryItem? = null,
@@ -475,11 +569,8 @@ class DetailViewModel @Inject constructor(
                 isFavorite = isFav,
                 isWatched = isWatched,
                 isLoadingMetadata = true,
-                isResolvingScrapers = true,
+                isResolvingScrapers = false,
             )
-
-            // Start resolving streams IMMEDIATELY in parallel instead of waiting for Wikipedia/Similar Items
-            resolveScraperSources(clearExistingScrapers = true)
 
             // Enrich with IMDb/Cinemeta (IMDb rating, cast, director, writer, runtime, trailer, awards) + Arabic Wikipedia
             val enriched = metadataRepository.resolveMetadata(
@@ -514,8 +605,6 @@ class DetailViewModel @Inject constructor(
                 initialMeta
             }
 
-            val imdbIdNewlyDiscovered = initialMeta.imdbId.isNullOrBlank() && !merged.imdbId.isNullOrBlank()
-
             val franchise = metadataRepository.findFranchiseRelated(
                 title = merged.displayTitle,
                 currentImdbId = merged.imdbId,
@@ -537,10 +626,6 @@ class DetailViewModel @Inject constructor(
                 similarItems = similar,
                 isLoadingMetadata = false,
             )
-            // If IMDb ID was not known initially, re-run scrapers so IMDb-based Stremio addons can match now
-            if (imdbIdNewlyDiscovered) {
-                resolveScraperSources(clearExistingScrapers = false)
-            }
         }
     }
 
@@ -623,12 +708,10 @@ class DetailViewModel @Inject constructor(
 
     fun selectSeason(season: Int) {
         _uiState.value = _uiState.value.copy(selectedSeason = season.coerceAtLeast(1))
-        resolveScraperSources(clearExistingScrapers = true)
     }
 
     fun selectEpisode(episode: Int) {
         _uiState.value = _uiState.value.copy(selectedEpisode = episode.coerceAtLeast(1))
-        resolveScraperSources(clearExistingScrapers = true)
     }
 
     fun resolveScraperSources(
