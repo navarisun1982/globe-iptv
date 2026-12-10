@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-10T23:35:00Z",
+  "updatedAtUtc": "2026-12-11T00:12:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -401,7 +401,7 @@
       "id": "fussshaaar_arabic_movies",
       "name": "Fussshaaar Arabic Movies (عربي)",
       "enabled": true,
-      "priority": 11,
+      "priority": 13,
       "supports": [
         "movie"
       ],
@@ -430,7 +430,7 @@
       "id": "fussshaaar_arabic_series",
       "name": "Fussshaaar Arabic Series (مسلسلات عربي)",
       "enabled": true,
-      "priority": 12,
+      "priority": 14,
       "supports": [
         "series"
       ],
@@ -459,7 +459,7 @@
       "id": "myseed_tv_arabic",
       "name": "MySeed.tv Arabic (عربي)",
       "enabled": true,
-      "priority": 10,
+      "priority": 12,
       "supports": [
         "movie",
         "series"
@@ -489,7 +489,7 @@
       "id": "tuktukcinemas_arabic",
       "name": "TukTukCinemas (توك توك سينما)",
       "enabled": true,
-      "priority": 13,
+      "priority": 15,
       "supports": [
         "movie",
         "series"
@@ -518,8 +518,8 @@
     {
       "id": "akwam_arabic",
       "name": "Akwam (أكوام عربي)",
-      "enabled": true,
-      "priority": 14,
+      "enabled": false,
+      "priority": 17,
       "supports": [
         "movie",
         "series"
@@ -532,6 +532,96 @@
       "search": {
         "urlTemplate": "{baseUrl}/search?q={titleEncoded}",
         "resultSelector": "a[href*='/movie/'], a[href*='/series/'], a[href*='/episode/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "wemycima_cam_arabic",
+      "name": "WeMyCima (وي ماي سيما)",
+      "enabled": true,
+      "priority": 9,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://wemycima.cam",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "cimalight1_pics_arabic",
+      "name": "CimaLight1 (سيما لايت)",
+      "enabled": true,
+      "priority": 10,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://www.cimalight1.pics",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "ahwaktv_net_arabic",
+      "name": "AhwakTV (أهواك تي في)",
+      "enabled": true,
+      "priority": 11,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://wyn.ahwaktv.net",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
         "hrefAttr": "href"
       },
       "extract": {
