@@ -71,6 +71,7 @@ class AppSettingsRepository @Inject constructor(
             subtitleColor = subColor,
             subtitleEncoding = prefs.getString(KEY_SUB_ENC, "UTF-8").orEmpty(),
             signedInUserName = prefs.getString(KEY_SIGNED_IN_USER, "").orEmpty(),
+            isAdminSignedIn = prefs.getBoolean(KEY_IS_ADMIN, false),
             optionalTmdbApiKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             optionalOmdbApiKey = prefs.getString(KEY_OMDB_KEY, "").orEmpty(),
             updateManifestUrl = prefs.getString(KEY_UPDATE_URL, "").orEmpty(),
@@ -99,6 +100,7 @@ class AppSettingsRepository @Inject constructor(
             .putString(KEY_SUB_COLOR, updated.subtitleColor.name)
             .putString(KEY_SUB_ENC, updated.subtitleEncoding)
             .putString(KEY_SIGNED_IN_USER, updated.signedInUserName)
+            .putBoolean(KEY_IS_ADMIN, updated.isAdminSignedIn)
             .putString(KEY_TMDB_KEY, updated.optionalTmdbApiKey)
             .putString(KEY_OMDB_KEY, updated.optionalOmdbApiKey)
             .putString(KEY_UPDATE_URL, updated.updateManifestUrl)
@@ -129,9 +131,33 @@ class AppSettingsRepository @Inject constructor(
         private const val KEY_SUB_COLOR = "sub_color"
         private const val KEY_SUB_ENC = "sub_enc"
         private const val KEY_SIGNED_IN_USER = "signed_in_user"
+        private const val KEY_IS_ADMIN = "is_admin_signed_in"
+        private const val KEY_ADMIN_PASS_HASH = "admin_pass_hash"
         private const val KEY_TMDB_KEY = "tmdb_api_key"
         private const val KEY_OMDB_KEY = "omdb_api_key"
         private const val KEY_UPDATE_URL = "update_manifest_url"
+        private const val DEFAULT_ADMIN_USERNAME = "admin"
+        private const val DEFAULT_ADMIN_PASSWORD = "GlobeAdmin@2026"
+    }
+
+    fun verifyAdminCredentials(username: String, password: String): Boolean {
+        if (!username.trim().equals(DEFAULT_ADMIN_USERNAME, ignoreCase = true)) return false
+        val savedHash = prefs.getString(KEY_ADMIN_PASS_HASH, null)
+        return if (savedHash.isNullOrBlank()) {
+            password == DEFAULT_ADMIN_PASSWORD
+        } else {
+            sha256(password) == savedHash
+        }
+    }
+
+    fun changeAdminPassword(newPassword: String) {
+        if (newPassword.length < 4) return
+        prefs.edit().putString(KEY_ADMIN_PASS_HASH, sha256(newPassword)).apply()
+    }
+
+    private fun sha256(input: String): String {
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -278,12 +304,36 @@ class SettingsViewModel @Inject constructor(
     fun signIn(userName: String) {
         val cleaned = userName.trim()
         if (cleaned.isBlank()) return
-        settingsRepository.update { it.copy(signedInUserName = cleaned) }
+        settingsRepository.update { it.copy(signedInUserName = cleaned, isAdminSignedIn = false) }
+        _providerLab.value = _providerLab.value.copy(isOpen = false)
         _statusMessage.value = "Signed in as $cleaned"
     }
 
+    fun signInAsAdmin(username: String, password: String): Boolean {
+        val ok = settingsRepository.verifyAdminCredentials(username, password)
+        if (!ok) {
+            _statusMessage.value = "Invalid Admin username or password"
+            return false
+        }
+        settingsRepository.update { it.copy(signedInUserName = "Admin", isAdminSignedIn = true) }
+        _statusMessage.value = "✓ Signed in as Admin — Provider Lab unlocked"
+        return true
+    }
+
+    fun changeAdminPassword(newPassword: String): Boolean {
+        if (!settings.value.isAdminSignedIn) return false
+        if (newPassword.length < 4) {
+            _statusMessage.value = "Password must be at least 4 characters"
+            return false
+        }
+        settingsRepository.changeAdminPassword(newPassword)
+        _statusMessage.value = "✓ Admin password updated"
+        return true
+    }
+
     fun signOut() {
-        settingsRepository.update { it.copy(signedInUserName = "") }
+        settingsRepository.update { it.copy(signedInUserName = "", isAdminSignedIn = false) }
+        _providerLab.value = _providerLab.value.copy(isOpen = false)
         _statusMessage.value = "Signed out"
     }
 
@@ -618,5 +668,15 @@ class SettingsViewModel @Inject constructor(
             currentList
         }
         return scraperRepository.formatProvidersFileJson(merged)
+    }
+
+    fun buildSelectedProvidersFileJson(selectedIds: Set<String>): String {
+        val currentList = scraperProviders.value
+        val selected = if (selectedIds.isEmpty()) {
+            currentList
+        } else {
+            currentList.filter { it.id in selectedIds }
+        }.sortedBy { it.priority }
+        return scraperRepository.formatProvidersFileJson(selected)
     }
 }

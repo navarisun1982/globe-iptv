@@ -1,6 +1,7 @@
 package com.globeiptv.tv
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -8,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.globeiptv.core.player.StreamFailoverQueue
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -55,6 +57,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
@@ -312,6 +316,9 @@ private fun GlobeTvRoot(
                 composable("playlists") {
                     TvPlaylistsAndQrScreen()
                 }
+                composable("account") {
+                    TvAccountScreen()
+                }
                 composable("settings") {
                     TvSettingsScreen(
                         updateViewModel = updateViewModel,
@@ -430,6 +437,7 @@ private fun TvNavRail(
         Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
         Triple("search", stringResource(R.string.nav_search), Icons.Default.Search),
         Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
+        Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
         Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
         Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
     )
@@ -1719,6 +1727,16 @@ private fun TvTrailerScreen(
     onClose: () -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    var embedError by remember(youtubeId) { mutableStateOf<String?>(null) }
+    val openExternalYoutube = {
+        if (youtubeId.isNotBlank()) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$youtubeId"))
+                context.startActivity(intent)
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(
@@ -1735,16 +1753,31 @@ private fun TvTrailerScreen(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Button(
-                onClick = onClose,
-                colors = ButtonDefaults.colors(
-                    containerColor = GlobeColors.ElectricCyan,
-                    contentColor = GlobeColors.OnPrimary,
-                    focusedContainerColor = GlobeColors.ElectricCyan,
-                    focusedContentColor = GlobeColors.OnPrimary,
-                ),
-            ) {
-                Text("Close Trailer", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (youtubeId.isNotBlank()) {
+                    Button(
+                        onClick = openExternalYoutube,
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.SurfaceContainerHigh,
+                            contentColor = GlobeColors.ElectricCyan,
+                            focusedContainerColor = GlobeColors.ElectricCyan,
+                            focusedContentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        Text("Open in YouTube", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Button(
+                    onClick = onClose,
+                    colors = ButtonDefaults.colors(
+                        containerColor = GlobeColors.ElectricCyan,
+                        contentColor = GlobeColors.OnPrimary,
+                        focusedContainerColor = GlobeColors.ElectricCyan,
+                        focusedContentColor = GlobeColors.OnPrimary,
+                    ),
+                ) {
+                    Text("Close Trailer", fontWeight = FontWeight.Bold)
+                }
             }
         }
         Box(
@@ -1755,6 +1788,35 @@ private fun TvTrailerScreen(
         ) {
             if (youtubeId.isBlank()) {
                 Text("No trailer available for this title yet.", color = GlobeColors.OnSurfaceVariant, fontSize = 18.sp)
+            } else if (embedError != null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(32.dp),
+                ) {
+                    Text(
+                        text = "YouTube blocked in-app playback ($embedError)",
+                        color = GlobeColors.OnSurface,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Press below to open this trailer in the YouTube app.",
+                        color = GlobeColors.OnSurfaceVariant,
+                        fontSize = 15.sp,
+                    )
+                    Button(
+                        onClick = openExternalYoutube,
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                            focusedContainerColor = GlobeColors.ElectricCyan,
+                            focusedContentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        Text("Open in YouTube", fontWeight = FontWeight.Bold)
+                    }
+                }
             } else {
                 var playerViewRef by remember { mutableStateOf<YouTubePlayerView?>(null) }
                 DisposableEffect(lifecycleOwner) {
@@ -1780,11 +1842,20 @@ private fun TvTrailerScreen(
                                 .controls(1)
                                 .rel(0)
                                 .ivLoadPolicy(3)
+                                .autoplay(1)
+                                .origin("https://www.youtube.com")
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {
                                     override fun onReady(youTubePlayer: YouTubePlayer) {
                                         youTubePlayer.loadVideo(youtubeId, 0f)
+                                    }
+
+                                    override fun onError(
+                                        youTubePlayer: YouTubePlayer,
+                                        error: PlayerConstants.PlayerError,
+                                    ) {
+                                        embedError = error.name
                                     }
                                 },
                                 options,
@@ -2241,6 +2312,253 @@ private fun TvFavoritePosterCard(
             Column(Modifier.padding(10.dp)) {
                 Text(fav.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = GlobeColors.OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 fav.year?.let { Text(it.toString(), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvAccountScreen(
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
+    val status by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    var userNameInput by remember(settings.signedInUserName) {
+        mutableStateOf(if (settings.isAdminSignedIn) "" else settings.signedInUserName)
+    }
+    var adminUserInput by remember { mutableStateOf("admin") }
+    var adminPassInput by remember { mutableStateOf("") }
+    var adminError by remember { mutableStateOf<String?>(null) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var selectedIds by remember(providers) { mutableStateOf(providers.map { it.id }.toSet()) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = GlobeMetrics.TvOverscanPadding,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Text(
+                text = stringResource(R.string.nav_account),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                color = GlobeColors.OnSurface,
+            )
+            status?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, color = GlobeColors.ElectricCyan, fontSize = 14.sp)
+            }
+        }
+
+        // Personal / Active Account Card
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlobeColors.SurfaceContainer)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (settings.signedInUserName.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(
+                                imageVector = if (settings.isAdminSignedIn) Icons.Default.AdminPanelSettings else Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                modifier = Modifier.size(36.dp),
+                            )
+                            Column {
+                                Text(settings.signedInUserName, color = GlobeColors.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (settings.isAdminSignedIn) "Admin Account • Provider Lab Unlocked" else "Personal Account",
+                                    color = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                        Button(onClick = viewModel::signOut) {
+                            Text("Sign Out", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text("Personal Account", color = GlobeColors.OnSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlobeColors.SurfaceContainerLow)
+                            .border(1.dp, GlobeColors.OutlineVariant, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        if (userNameInput.isEmpty()) {
+                            Text("Enter your name or email...", color = GlobeColors.OnSurfaceVariant, fontSize = 14.sp)
+                        }
+                        BasicTextField(
+                            value = userNameInput,
+                            onValueChange = { userNameInput = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = GlobeColors.OnSurface, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Button(
+                        onClick = { viewModel.signIn(userNameInput) },
+                        colors = ButtonDefaults.colors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                    ) {
+                        Text("Sign In (Personal)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Admin Sign-In Card
+        if (!settings.isAdminSignedIn) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlobeColors.SurfaceContainer)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Admin Account (Provider Lab & Export)", color = Color(0xFFF5C518), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlobeColors.SurfaceContainerLow)
+                            .border(1.dp, GlobeColors.OutlineVariant, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        BasicTextField(
+                            value = adminUserInput,
+                            onValueChange = { adminUserInput = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = GlobeColors.OnSurface, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlobeColors.SurfaceContainerLow)
+                            .border(1.dp, GlobeColors.OutlineVariant, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        if (adminPassInput.isEmpty()) {
+                            Text("Admin Password...", color = GlobeColors.OnSurfaceVariant, fontSize = 14.sp)
+                        }
+                        BasicTextField(
+                            value = adminPassInput,
+                            onValueChange = { adminPassInput = it },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            textStyle = androidx.compose.ui.text.TextStyle(color = GlobeColors.OnSurface, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    adminError?.let { Text(it, color = GlobeColors.Error, fontSize = 13.sp) }
+                    Button(
+                        onClick = {
+                            if (viewModel.signInAsAdmin(adminUserInput, adminPassInput)) {
+                                adminPassInput = ""
+                                adminError = null
+                            } else {
+                                adminError = "Invalid Admin username or password"
+                            }
+                        },
+                        colors = ButtonDefaults.colors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
+                    ) {
+                        Text("Unlock Admin Account", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Admin-Only Provider Selection & JSON Export
+        if (settings.isAdminSignedIn) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlobeColors.SurfaceContainer)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val allSelected = providers.isNotEmpty() && selectedIds.size == providers.size
+                    Text("Admin Provider Lab — Export providers.json", color = Color(0xFFF5C518), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Selected: ${selectedIds.size} / ${providers.size}", color = GlobeColors.ElectricCyan, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = {
+                                selectedIds = if (allSelected) emptySet() else providers.map { it.id }.toSet()
+                            },
+                        ) {
+                            Text(if (allSelected) "Unselect All" else "Select All")
+                        }
+                        Button(
+                            onClick = {
+                                val jsonOut = viewModel.buildSelectedProvidersFileJson(selectedIds)
+                                val outDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                                val outFile = java.io.File(outDir, "providers.json")
+                                val saved = runCatching {
+                                    outFile.writeText(jsonOut, Charsets.UTF_8)
+                                    true
+                                }.getOrDefault(false)
+                                exportStatus = if (saved) {
+                                    "✓ Exported ${selectedIds.size} provider(s) to ${outFile.absolutePath}"
+                                } else {
+                                    "Failed to export providers.json"
+                                }
+                            },
+                            colors = ButtonDefaults.colors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
+                        ) {
+                            Text("Export JSON File", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    exportStatus?.let { Text(it, color = GlobeColors.ElectricCyan, fontSize = 13.sp) }
+                    providers.forEach { p ->
+                        val isSelected = p.id in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GlobeColors.SurfaceContainerLow)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, color = GlobeColors.OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("${p.extract.mode} • ${p.baseUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    selectedIds = if (isSelected) selectedIds - p.id else selectedIds + p.id
+                                },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = if (isSelected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                                    contentColor = if (isSelected) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                ),
+                            ) {
+                                Text(if (isSelected) "✓ Selected" else "Select")
+                            }
+                        }
+                    }
+                }
             }
         }
     }

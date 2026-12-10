@@ -4,6 +4,7 @@
     <string name="nav_favorites">Favorites</string>
     <string name="nav_search">Search</string>
     <string name="nav_playlists">Playlists &amp; QR</string>
+    <string name="nav_account">Account</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_adult">Adult PIN</string>
     <string name="tab_all">All</string>

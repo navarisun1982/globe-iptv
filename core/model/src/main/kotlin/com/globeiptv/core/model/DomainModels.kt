@@ -220,6 +220,7 @@ data class AppSettings(
     val subtitleColor: SubtitleColorOption = SubtitleColorOption.WHITE,
     val subtitleEncoding: String = "UTF-8",
     val signedInUserName: String = "",
+    val isAdminSignedIn: Boolean = false,
     val optionalTmdbApiKey: String = "",
     val optionalOmdbApiKey: String = "",
     val updateManifestUrl: String = "",

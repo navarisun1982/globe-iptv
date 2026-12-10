@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.globeiptv.core.player.StreamFailoverQueue
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
@@ -52,6 +53,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ChildCare
@@ -134,6 +137,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -291,7 +295,7 @@ private fun GlobeMobileRoot(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "settings", "adult"),
+        gesturesEnabled = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "account", "settings", "adult"),
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = GlobeColors.SurfaceContainerLow,
@@ -349,6 +353,7 @@ private fun GlobeMobileRoot(
                     Triple("discover", "Discover", Icons.Default.Explore),
                     Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
                     Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
+                    Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
                     Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
                     Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
                 )
@@ -414,6 +419,9 @@ private fun GlobeMobileRoot(
                 }
                 composable("playlists") {
                     MobilePlaylistsScreen()
+                }
+                composable("account") {
+                    MobileAccountScreen()
                 }
                 composable("settings") {
                     MobileSettingsScreen(
@@ -2618,6 +2626,17 @@ private fun MobileTrailerScreen(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val context = LocalContext.current
+    var embedError by remember(youtubeId) { mutableStateOf<String?>(null) }
+    val openExternalYoutube = {
+        if (youtubeId.isNotBlank()) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$youtubeId"))
+                context.startActivity(intent)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2643,6 +2662,13 @@ private fun MobileTrailerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (youtubeId.isNotBlank()) {
+                TextButton(onClick = openExternalYoutube) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = GlobeColors.ElectricCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("YouTube", color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             IconButton(onClick = onClose) {
                 Icon(Icons.Default.Close, contentDescription = "Close", tint = GlobeColors.ElectricCyan)
             }
@@ -2656,6 +2682,31 @@ private fun MobileTrailerScreen(
         ) {
             if (youtubeId.isBlank()) {
                 Text("No trailer available for this title yet.", color = GlobeColors.OnSurfaceVariant)
+            } else if (embedError != null) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Text(
+                        text = "YouTube blocked in-app playback ($embedError)",
+                        color = GlobeColors.OnSurface,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Tap below to watch the trailer directly in the YouTube app or browser.",
+                        color = GlobeColors.OnSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = openExternalYoutube,
+                        colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open in YouTube", fontWeight = FontWeight.Bold)
+                    }
+                }
             } else {
                 var playerViewRef by remember { mutableStateOf<YouTubePlayerView?>(null) }
                 DisposableEffect(lifecycleOwner) {
@@ -2677,11 +2728,20 @@ private fun MobileTrailerScreen(
                                 .controls(1)
                                 .rel(0)
                                 .ivLoadPolicy(3)
+                                .autoplay(1)
+                                .origin("https://www.youtube.com")
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {
                                     override fun onReady(youTubePlayer: YouTubePlayer) {
                                         youTubePlayer.loadVideo(youtubeId, 0f)
+                                    }
+
+                                    override fun onError(
+                                        youTubePlayer: YouTubePlayer,
+                                        error: PlayerConstants.PlayerError,
+                                    ) {
+                                        embedError = error.name
                                     }
                                 },
                                 options,
@@ -2689,7 +2749,9 @@ private fun MobileTrailerScreen(
                             playerViewRef = this
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
                 )
             }
         }
@@ -2823,14 +2885,10 @@ private fun MobileSettingsScreen(
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
-    val labState by viewModel.providerLab.collectAsStateWithLifecycle()
-    val clipboardManager = LocalClipboardManager.current
-    var copiedNotice by remember { mutableStateOf<String?>(null) }
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
     var omdbKey by remember(settings.optionalOmdbApiKey) { mutableStateOf(settings.optionalOmdbApiKey) }
-    var userNameInput by remember(settings.signedInUserName) { mutableStateOf(settings.signedInUserName) }
     val context = LocalContext.current
     val jsonFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -2934,46 +2992,6 @@ private fun MobileSettingsScreen(
                 checked = settings.lowRamBufferMode,
                 onCheckedChange = viewModel::setLowRamBuffer,
             )
-        }
-
-        // ── USER ACCOUNT ──
-        item { SettingsSectionHeader("USER ACCOUNT") }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (settings.signedInUserName.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column {
-                                Text("Signed in: ${settings.signedInUserName}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
-                                Text("Favorites & Watched history saved", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                            }
-                            OutlinedButton(onClick = viewModel::signOut) {
-                                Text("Sign Out", color = GlobeColors.OnSurface)
-                            }
-                        }
-                    } else {
-                        Text("Sign In", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                        Text("Keep your Favorites & Watched history synced locally", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(
-                            value = userNameInput,
-                            onValueChange = { userNameInput = it },
-                            label = { Text("Name or Email") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(
-                            onClick = { viewModel.signIn(userNameInput) },
-                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
-                        ) {
-                            Text("Sign In", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
         }
 
         // ── CONTENT PLAYBACK ──
@@ -3199,36 +3217,14 @@ private fun MobileSettingsScreen(
                         enabled = !scraperImportState.isLoading,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { viewModel.importProvidersJson(providersJson) },
-                            enabled = !scraperImportState.isLoading,
-                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
-                        ) {
-                            Text("Import Pasted JSON")
-                        }
-                        Button(
-                            onClick = { viewModel.openProviderLab(null) },
-                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
-                        ) {
-                            Text("Provider Lab", fontWeight = FontWeight.Bold)
-                        }
+                    Button(
+                        onClick = { viewModel.importProvidersJson(providersJson) },
+                        enabled = !scraperImportState.isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
+                    ) {
+                        Text("Import Pasted JSON")
                     }
-                    if (providers.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = {
-                                val fullJson = viewModel.buildFullProvidersFileJson()
-                                clipboardManager.setText(AnnotatedString(fullJson))
-                                copiedNotice = "✓ Copied full providers.json (${providers.size} providers)"
-                            },
-                        ) {
-                            Text("Copy Full providers.json", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
-                        }
-                    }
-                    copiedNotice?.let { msg ->
-                        Text(msg, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    // Configured Providers List with ON/OFF, Lab, Test, Delete
+                    // Configured Providers List with ON/OFF, Test, Delete (Provider Lab is in Admin Account)
                     providers.forEach { p ->
                         HorizontalDivider(color = GlobeColors.OutlineVariant)
                         Row(
@@ -3244,9 +3240,6 @@ private fun MobileSettingsScreen(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { viewModel.openProviderLab(p) }) {
-                                    Text("Lab", color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
                                 TextButton(onClick = { viewModel.testProvider(p) }) {
                                     Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                 }
@@ -3329,13 +3322,365 @@ private fun MobileSettingsScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("About Globe IPTV", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                     Text("Version ${updateViewModel.installedVersionName} • Author: Gamal Farag", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    Text("Android 8.0+ • 1M-Entry FTS5 Engine • Free IMDb / Cinemeta / TVmaze", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Android 8.0+ • 1M-Entry FTS5 Engine • Free IMDb / Cinemeta / TVmaze / TMDB", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAccountScreen(
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
+    val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
+    val labState by viewModel.providerLab.collectAsStateWithLifecycle()
+    val status by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
+    var userNameInput by remember(settings.signedInUserName) {
+        mutableStateOf(if (settings.isAdminSignedIn) "" else settings.signedInUserName)
+    }
+    var adminUserInput by remember { mutableStateOf("admin") }
+    var adminPassInput by remember { mutableStateOf("") }
+    var adminLoginError by remember { mutableStateOf<String?>(null) }
+    var showAdminLoginForm by remember { mutableStateOf(false) }
+    var newAdminPass by remember { mutableStateOf("") }
+    var exportNotice by remember { mutableStateOf<String?>(null) }
+    var selectedProviderIds by remember(providers) {
+        mutableStateOf(providers.map { it.id }.toSet())
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val jsonOut = viewModel.buildSelectedProvidersFileJson(selectedProviderIds)
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(jsonOut.toByteArray(Charsets.UTF_8))
+                }
+                true
+            }.getOrDefault(false)
+            exportNotice = if (ok) {
+                val count = if (selectedProviderIds.isEmpty()) providers.size else selectedProviderIds.size
+                "✓ Exported providers.json ($count provider(s))"
+            } else {
+                "Failed to save JSON file"
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(GlobeColors.NearBlack),
+        contentPadding = PaddingValues(GlobeMetrics.MobilePagePadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text(
+                text = stringResource(R.string.nav_account),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Black,
+                color = GlobeColors.OnSurface,
+            )
+            status?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        // ── PERSONAL / ACTIVE ACCOUNT CARD ──
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (settings.signedInUserName.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = if (settings.isAdminSignedIn) Icons.Default.AdminPanelSettings else Icons.Default.AccountCircle,
+                                    contentDescription = null,
+                                    tint = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                    modifier = Modifier.size(40.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = settings.signedInUserName,
+                                        color = GlobeColors.OnSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        text = if (settings.isAdminSignedIn) "Admin Account • Provider Lab Unlocked" else "Personal Account • Favorites & History",
+                                        color = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                            OutlinedButton(onClick = viewModel::signOut) {
+                                Text("Sign Out", color = GlobeColors.OnSurface)
+                            }
+                        }
+                    } else {
+                        Text("Personal Account", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Sign in with your personal name or email to keep your Favorites and Watch History organized on this device.",
+                            color = GlobeColors.OnSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedTextField(
+                            value = userNameInput,
+                            onValueChange = { userNameInput = it },
+                            label = { Text("Name or Email") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = { viewModel.signIn(userNameInput) },
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                        ) {
+                            Text("Sign In (Personal)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── ADMIN ACCOUNT SIGN-IN (if not currently Admin) ──
+        if (!settings.isAdminSignedIn) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color(0xFFF5C518))
+                                Column {
+                                    Text("Admin Account", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                                    Text("Sign in as Admin to access Provider Lab & JSON Export", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                                }
+                            }
+                            TextButton(onClick = { showAdminLoginForm = !showAdminLoginForm }) {
+                                Text(if (showAdminLoginForm) "Hide" else "Admin Login", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (showAdminLoginForm) {
+                            OutlinedTextField(
+                                value = adminUserInput,
+                                onValueChange = { adminUserInput = it },
+                                label = { Text("Admin Username") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = adminPassInput,
+                                onValueChange = { adminPassInput = it },
+                                label = { Text("Admin Password") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            adminLoginError?.let { err ->
+                                Text(err, color = GlobeColors.Error, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    val ok = viewModel.signInAsAdmin(adminUserInput, adminPassInput)
+                                    if (ok) {
+                                        adminPassInput = ""
+                                        adminLoginError = null
+                                        showAdminLoginForm = false
+                                    } else {
+                                        adminLoginError = "Invalid Admin username or password"
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
+                            ) {
+                                Text("Unlock Admin & Provider Lab", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── ADMIN-ONLY PROVIDER LAB & JSON FILE EXPORT ──
+        if (settings.isAdminSignedIn) {
+            item { SettingsSectionHeader("ADMIN — PROVIDER LAB & EXPORT") }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Provider Lab", color = Color(0xFFF5C518), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                                Text("Create, auto-detect, test, and export providers.json", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = { viewModel.openProviderLab(null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            ) {
+                                Text("+ New Lab", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (providers.isNotEmpty()) {
+                            HorizontalDivider(color = GlobeColors.OutlineVariant)
+                            val allSelected = selectedProviderIds.size == providers.size
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Selected: ${selectedProviderIds.size} / ${providers.size}",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            selectedProviderIds = if (allSelected) emptySet() else providers.map { it.id }.toSet()
+                                        },
+                                    ) {
+                                        Text(if (allSelected) "Unselect All" else "Select All", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { exportJsonLauncher.launch("providers.json") },
+                                    enabled = selectedProviderIds.isNotEmpty(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
+                                ) {
+                                    Text("Export JSON File", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val jsonOut = viewModel.buildSelectedProvidersFileJson(selectedProviderIds)
+                                        clipboardManager.setText(AnnotatedString(jsonOut))
+                                        exportNotice = "✓ Copied JSON (${selectedProviderIds.size} provider(s))"
+                                    },
+                                    enabled = selectedProviderIds.isNotEmpty(),
+                                ) {
+                                    Text("Copy JSON", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val jsonOut = viewModel.buildSelectedProvidersFileJson(selectedProviderIds)
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_SUBJECT, "providers.json")
+                                            putExtra(Intent.EXTRA_TEXT, jsonOut)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share providers.json"))
+                                    },
+                                    enabled = selectedProviderIds.isNotEmpty(),
+                                ) {
+                                    Text("Share", color = GlobeColors.OnSurface, fontSize = 12.sp)
+                                }
+                            }
+
+                            exportNotice?.let { msg ->
+                                Text(msg, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            providers.forEach { p ->
+                                HorizontalDivider(color = GlobeColors.OutlineVariant)
+                                val isChecked = p.id in selectedProviderIds
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedProviderIds = if (checked) selectedProviderIds + p.id else selectedProviderIds - p.id
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = GlobeColors.ElectricCyan,
+                                                checkmarkColor = GlobeColors.OnPrimary,
+                                            ),
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(p.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Mode: ${p.extract.mode} • ${p.baseUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            testResults[p.id]?.let { res ->
+                                                Text(res, color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { viewModel.openProviderLab(p) }) {
+                                            Text("Lab", color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        TextButton(onClick = { viewModel.testProvider(p) }) {
+                                            Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("No providers yet. Tap '+ New Lab' to build one.", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Admin Security", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = newAdminPass,
+                            onValueChange = { newAdminPass = it },
+                            label = { Text("New Admin Password (min 4 chars)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = {
+                                if (viewModel.changeAdminPassword(newAdminPass)) {
+                                    newAdminPass = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.ElectricCyan),
+                        ) {
+                            Text("Update Admin Password")
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (labState.isOpen) {
+    if (settings.isAdminSignedIn && labState.isOpen) {
         ProviderLabDialog(
             state = labState,
             viewModel = viewModel,
