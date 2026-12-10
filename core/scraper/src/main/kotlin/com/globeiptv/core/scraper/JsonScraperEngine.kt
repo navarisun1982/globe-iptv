@@ -103,7 +103,8 @@ class JsonScraperEngine @Inject constructor(
         encodeDefaults = true
         ignoreUnknownKeys = true
     }
-    private val concurrencyGate = Semaphore(MAX_CONCURRENT_PROVIDERS)
+    private val httpConcurrencyGate = Semaphore(MAX_CONCURRENT_HTTP_PROVIDERS)
+    private val snifferConcurrencyGate = Semaphore(MAX_CONCURRENT_SNIFFER_PROVIDERS)
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -207,7 +208,8 @@ class JsonScraperEngine @Inject constructor(
             .sortedBy { it.priority }
             .map { provider ->
                 async(Dispatchers.IO) {
-                    concurrencyGate.withPermit {
+                    val gate = if (isWebViewMode(provider)) snifferConcurrencyGate else httpConcurrencyGate
+                    gate.withPermit {
                         withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
                             runSingleProvider(provider, metadata, season, episode)
                         } ?: ProviderResult.Error(provider.id, "Timed out after ${PROVIDER_TIMEOUT_MS}ms")
@@ -245,7 +247,8 @@ class JsonScraperEngine @Inject constructor(
 
         for (provider in matching) {
             launch(Dispatchers.IO) {
-                val rawResult = concurrencyGate.withPermit {
+                val gate = if (isWebViewMode(provider)) snifferConcurrencyGate else httpConcurrencyGate
+                val rawResult = gate.withPermit {
                     withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
                         runSingleProvider(provider, metadata, season, episode)
                     } ?: ProviderResult.Error(provider.id, "Timed out after ${PROVIDER_TIMEOUT_MS}ms")
@@ -1849,11 +1852,17 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
+    private fun isWebViewMode(provider: ScraperProviderConfig): Boolean {
+        val m = provider.extract.mode.lowercase()
+        return m == "webview_sniffer" || m == "kisskh"
+    }
+
     companion object {
         private const val PROVIDER_TIMEOUT_MS = 18_000L
         private const val SNIFFER_TIMEOUT_MS = 12_000L
         private const val PROBE_TIMEOUT_MS = 6_000L
-        private const val MAX_CONCURRENT_PROVIDERS = 4
+        private const val MAX_CONCURRENT_HTTP_PROVIDERS = 6
+        private const val MAX_CONCURRENT_SNIFFER_PROVIDERS = 2
         private const val MAX_PROBES_PER_PROVIDER = 4
         private const val MIN_MOVIE_BYTES = 2_000_000L
         private const val DEFAULT_REGEX_FALLBACK = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)"""
