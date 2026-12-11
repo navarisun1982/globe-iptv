@@ -1,6 +1,14 @@
-# Globe IPTV — Android Mobile & Android TV
+# Globe IPTV — Android Mobile, Android TV & Samsung Tizen TV
 
-Native Kotlin multi-module IPTV application targeting **Android 8.0+ (API 26+)** on both **Android Mobile (`:app-mobile`)** and **Android TV (`:app-tv`)**, styled with the single dark **Globe — Cinematic Streaming / Dark Cinema Minimalism** theme (`#0A0A0F` canvas, `#00E5FF` electric cyan accent) and full **Arabic (RTL) / English (LTR)** support.
+Native Kotlin multi-module IPTV application targeting **Android 8.0+ (API 26+)** on both **Android Mobile (`:app-mobile`)** and **Android TV (`:app-tv`)**, plus an official **Samsung Tizen TV (`app-tizen/`)** web edition using Samsung's native **AVPlay** engine — all styled with the dark **Globe — Cinematic Streaming / Dark Cinema Minimalism** theme (`#0A0A0F` canvas, `#00E5FF` electric cyan accent) and full **Arabic (RTL) / English (LTR)** support.
+
+## Downloads / التحميل
+
+- **Android Mobile & Android TV (`v1.3.5.0`):** Download the signed APKs from the [Latest Release (`v1.3.5.0`)](https://github.com/navarisun1982/globe-iptv/releases/tag/v1.3.5.0).
+- **Samsung Smart TV — Tizen 6.0+ (`samsung-v0.1.1`):**
+  - Direct WGT download: [Globe_IPTV_Samsung_Test_0.1.1.wgt](https://github.com/navarisun1982/globe-iptv/releases/download/samsung-v0.1.1/Globe_IPTV_Samsung_Test_0.1.1.wgt)
+  - Release page: [Globe IPTV Samsung Tizen v0.1.1](https://github.com/navarisun1982/globe-iptv/releases/tag/samsung-v0.1.1)
+  - Arabic installation guide (via Apps2Samsung): [app-tizen/README_AR.md](app-tizen/README_AR.md)
 
 ## Architecture Highlights
 
