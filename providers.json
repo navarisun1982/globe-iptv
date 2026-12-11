@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-11T02:40:00Z",
+  "updatedAtUtc": "2026-12-11T02:52:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -693,6 +693,38 @@
       "categories": [
         "global",
         "arabic"
+      ]
+    },
+    {
+      "id": "akwams_my_arabic",
+      "name": "Akwam.my (أكوام 2026 - أفلام ومسلسلات وكرتون)",
+      "enabled": true,
+      "priority": 13,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://akwams.my",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "resultSelector": "a[href*='/film-'], a[href*='/series-'], article a[href], h3 a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global",
+        "kids",
+        "anime"
       ]
     },
     {
