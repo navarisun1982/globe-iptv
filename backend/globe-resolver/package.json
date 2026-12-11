@@ -1,0 +1,13 @@
+{
+  "name": "globe-iptv-resolver",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone multi-region HTTP stream resolver (Stremio addon protocol) for Globe IPTV",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
