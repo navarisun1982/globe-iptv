@@ -1,11 +1,11 @@
 {
-  "versionCode": 26,
-  "versionName": "1.3.5.1",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.1/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.1/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.5.1: Switched default providers.json Auto-Sync across Mobile, Android TV, and Samsung Tizen to the dedicated private Vercel feed (54 live-verified enabled providers, including 6 direct HTTP Stremio sources); cleaned providers.json out of the public GitHub repository; unified signed Release assets for all 3 platforms.",
-  "changelogAr": "الإصدار 1.3.5.1: تحويل رابط مزامنة المصادر الافتراضي في الموبايل وأندرويد TV وسامسونج تايزن إلى سيرفر Vercel الخاص (54 مصدر مفعّل ومفحوص، منها 6 مصادر Stremio HTTP مباشرة وسريعة)؛ تنظيف الريبو العام على GitHub من ملف المصادر؛ وتوحيد نسخ Release الموقّعة للمنصات الثلاث.",
+  "versionCode": 27,
+  "versionName": "1.3.5.2",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.2/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.2/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.5.2: Android TV Player overhaul — smooth 5-second auto-hide HUD during playback, instant D-Pad Left/Right quick-seek with on-screen seek HUD, D-Pad focusable Seek Bar, fixed focus jumping to top bar during buffering, high-contrast TV focus highlights on all buttons, and always-accessible Sources button. Signed with the same release key for seamless in-place updates.",
+  "changelogAr": "الإصدار 1.3.5.2: تطوير شامل لمشغّل Android TV — إخفاء تلقائي لأزرار المشغّل بعد 5 ثواني لمشاهدة أوضح، التقديم والتأخير المباشر بأسهم الريموت يمين ويسار مع شريط وقت سريع، شريط تقدم قابل للتحديد بالريموت، حل مشكلة قفز الـ Focus لأعلى أثناء الـ Buffering، توضيح علامة التحديد على كل الأزرار وإظهار زر Sources. موقّع بنفس الشهادة للتحديث المباشر بدون حذف النسخة القديمة.",
   "forceUpdate": false,
-  "sha256Mobile": "0b2ec3f5aaab9f8e7a5b6a031a73605ff99ae3b66e9ff520d0a94e4fad7a9cbd",
-  "sha256Tv": "2b67c24aa02f8f16a0f5970d98884e32abb976ffea1364fc884e740c1bf5b4e3"
+  "sha256Mobile": "d4efd16622ac4c5093240cc74bf35b153c4db55fcf6d4b94939fbca0deec6f8e",
+  "sha256Tv": "f84101c8766107f24526a7d12542ef640be5faf1eb1e47b592a3acaa7cbd7d1b"
 }

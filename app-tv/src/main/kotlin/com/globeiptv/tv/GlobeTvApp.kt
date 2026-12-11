@@ -17,6 +17,9 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTube
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -29,6 +32,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +88,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -2401,10 +2410,17 @@ private fun TvPlayerScreen(
     val seekStepMs = seekStepSec * 1000L
     var showSourcesOverlay by remember { mutableStateOf(false) }
     var showQualityOverlay by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var interactionSeq by remember { mutableStateOf(0) }
+    var seekHudText by remember { mutableStateOf<String?>(null) }
+    var seekHudSeq by remember { mutableStateOf(0) }
+    var seekBarFocused by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showSourcesOverlay || showQualityOverlay) {
-        showSourcesOverlay = false
-        showQualityOverlay = false
+    val playerRootFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+
+    fun bumpControlsTimer() {
+        interactionSeq++
     }
 
     fun formatMs(ms: Long): String {
@@ -2415,7 +2431,120 @@ private fun TvPlayerScreen(
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    fun performQuickSeek(deltaMs: Long) {
+        viewModel.seekBy(deltaMs)
+        val targetPos = (state.positionMs + deltaMs).coerceIn(0L, state.durationMs.coerceAtLeast(0L))
+        val sign = if (deltaMs >= 0L) "+" else "-"
+        val secs = kotlin.math.abs(deltaMs) / 1000L
+        seekHudText = if (state.durationMs > 0L) {
+            "$sign${secs}s  •  ${formatMs(targetPos)} / ${formatMs(state.durationMs)}"
+        } else {
+            "$sign${secs}s"
+        }
+        seekHudSeq++
+    }
+
+    // Auto-hide player HUD after 5 seconds of inactivity while playing
+    LaunchedEffect(showControls, interactionSeq, isEffectivelyPlaying, showSourcesOverlay, showQualityOverlay) {
+        if (showControls && isEffectivelyPlaying && !showSourcesOverlay && !showQualityOverlay) {
+            delay(5000L)
+            showControls = false
+        }
+    }
+
+    // Auto-clear quick-seek HUD after 1.5s
+    LaunchedEffect(seekHudSeq) {
+        if (seekHudSeq > 0) {
+            delay(1500L)
+            seekHudText = null
+        }
+    }
+
+    // Keep TV D-Pad focus anchored cleanly on Play/Pause when controls show, or on root Box when hidden
+    LaunchedEffect(showControls, showSourcesOverlay, showQualityOverlay) {
+        if (!showSourcesOverlay && !showQualityOverlay) {
+            delay(60L)
+            if (showControls) {
+                runCatching { playPauseFocusRequester.requestFocus() }
+            } else {
+                runCatching { playerRootFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    BackHandler(enabled = showSourcesOverlay || showQualityOverlay || (showControls && isEffectivelyPlaying)) {
+        when {
+            showSourcesOverlay || showQualityOverlay -> {
+                showSourcesOverlay = false
+                showQualityOverlay = false
+                bumpControlsTimer()
+            }
+            showControls && isEffectivelyPlaying -> {
+                showControls = false
+            }
+        }
+    }
+
+    val tvPlayerBtnColors = ButtonDefaults.colors(
+        containerColor = Color(0xCC1E2430),
+        contentColor = Color.White,
+        focusedContainerColor = GlobeColors.ElectricCyan,
+        focusedContentColor = GlobeColors.OnPrimary,
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(playerRootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val k = keyEvent.key
+                if (showSourcesOverlay || showQualityOverlay) {
+                    return@onPreviewKeyEvent false
+                }
+                bumpControlsTimer()
+
+                // Dedicated media keys always work regardless of HUD visibility
+                when (k) {
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                        viewModel.togglePlayPause()
+                        showControls = true
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaFastForward -> {
+                        performQuickSeek(seekStepMs)
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaRewind -> {
+                        performQuickSeek(-seekStepMs)
+                        return@onPreviewKeyEvent true
+                    }
+                }
+
+                // When controls are hidden: Left/Right seeks immediately; Up/Down/OK wakes controls
+                if (!showControls) {
+                    when (k) {
+                        Key.DirectionRight -> {
+                            performQuickSeek(seekStepMs)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.DirectionLeft -> {
+                            performQuickSeek(-seekStepMs)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.DirectionUp, Key.DirectionDown -> {
+                            showControls = true
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            },
+    ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -2444,143 +2573,244 @@ private fun TvPlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top Bar (Back + Title + Sources + Quality + Aspect Ratio + Speed + Audio + CC)
-        Row(
+        // Quick-Seek HUD toast when seeking via D-Pad Left/Right while controls are hidden
+        AnimatedVisibility(
+            visible = seekHudText != null && !showControls,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(250)),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
-                .padding(horizontal = 28.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 56.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onBack) { Text("Back") }
-                Text(state.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.isLive) {
-                    Text("● LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
-                }
-            }
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.82f))
+                    .border(1.dp, GlobeColors.ElectricCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
             ) {
-                if (state.availableSources.size > 1) {
-                    item {
-                        Button(
-                            onClick = {
-                                showSourcesOverlay = true
-                                showQualityOverlay = false
-                            },
-                            colors = ButtonDefaults.colors(
-                                containerColor = GlobeColors.PrimaryContainer,
-                                contentColor = GlobeColors.ElectricCyan,
-                                focusedContainerColor = GlobeColors.ElectricCyan,
-                                focusedContentColor = GlobeColors.OnPrimary,
-                            ),
-                        ) {
-                            Text("Sources (${state.activeSourceIndex + 1}/${state.availableSources.size})", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                if (state.videoQualities.size > 1) {
-                    item {
-                        val activeQ = state.videoQualities.firstOrNull { it.isSelected }?.label ?: "Auto"
-                        Button(
-                            onClick = {
-                                showQualityOverlay = true
-                                showSourcesOverlay = false
-                            },
-                        ) {
-                            Text("Quality: $activeQ")
-                        }
-                    }
-                }
-                item {
-                    Button(onClick = {
-                        aspectMode = when (aspectMode) {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                    }) {
-                        val label = when (aspectMode) {
-                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Fill"
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Zoom"
-                            else -> "Aspect: Fit"
-                        }
-                        Text(label)
-                    }
-                }
-                item {
-                    Button(onClick = {
-                        val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-                        val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
-                        viewModel.setPlaybackSpeed(next)
-                    }) {
-                        Text("Speed: ${state.playbackSpeed}x")
-                    }
-                }
-                if (state.audioTracks.size > 1) {
-                    item {
-                        Button(onClick = {
-                            val next = state.audioTracks.firstOrNull { !it.isSelected }
-                            if (next != null) viewModel.selectTrack(next)
-                        }) {
-                            val active = state.audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
-                            Text("Audio: $active")
-                        }
-                    }
-                }
-                item {
-                    Button(onClick = {
-                        val online = state.onlineSubtitles
-                        if (online.isNotEmpty()) {
-                            val curIdx = online.indexOfFirst { it.label == state.externalSubtitleLabel }
-                            val nextIdx = curIdx + 1
-                            if (nextIdx < online.size) {
-                                viewModel.selectOnlineSubtitle(online[nextIdx])
-                            } else {
-                                viewModel.disableSubtitles()
-                            }
-                        } else {
-                            val next = state.subtitleTracks.firstOrNull { !it.isSelected }
-                            if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
-                        }
-                    }) {
-                        val activeLabel = state.externalSubtitleLabel
-                            ?: state.subtitleTracks.firstOrNull { it.isSelected }?.label
-                        Text(
-                            when {
-                                activeLabel != null -> "CC: ${activeLabel.take(18)}"
-                                state.onlineSubtitles.isNotEmpty() -> "CC: ${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
-                                state.subtitleTracks.isEmpty() -> "CC: None"
-                                else -> "CC: Off"
-                            },
+                Text(
+                    text = seekHudText.orEmpty(),
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                if (!state.isLive && state.durationMs > 0L) {
+                    val progress = (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .width(340.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.25f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .background(GlobeColors.ElectricCyan),
                         )
                     }
                 }
-                item {
-                    Button(onClick = viewModel::cycleSubtitleSize) {
-                        Text("Size: ${appSettings.subtitleSize.label}")
+            }
+        }
+
+        // Top Bar (Back + Title + Sources + Quality + Aspect Ratio + Speed + Audio + CC)
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(250)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.88f), Color.Transparent)))
+                    .padding(horizontal = 36.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(onClick = onBack, colors = tvPlayerBtnColors) { Text("Back", fontWeight = FontWeight.Bold) }
+                    Text(
+                        text = state.title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(240.dp),
+                    )
+                    if (state.isLive) {
+                        Text("● LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
                     }
                 }
-                item {
-                    Button(onClick = viewModel::cycleSubtitleColor) {
-                        Text("Color: ${appSettings.subtitleColor.label}")
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.availableSources.isNotEmpty()) {
+                        item {
+                            Button(
+                                onClick = {
+                                    bumpControlsTimer()
+                                    showSourcesOverlay = true
+                                    showQualityOverlay = false
+                                },
+                                colors = tvPlayerBtnColors,
+                            ) {
+                                Text("Sources (${state.activeSourceIndex + 1}/${state.availableSources.size})", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
-                }
-                if (state.externalSubtitleLabel != null) {
-                    item {
-                        Button(onClick = { viewModel.adjustSubtitleOffset(-500L) }) {
-                            Text("Sync -0.5s")
+                    if (state.videoQualities.size > 1) {
+                        item {
+                            val activeQ = state.videoQualities.firstOrNull { it.isSelected }?.label ?: "Auto"
+                            Button(
+                                onClick = {
+                                    bumpControlsTimer()
+                                    showQualityOverlay = true
+                                    showSourcesOverlay = false
+                                },
+                                colors = tvPlayerBtnColors,
+                            ) {
+                                Text("Quality: $activeQ")
+                            }
                         }
                     }
                     item {
-                        Button(onClick = { viewModel.adjustSubtitleOffset(+500L) }) {
-                            val off = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
-                            Text("Sync +0.5s ($off)")
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                aspectMode = when (aspectMode) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) {
+                            val label = when (aspectMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Fill"
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Zoom"
+                                else -> "Aspect: Fit"
+                            }
+                            Text(label)
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
+                                viewModel.setPlaybackSpeed(next)
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) {
+                            Text("Speed: ${state.playbackSpeed}x")
+                        }
+                    }
+                    if (state.audioTracks.size > 1) {
+                        item {
+                            Button(
+                                onClick = {
+                                    bumpControlsTimer()
+                                    val next = state.audioTracks.firstOrNull { !it.isSelected }
+                                    if (next != null) viewModel.selectTrack(next)
+                                },
+                                colors = tvPlayerBtnColors,
+                            ) {
+                                val active = state.audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
+                                Text("Audio: $active")
+                            }
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                val online = state.onlineSubtitles
+                                if (online.isNotEmpty()) {
+                                    val curIdx = online.indexOfFirst { it.label == state.externalSubtitleLabel }
+                                    val nextIdx = curIdx + 1
+                                    if (nextIdx < online.size) {
+                                        viewModel.selectOnlineSubtitle(online[nextIdx])
+                                    } else {
+                                        viewModel.disableSubtitles()
+                                    }
+                                } else {
+                                    val next = state.subtitleTracks.firstOrNull { !it.isSelected }
+                                    if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
+                                }
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) {
+                            val activeLabel = state.externalSubtitleLabel
+                                ?: state.subtitleTracks.firstOrNull { it.isSelected }?.label
+                            Text(
+                                when {
+                                    activeLabel != null -> "CC: ${activeLabel.take(18)}"
+                                    state.onlineSubtitles.isNotEmpty() -> "CC: ${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
+                                    state.subtitleTracks.isEmpty() -> "CC: None"
+                                    else -> "CC: Off"
+                                },
+                            )
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.cycleSubtitleSize()
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) {
+                            Text("Size: ${appSettings.subtitleSize.label}")
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.cycleSubtitleColor()
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) {
+                            Text("Color: ${appSettings.subtitleColor.label}")
+                        }
+                    }
+                    if (state.externalSubtitleLabel != null) {
+                        item {
+                            Button(
+                                onClick = {
+                                    bumpControlsTimer()
+                                    viewModel.adjustSubtitleOffset(-500L)
+                                },
+                                colors = tvPlayerBtnColors,
+                            ) {
+                                Text("Sync -0.5s")
+                            }
+                        }
+                        item {
+                            Button(
+                                onClick = {
+                                    bumpControlsTimer()
+                                    viewModel.adjustSubtitleOffset(+500L)
+                                },
+                                colors = tvPlayerBtnColors,
+                            ) {
+                                val off = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
+                                Text("Sync +0.5s ($off)")
+                            }
                         }
                     }
                 }
@@ -2759,70 +2989,138 @@ private fun TvPlayerScreen(
             }
         }
 
-        // Bottom Controls Bar (-10s, Play/Pause, +10s + Time)
-        LtrTemporalBox(
+        // Bottom Controls Bar (Focusable Seekbar + -30s, -10s, Play/Pause, +10s, +30s)
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(250)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
-                .padding(horizontal = 32.dp, vertical = 18.dp),
+                .fillMaxWidth(),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                state.failoverStatus?.let { msg ->
-                    Text(msg, color = GlobeColors.ElectricCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                state.errorMessage?.let { err ->
-                    Text(err, color = GlobeColors.Error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (!state.isLive && state.durationMs > 0L) {
-                    val progress = (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(GlobeColors.SurfaceContainerHigh),
-                    ) {
+            LtrTemporalBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))))
+                    .padding(horizontal = 36.dp, vertical = 20.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    state.failoverStatus?.let { msg ->
+                        Text(msg, color = GlobeColors.ElectricCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    state.errorMessage?.let { err ->
+                        Text(err, color = GlobeColors.Error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (!state.isLive && state.durationMs > 0L) {
+                        val progress = (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progress)
-                                .background(GlobeColors.ElectricCyan),
-                        )
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (seekBarFocused) 2.dp else 0.dp,
+                                    color = if (seekBarFocused) GlobeColors.ElectricCyan else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .background(if (seekBarFocused) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .onFocusChanged { seekBarFocused = it.isFocused }
+                                .focusable()
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (keyEvent.key) {
+                                        Key.DirectionRight -> {
+                                            bumpControlsTimer()
+                                            viewModel.seekBy(seekStepMs)
+                                            true
+                                        }
+                                        Key.DirectionLeft -> {
+                                            bumpControlsTimer()
+                                            viewModel.seekBy(-seekStepMs)
+                                            true
+                                        }
+                                        Key.DirectionCenter, Key.Enter -> {
+                                            bumpControlsTimer()
+                                            viewModel.togglePlayPause()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (seekBarFocused) 10.dp else 6.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(GlobeColors.SurfaceContainerHigh),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(progress)
+                                        .background(GlobeColors.ElectricCyan),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(formatMs(state.positionMs), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            if (seekBarFocused) {
+                                Text("◀  -${seekStepSec}s / +${seekStepSec}s  ▶", color = GlobeColors.ElectricCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 14.sp)
+                        }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(formatMs(state.positionMs), color = Color.White, fontSize = 13.sp)
-                        Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                    }
-                }
-                if (!state.isBuffering && state.failoverStatus == null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button(onClick = { viewModel.seekBy(-30_000L) }) { Text("-30s") }
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.seekBy(-30_000L)
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) { Text("-30s") }
                         Spacer(Modifier.width(10.dp))
-                        Button(onClick = { viewModel.seekBy(-seekStepMs) }) { Text("-${seekStepSec}s") }
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.seekBy(-seekStepMs)
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) { Text("-${seekStepSec}s") }
                         Spacer(Modifier.width(14.dp))
                         Button(
-                            onClick = viewModel::togglePlayPause,
-                            colors = ButtonDefaults.colors(
-                                containerColor = GlobeColors.ElectricCyan,
-                                contentColor = GlobeColors.OnPrimary,
-                                focusedContainerColor = GlobeColors.ElectricCyan,
-                                focusedContentColor = GlobeColors.OnPrimary,
-                            ),
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.togglePlayPause()
+                            },
+                            modifier = Modifier.focusRequester(playPauseFocusRequester),
+                            colors = tvPlayerBtnColors,
                         ) {
                             Text(if (isEffectivelyPlaying) "Pause" else "Play", fontWeight = FontWeight.Black)
                         }
                         Spacer(Modifier.width(14.dp))
-                        Button(onClick = { viewModel.seekBy(seekStepMs) }) { Text("+${seekStepSec}s") }
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.seekBy(seekStepMs)
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) { Text("+${seekStepSec}s") }
                         Spacer(Modifier.width(10.dp))
-                        Button(onClick = { viewModel.seekBy(30_000L) }) { Text("+30s") }
+                        Button(
+                            onClick = {
+                                bumpControlsTimer()
+                                viewModel.seekBy(30_000L)
+                            },
+                            colors = tvPlayerBtnColors,
+                        ) { Text("+30s") }
                     }
                 }
             }
