@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-11T00:12:00Z",
+  "updatedAtUtc": "2026-12-11T02:40:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -633,6 +633,66 @@
       "categories": [
         "arabic",
         "global"
+      ]
+    },
+    {
+      "id": "esheeq3sk_arabic",
+      "name": "Esheeq3sk (قصة عشق - مسلسلات)",
+      "enabled": true,
+      "priority": 11,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://q.esheeq3sk.net",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
+        "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global"
+      ]
+    },
+    {
+      "id": "topcenima_global_ar",
+      "name": "TopCenima (أفلام ومسلسلات مترجمة)",
+      "enabled": true,
+      "priority": 12,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://www.topcenima.com",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search?q={titleEncoded}",
+        "resultSelector": "a[href*='/film/'], a[href*='/series/'], a[href*='/episode/'], a[href*='/watch/']",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "global",
+        "arabic"
       ]
     },
     {
