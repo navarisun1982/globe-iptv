@@ -2384,7 +2384,7 @@ class ScraperRepository(
 
     companion object {
         const val DEFAULT_PROVIDERS_URL =
-            "https://raw.githubusercontent.com/NavariSun1982/globe-iptv/main/providers.json"
+            "https://globe-iptv-feeds.vercel.app/providers.json"
         const val AUTO_SYNC_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }
 

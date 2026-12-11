@@ -31,7 +31,7 @@ const series={id:202,name:'Integration Series',media_type:'tv',first_air_date:'2
 const providers={providers:[{id:'fixture',name:'Fixture source',enabled:true,supports:['movie','series'],baseUrl:'https://source.test',search:{urlTemplate:'{baseUrl}/lookup?id={imdbId}'},extract:{mode:'json_api',streamSelector:'streams'}},{id:'android',name:'Android fixture',enabled:true,supports:['movie','series'],baseUrl:'https://android.test',search:{},extract:{mode:'webview_sniffer'}}]};
 const requestLog=[];
 w.fetch=async function(url,options={}){url=String(url);requestLog.push({method:options.method||'GET',url});let result={};
-  if(url.includes('raw.githubusercontent.com'))result=providers;
+  if(url.includes('providers.json'))result=providers;
   else if(/\/(trending|discover|search)\//.test(url))result={results:[movie,series]};
   else if(url.includes('/movie/101'))result={...movie,imdb_id:'tt0101',credits:{cast:[]},genres:[]};
   else if(url.includes('/tv/202/season/1'))result={episodes:[{episode_number:1,name:'Episode One',air_date:'2026-01-01'},{episode_number:2,name:'Episode Two',air_date:'2026-01-02'}]};

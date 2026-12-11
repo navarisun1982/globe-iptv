@@ -37,7 +37,7 @@ w.AbortController=AbortController;
 w.GlobeDB={open:async()=>{},playlists:async()=>[],query:async()=>({items:[],more:false})};
 w.eval(fs.readFileSync(path.join(__dirname,'browser_test.py'),'utf8').match(/NATIVE = r"""([\s\S]*?)"""/)[1]);
 w.fetch=async(url,opts={})=>{url=String(url);calls.push(url);let data={};
-  if(url.includes('raw.githubusercontent'))data={providers:[{id:'mock',name:'Mock source',enabled:true,supports:['movie','series'],baseUrl:'https://source.test',search:{urlTemplate:'{baseUrl}/video?id={imdbId}'},extract:{mode:'json_api'}}]};
+  if(url.includes('providers.json'))data={providers:[{id:'mock',name:'Mock source',enabled:true,supports:['movie','series'],baseUrl:'https://source.test',search:{urlTemplate:'{baseUrl}/video?id={imdbId}'},extract:{mode:'json_api'}}]};
   else if(/\/(discover|trending)\//.test(url)){const tv=url.includes('/discover/tv');data={results:Array.from({length:10},(_,i)=>({id:100+i,media_type:tv?'tv':'movie',title:tv?undefined:'Movie '+i,name:tv?'Show '+i:undefined,release_date:'2026-01-01',first_air_date:'2026-01-01',overview:'Navigation test fixture'}))};}
   else if(/\/movie\/\d+/.test(url)){const id=Number(url.match(/\/movie\/(\d+)/)[1]);data={id,title:'Movie '+(id-100),imdb_id:'tt'+id,genres:[],credits:{cast:[]}};}
   else if(url.includes('source.test'))data={streams:[{name:'Fixture stream',url:'https://video.test/movie.mp4'}]};

@@ -1,7 +1,7 @@
 (function(root,factory){var api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.GlobeCore=api;}(typeof window!=='undefined'?window:globalThis,function(){
   'use strict';
   const BACKEND='https://globe-iptv-tmdb-proxy.navarisun.workers.dev';
-  const PROVIDERS='https://raw.githubusercontent.com/navarisun1982/globe-iptv/main/providers.json';
+  const PROVIDERS='https://globe-iptv-feeds.vercel.app/providers.json';
   function httpURL(value,base){try{const s=String(value||'').trim();if(!s)return null;const u=new URL(s,base);return /^https?:$/.test(u.protocol)?u.href:null;}catch(_){return null;}}
   function normalize(s){return String(s||'').normalize('NFKD').replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
   function seconds(ms){const s=Math.floor(Math.max(0,Number(ms)||0)/1000);return s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0'):Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
