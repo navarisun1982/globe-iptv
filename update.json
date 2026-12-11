@@ -1,11 +1,11 @@
 {
-  "versionCode": 24,
-  "versionName": "1.3.4.6",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.6/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.6/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.4.6: New Neon Cyan Globe IPTV app icon, Android TV banner & animated Splash Screen with subtle intro chime; major Media3 ExoPlayer upgrade (fixed Range-header seeking/scrubbing, 15s back-buffer, silent auto-reconnect, Play/Pause sync, fixed local/auto Arabic subtitles via DefaultDataSource); newest-first sorting across all tabs; real TMDB season & episode caps; removed Adult section and added Indian & Turkish tabs; 2-hop multi-server scraper + 25 verified providers.",
-  "changelogAr": "الإصدار 1.3.4.6: لوجو وأيقونة Globe IPTV الجديدة + بانر Android TV + شاشة Splash متحركة بصوت افتتاحي خفيف؛ تطوير شامل لمشغل الفيديو (إصلاح التقديم والسحب على الشريط + إعادة اتصال تلقائية بدون أخطاء مؤقتة + إصلاح الترجمة العربية التلقائية والمحلية)؛ ترتيب كل التبويبات بالأحدث دائماً؛ عدد المواسم والحلقات الحقيقي من TMDB؛ إزالة قسم Adult وإضافة أقسام الهندي والتركي؛ استخراج متعدد السيرفرات بالتوازي مع 25 مصدراً مفعّلاً.",
+  "versionCode": 25,
+  "versionName": "1.3.5.0",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/app-mobile-universal-release.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/app-tv-universal-release.apk",
+  "changelogEn": "v1.3.5.0: Automatic background providers.json Auto-Sync (12h + first run) & Admin-only Providers Manager; In-Player Source Switcher & adaptive HLS/DASH Quality Selector + unified Mobile/TV Player; Visual Episode Picker with episode thumbnails, summaries, per-episode Watched toggle & Next Episode CTA; Smart Source Ranking with Quality/Protocol/Language badges + Open-Source backup subtitles fallback; Two-way Cloud Sync (Favorites, Continue Watching, Watched) via Cloudflare D1; One-tap Free Public Live TV (iptv-org) & Mobile Offline Downloads; Change Password in Account; signed Release APKs.",
+  "changelogAr": "الإصدار 1.3.5.0: مزامنة تلقائية لملف providers.json في الخلفية (كل 12 ساعة وعند أول تشغيل) وإخفاء إدارة المصادر عن المستخدم العادي (للـ Admin فقط)؛ تبديل سريع بين السيرفرات واختيار الجودة من داخل المشغّل مع توحيد مشغّل الموبايل والـ TV؛ قائمة الحلقات المرئية بالصور والأسماء والملخصات وعلامة المشاهدة وزر Next Episode؛ الترتيب الذكي للمصادر مع بادجات الجودة واللغة + مصدر ترجمة احتياطي مفتوح المصدر؛ مزامنة سحابية تلقائية بين الموبايل والـ TV عبر Cloudflare D1؛ تحميل القنوات المفتوحة (iptv-org) بضغطة واحدة + التحميل للمشاهدة أوفلاين على الموبايل + تغيير كلمة المرور من شاشة Account؛ نسخ Release موقّعة رسمياً.",
   "forceUpdate": false,
-  "sha256Mobile": "",
-  "sha256Tv": ""
+  "sha256Mobile": "32bab5951cb0eaa209d9a520f23cd232bf0b53473cf843dbd3bc3ff03fac0d23",
+  "sha256Tv": "846f5a8106607bd54876ebcf6fda52983227bf5e94858f617ec568198bbe41e8"
 }

@@ -1,9 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -14,14 +21,30 @@ android {
         applicationId = "com.globeiptv.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.3.4.6"
+        versionCode = 25
+        versionName = "1.3.5.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val storeFileName = localProps.getProperty("GLOBE_STORE_FILE")?.trim()
+            if (!storeFileName.isNullOrBlank()) {
+                storeFile = rootProject.file(storeFileName)
+                storePassword = localProps.getProperty("GLOBE_STORE_PASSWORD")
+                keyAlias = localProps.getProperty("GLOBE_KEY_ALIAS")
+                keyPassword = localProps.getProperty("GLOBE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile?.exists() == true) {
+                signingConfig = releaseSigning
+            }
         }
     }
 

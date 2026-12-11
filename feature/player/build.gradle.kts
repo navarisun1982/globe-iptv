@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":core:metadata"))
     implementation(project(":core:pairing"))
     implementation(project(":core:player"))
+    implementation(project(":core:scraper"))
     implementation(project(":core:security"))
     implementation(project(":feature:settings"))
 

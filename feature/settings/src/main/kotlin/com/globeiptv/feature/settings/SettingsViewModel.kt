@@ -214,6 +214,7 @@ class SettingsViewModel @Inject constructor(
     private val scraperRepository: ScraperRepository,
     private val adultPinManager: AdultPinManager,
     private val cloudAuthClient: CloudAuthClient,
+    private val cloudSyncManager: CloudSyncManager,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -340,6 +341,7 @@ class SettingsViewModel @Inject constructor(
                 }
                 _authUiState.value = AccountAuthUiState(info = note)
                 _statusMessage.value = note
+                cloudSyncManager.pullInBackground()
                 if (res.user.isAdmin) loadAdminUsers()
             } else {
                 _authUiState.value = AccountAuthUiState(error = res.error ?: "Login failed")
@@ -367,6 +369,7 @@ class SettingsViewModel @Inject constructor(
                 val note = "✓ Account created & signed in as ${res.user.username}"
                 _authUiState.value = AccountAuthUiState(info = note)
                 _statusMessage.value = note
+                cloudSyncManager.schedulePushAsync(debounceMs = 500L)
             } else {
                 _authUiState.value = AccountAuthUiState(error = res.error ?: "Registration failed")
             }
@@ -385,6 +388,7 @@ class SettingsViewModel @Inject constructor(
                         isAdminSignedIn = res.user.isAdmin,
                     )
                 }
+                cloudSyncManager.pullInBackground()
                 if (res.user.isAdmin) loadAdminUsers(_adminUsersState.value.query)
             } else if (res.statusCode == 401 || res.statusCode == 403) {
                 settingsRepository.update {
@@ -394,6 +398,25 @@ class SettingsViewModel @Inject constructor(
                 _adminUsersState.value = AdminUsersUiState()
                 _authUiState.value = AccountAuthUiState(error = res.error ?: "Session expired")
             }
+        }
+    }
+
+    fun syncCloudNow() {
+        if (settings.value.authToken.isBlank()) {
+            _authUiState.value = AccountAuthUiState(error = "Sign in first to sync")
+            return
+        }
+        viewModelScope.launch {
+            _authUiState.value = AccountAuthUiState(isBusy = true, info = "Syncing with Cloudflare D1...")
+            cloudSyncManager.syncNowTwoWay()
+                .onSuccess { s ->
+                    val msg = "✓ Cloud Sync complete (${s.favoritesCount} favorites • ${s.watchedCount} watched)"
+                    _authUiState.value = AccountAuthUiState(info = msg)
+                    _statusMessage.value = msg
+                }
+                .onFailure { err ->
+                    _authUiState.value = AccountAuthUiState(error = err.message ?: "Cloud sync failed")
+                }
         }
     }
 
@@ -551,6 +574,10 @@ class SettingsViewModel @Inject constructor(
                     _statusMessage.value = "JSON parse failed: $reason"
                 }
         }
+    }
+
+    fun syncDefaultProvidersNow() {
+        importProvidersFromUrl(com.globeiptv.core.scraper.ScraperRepository.DEFAULT_PROVIDERS_URL)
     }
 
     fun importProvidersFromUrl(url: String) {

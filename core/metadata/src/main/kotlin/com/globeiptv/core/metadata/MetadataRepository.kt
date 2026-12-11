@@ -7,6 +7,7 @@ import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
+import com.globeiptv.core.model.SeasonEpisodeInfo
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +31,7 @@ class MetadataRepository @Inject constructor(
     private val tmdbProxyClient: TmdbProxyClient,
 ) {
     private val inflight = ConcurrentHashMap<String, Deferred<MetadataRecord?>>()
+    private val seasonEpisodesCache = ConcurrentHashMap<String, List<SeasonEpisodeInfo>>()
 
     suspend fun resolveMetadata(
         normalizedTitle: String,
@@ -171,6 +173,9 @@ class MetadataRepository @Inject constructor(
                     tvmazeId = tvmaze?.tvmazeId,
                     wikidataId = wiki?.wikidataId,
                     tmdbId = tmdb?.tmdbId ?: cleanKnownTmdbId ?: imdb?.tmdbId,
+                    totalSeasons = tmdb?.totalSeasons ?: base.totalSeasons,
+                    seasonEpisodeCounts = tmdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts }
+                        ?: base.seasonEpisodeCounts,
                     attribution = listOfNotNull(
                         imdb?.attribution?.takeIf { it.isNotBlank() },
                         tmdb?.attribution?.takeIf { it.isNotBlank() },
@@ -201,7 +206,24 @@ class MetadataRepository @Inject constructor(
         return imdbCinemetaClient.findFranchiseRelated(title, currentImdbId, contentType, category)
     }
 
+    suspend fun fetchSeasonEpisodes(
+        tmdbId: String,
+        season: Int,
+        language: String = "en-US",
+    ): List<SeasonEpisodeInfo> {
+        val cleanId = tmdbId.removePrefix("tmdb_tv_").removePrefix("tmdb_movie_").trim()
+        if (cleanId.isEmpty() || season < 1) return emptyList()
+        val key = "$cleanId|$season|$language"
+        seasonEpisodesCache[key]?.let { if (it.isNotEmpty()) return it }
+        val fetched = tmdbProxyClient.fetchSeasonEpisodes(cleanId, season, language)
+        if (fetched.isNotEmpty()) {
+            seasonEpisodesCache[key] = fetched
+        }
+        return fetched
+    }
+
     suspend fun clearCache() {
+        seasonEpisodesCache.clear()
         cacheDao.clearAll()
     }
 

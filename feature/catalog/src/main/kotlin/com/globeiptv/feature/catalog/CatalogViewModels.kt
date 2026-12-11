@@ -28,12 +28,14 @@ import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
+import com.globeiptv.core.model.SeasonEpisodeInfo
 import com.globeiptv.core.model.StreamCandidate
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.parser.TitleNormalizer
 import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
+import com.globeiptv.feature.settings.CloudSyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -344,6 +346,7 @@ class HomeViewModel @Inject constructor(
 class FavoritesViewModel @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val discoveryRepository: DiscoveryCatalogRepository,
+    private val cloudSyncManager: CloudSyncManager,
 ) : ViewModel() {
 
     val favorites: StateFlow<List<FavoriteItemEntity>> = favoriteDao.observeAll()
@@ -375,6 +378,7 @@ class FavoritesViewModel @Inject constructor(
     fun removeFavorite(favKey: String) {
         viewModelScope.launch {
             favoriteDao.deleteByKey(favKey)
+            cloudSyncManager.schedulePushAsync()
         }
     }
 }
@@ -535,6 +539,9 @@ data class DetailUiState(
     val entry: MediaEntryEntity? = null,
     val discoveryItem: DiscoveryItem? = null,
     val episodes: List<MediaEntryEntity> = emptyList(),
+    val seasonEpisodes: List<SeasonEpisodeInfo> = emptyList(),
+    val isLoadingSeasonEpisodes: Boolean = false,
+    val watchedEpisodeKeys: Set<String> = emptySet(),
     val metadata: MetadataRecord? = null,
     val franchiseItems: List<DiscoveryItem> = emptyList(),
     val similarItems: List<DiscoveryItem> = emptyList(),
@@ -554,6 +561,7 @@ class DetailViewModel @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val watchedDao: WatchedDao,
     private val settingsRepository: AppSettingsRepository,
+    private val cloudSyncManager: CloudSyncManager,
     private val discoveryRepository: DiscoveryCatalogRepository,
     private val metadataRepository: MetadataRepository,
     private val scraperRepository: ScraperRepository,
@@ -564,7 +572,16 @@ class DetailViewModel @Inject constructor(
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
     private var scraperJob: Job? = null
+    private var seasonEpisodesJob: Job? = null
     private var lastResolvedScraperKey: String? = null
+
+    init {
+        viewModelScope.launch {
+            watchedDao.observeWatchedKeys().collect { keys ->
+                _uiState.value = _uiState.value.copy(watchedEpisodeKeys = keys.toSet())
+            }
+        }
+    }
 
     fun loadEntry(entryId: Long) {
         if (_uiState.value.entry?.id == entryId) {
@@ -738,6 +755,8 @@ class DetailViewModel @Inject constructor(
                     imdbId = enriched.imdbId ?: initialMeta.imdbId,
                     wikidataId = enriched.wikidataId,
                     tmdbId = enriched.tmdbId ?: initialMeta.tmdbId,
+                    totalSeasons = enriched.totalSeasons ?: initialMeta.totalSeasons,
+                    seasonEpisodeCounts = enriched.seasonEpisodeCounts.ifEmpty { initialMeta.seasonEpisodeCounts },
                     attribution = enriched.attribution.ifBlank { initialMeta.attribution },
                 )
             } else {
@@ -765,6 +784,16 @@ class DetailViewModel @Inject constructor(
                 similarItems = similar,
                 isLoadingMetadata = false,
             )
+
+            if (item.contentType == ContentType.SERIES_EPISODE) {
+                val preferArabic = item.category == DiscoveryCategory.ARABIC ||
+                    item.title.any { it in '\u0600'..'\u06FF' }
+                loadSeasonEpisodes(
+                    tmdbId = merged.tmdbId ?: item.id.takeIf { it.startsWith("tmdb_tv_") },
+                    season = _uiState.value.selectedSeason,
+                    preferArabic = preferArabic,
+                )
+            }
         }
     }
 
@@ -816,6 +845,7 @@ class DetailViewModel @Inject constructor(
                 favoriteDao.upsert(favEntity)
                 _uiState.value = _uiState.value.copy(isFavorite = true)
             }
+            cloudSyncManager.schedulePushAsync()
         }
     }
 
@@ -842,6 +872,81 @@ class DetailViewModel @Inject constructor(
                 )
                 _uiState.value = _uiState.value.copy(isWatched = true)
             }
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
+
+    fun seriesWatchedBaseKey(): String? {
+        val current = _uiState.value
+        val entry = current.entry
+        val disc = current.discoveryItem
+        return when {
+            entry != null -> "m3u_${entry.contentKey}"
+            disc != null -> "disc_${disc.id}"
+            else -> null
+        }
+    }
+
+    fun episodeWatchedKey(season: Int, episode: Int): String? =
+        seriesWatchedBaseKey()?.let { "${it}_S${season}E${episode}" }
+
+    fun markEpisodeWatched(season: Int, episode: Int) {
+        val key = episodeWatchedKey(season, episode) ?: return
+        val current = _uiState.value
+        val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
+        viewModelScope.launch {
+            watchedDao.markWatched(
+                WatchedItemEntity(
+                    itemKey = key,
+                    title = "$title S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}",
+                    imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId,
+                    userName = settingsRepository.settings.value.signedInUserName,
+                ),
+            )
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
+
+    fun toggleEpisodeWatched(season: Int, episode: Int) {
+        val key = episodeWatchedKey(season, episode) ?: return
+        val currentlyWatched = key in _uiState.value.watchedEpisodeKeys
+        viewModelScope.launch {
+            if (currentlyWatched) {
+                watchedDao.unmarkWatched(key)
+            } else {
+                val current = _uiState.value
+                val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
+                watchedDao.markWatched(
+                    WatchedItemEntity(
+                        itemKey = key,
+                        title = "$title S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}",
+                        imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId,
+                        userName = settingsRepository.settings.value.signedInUserName,
+                    ),
+                )
+            }
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
+
+    private fun loadSeasonEpisodes(
+        tmdbId: String?,
+        season: Int,
+        preferArabic: Boolean,
+    ) {
+        val cleanTmdb = tmdbId?.takeIf { it.isNotBlank() } ?: return
+        seasonEpisodesJob?.cancel()
+        seasonEpisodesJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingSeasonEpisodes = true)
+            val primaryLang = if (preferArabic) "ar-SA" else "en-US"
+            var eps = metadataRepository.fetchSeasonEpisodes(cleanTmdb, season, primaryLang)
+            if (eps.isEmpty() && primaryLang != "en-US") {
+                eps = metadataRepository.fetchSeasonEpisodes(cleanTmdb, season, "en-US")
+            }
+            _uiState.value = _uiState.value.copy(
+                seasonEpisodes = eps,
+                isLoadingSeasonEpisodes = false,
+            )
         }
     }
 
@@ -855,12 +960,24 @@ class DetailViewModel @Inject constructor(
         } else {
             current.selectedEpisode.coerceAtLeast(1)
         }
+        val seasonChanged = clampedSeason != current.selectedSeason
         _uiState.value = current.copy(selectedSeason = clampedSeason, selectedEpisode = clampedEp)
+        if (seasonChanged) {
+            val disc = current.discoveryItem
+            val preferArabic = disc?.category == DiscoveryCategory.ARABIC ||
+                (current.metadata?.displayTitle ?: disc?.title.orEmpty()).any { it in '\u0600'..'\u06FF' }
+            loadSeasonEpisodes(
+                tmdbId = current.metadata?.tmdbId ?: disc?.id?.takeIf { it.startsWith("tmdb_tv_") },
+                season = clampedSeason,
+                preferArabic = preferArabic,
+            )
+        }
     }
 
     fun selectEpisode(episode: Int) {
         val current = _uiState.value
         val maxEp = current.metadata?.seasonEpisodeCounts?.get(current.selectedSeason)?.takeIf { it > 0 }
+            ?: current.seasonEpisodes.maxOfOrNull { it.episodeNumber }
         val clampedEp = if (maxEp != null) episode.coerceIn(1, maxEp) else episode.coerceAtLeast(1)
         _uiState.value = current.copy(selectedEpisode = clampedEp)
     }
@@ -969,8 +1086,17 @@ class DetailViewModel @Inject constructor(
                             runCatching {
                                 android.util.Log.i("GlobeScraper", "OK ${res.providerId}: ${res.candidates.size} links -> ${res.candidates.firstOrNull()?.streamUrl?.take(100)}")
                             }
-                            val merged = (curState.streamCandidates + res.candidates)
-                                .distinctBy { it.streamUrl }
+                            val preferArabicSources = settingsRepository.settings.value.subtitleLanguage.equals("Arabic", ignoreCase = true) ||
+                                disc?.category in setOf(
+                                    DiscoveryCategory.ARABIC,
+                                    DiscoveryCategory.TURKISH,
+                                    DiscoveryCategory.INDIAN,
+                                    DiscoveryCategory.KOREAN_DRAMA,
+                                )
+                            val merged = com.globeiptv.core.model.StreamSourceRanker.rankCandidates(
+                                candidates = curState.streamCandidates + res.candidates,
+                                preferArabic = preferArabicSources,
+                            )
                             _uiState.value = curState.copy(streamCandidates = merged)
                         }
                         is ProviderResult.Blocked -> {

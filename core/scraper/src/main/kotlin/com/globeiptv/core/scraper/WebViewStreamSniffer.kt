@@ -281,10 +281,37 @@ class AndroidWebViewStreamSniffer @Inject constructor(
     }
 }
 
+interface ProvidersSyncStore {
+    fun getLastSyncEpochMs(): Long
+    fun setLastSyncEpochMs(epochMs: Long)
+}
+
+@Singleton
+class SharedPreferencesProvidersSyncStore @Inject constructor(
+    @ApplicationContext context: Context,
+) : ProvidersSyncStore {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun getLastSyncEpochMs(): Long = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+
+    override fun setLastSyncEpochMs(epochMs: Long) {
+        prefs.edit().putLong(KEY_LAST_SYNC_MS, epochMs).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "globe_scraper_sync"
+        private const val KEY_LAST_SYNC_MS = "last_providers_sync_ms"
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class ScraperSnifferModule {
     @Binds
     @Singleton
     abstract fun bindStreamSniffer(impl: AndroidWebViewStreamSniffer): StreamSniffer
+
+    @Binds
+    @Singleton
+    abstract fun bindProvidersSyncStore(impl: SharedPreferencesProvidersSyncStore): ProvidersSyncStore
 }

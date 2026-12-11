@@ -19,7 +19,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -2236,13 +2238,42 @@ class JsonScraperEngine @Inject constructor(
     }
 }
 
+enum class AutoSyncOutcome {
+    SYNCED,
+    SKIPPED_FRESH,
+    FAILED,
+}
+
+data class AutoSyncResult(
+    val outcome: AutoSyncOutcome,
+    val importedCount: Int = 0,
+    val errorMessage: String? = null,
+)
+
 @Singleton
-class ScraperRepository @Inject constructor(
+class ScraperRepository(
     private val dao: ScraperProviderDao,
     private val engine: JsonScraperEngine,
     private val okHttpClient: OkHttpClient,
+    private val syncStore: ProvidersSyncStore,
+    private val clock: () -> Long,
 ) {
+    @Inject
+    constructor(
+        dao: ScraperProviderDao,
+        engine: JsonScraperEngine,
+        okHttpClient: OkHttpClient,
+        syncStore: ProvidersSyncStore,
+    ) : this(
+        dao = dao,
+        engine = engine,
+        okHttpClient = okHttpClient,
+        syncStore = syncStore,
+        clock = { System.currentTimeMillis() },
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
+    private val syncMutex = Mutex()
 
     fun observeProviders(): Flow<List<ScraperProviderConfig>> = dao.observeAll().map { entities ->
         entities.mapNotNull { entity ->
@@ -2303,8 +2334,58 @@ class ScraperRepository @Inject constructor(
             if (body.isBlank()) {
                 throw IllegalStateException("Server returned an empty response")
             }
-            importProvidersJson(body, replaceExisting = replaceExisting)
+            val imported = importProvidersJson(body, replaceExisting = replaceExisting)
+            if (replaceExisting && imported > 0) {
+                syncStore.setLastSyncEpochMs(clock())
+            }
+            imported
         }
+    }
+
+    /**
+     * Automatically syncs providers.json in the background on first launch (when DB is empty
+     * or never synced) and whenever at least 12 hours have elapsed since the last successful sync.
+     */
+    suspend fun autoSyncProvidersIfNeeded(
+        url: String = DEFAULT_PROVIDERS_URL,
+        force: Boolean = false,
+    ): AutoSyncResult = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val existingCount = dao.countAll()
+            val lastSyncMs = syncStore.getLastSyncEpochMs()
+            val now = clock()
+            val isFirstRunOrEmpty = existingCount == 0 || lastSyncMs <= 0L
+            val isStale = (now - lastSyncMs) >= AUTO_SYNC_INTERVAL_MS
+
+            if (!force && !isFirstRunOrEmpty && !isStale) {
+                return@withLock AutoSyncResult(
+                    outcome = AutoSyncOutcome.SKIPPED_FRESH,
+                    importedCount = existingCount,
+                )
+            }
+
+            importProvidersFromUrl(url = url, replaceExisting = true).fold(
+                onSuccess = { count ->
+                    AutoSyncResult(
+                        outcome = AutoSyncOutcome.SYNCED,
+                        importedCount = count,
+                    )
+                },
+                onFailure = { err ->
+                    AutoSyncResult(
+                        outcome = AutoSyncOutcome.FAILED,
+                        importedCount = existingCount,
+                        errorMessage = err.message ?: "Auto-sync failed",
+                    )
+                },
+            )
+        }
+    }
+
+    companion object {
+        const val DEFAULT_PROVIDERS_URL =
+            "https://raw.githubusercontent.com/NavariSun1982/globe-iptv/main/providers.json"
+        const val AUTO_SYNC_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }
 
     /**

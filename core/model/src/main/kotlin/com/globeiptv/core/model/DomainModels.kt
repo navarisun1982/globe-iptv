@@ -144,6 +144,18 @@ data class MetadataRecord(
 )
 
 @Serializable
+data class SeasonEpisodeInfo(
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val name: String,
+    val overview: String? = null,
+    val stillUrl: String? = null,
+    val runtimeMinutes: Int? = null,
+    val airDate: String? = null,
+    val rating: Double? = null,
+)
+
+@Serializable
 enum class AppLanguage(val tag: String) {
     SYSTEM(""),
     ARABIC("ar"),

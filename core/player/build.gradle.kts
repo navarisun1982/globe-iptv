@@ -34,6 +34,7 @@ dependencies {
     implementation(libs.jellyfin.media3.ffmpeg)
     api(libs.androidx.media3.common)
     implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

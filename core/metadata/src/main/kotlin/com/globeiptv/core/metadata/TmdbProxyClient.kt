@@ -6,6 +6,7 @@ import com.globeiptv.core.model.ContentType
 import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
+import com.globeiptv.core.model.SeasonEpisodeInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -676,6 +677,72 @@ class TmdbProxyClient @Inject constructor(
                 fetchedAt = System.currentTimeMillis(),
             )
         }.getOrNull()
+    }
+
+    /**
+     * Fetches full episode details (number, title, still thumbnail, overview, runtime, air date)
+     * for a TV series season via TMDB `/tv/{id}/season/{s}`.
+     */
+    suspend fun fetchSeasonEpisodes(
+        tmdbId: String,
+        season: Int,
+        language: String = "en-US",
+    ): List<SeasonEpisodeInfo> = withContext(Dispatchers.IO) {
+        val cleanId = tmdbId
+            .removePrefix("tmdb_tv_")
+            .removePrefix("tmdb_movie_")
+            .trim()
+        if (cleanId.isEmpty() || !cleanId.all(Char::isDigit) || season < 1) {
+            return@withContext emptyList()
+        }
+        val url = buildUrl(
+            path = "/tv/$cleanId/season/$season",
+            params = mapOf("language" to language),
+        ) ?: return@withContext emptyList()
+        val raw = getString(url) ?: return@withContext emptyList()
+        parseSeasonEpisodes(raw, fallbackSeason = season)
+    }
+
+    internal fun parseSeasonEpisodes(
+        rawJson: String,
+        fallbackSeason: Int,
+    ): List<SeasonEpisodeInfo> {
+        return runCatching {
+            val root = json.parseToJsonElement(rawJson).jsonObject
+            val seasonNum = root["season_number"]?.jsonPrimitive?.intOrNull ?: fallbackSeason
+            root["episodes"]?.jsonArray
+                ?.mapNotNull { el ->
+                    val epObj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                    val epNum = epObj["episode_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                    if (epNum < 1) return@mapNotNull null
+                    val epSeason = epObj["season_number"]?.jsonPrimitive?.intOrNull ?: seasonNum
+                    val name = epObj["name"]?.jsonPrimitive?.content?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Episode $epNum"
+                    val overview = epObj["overview"]?.jsonPrimitive?.content?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    val stillPath = epObj["still_path"]?.jsonPrimitive?.content
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    val runtime = epObj["runtime"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+                    val airDate = epObj["air_date"]?.jsonPrimitive?.content?.trim()
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                    val rating = epObj["vote_average"]?.jsonPrimitive?.doubleOrNull
+                        ?.takeIf { it > 0.0 }
+                        ?.let { kotlin.math.round(it * 10.0) / 10.0 }
+                    SeasonEpisodeInfo(
+                        seasonNumber = epSeason,
+                        episodeNumber = epNum,
+                        name = name,
+                        overview = overview,
+                        stillUrl = stillPath?.let { "$TMDB_IMAGE_W500$it" },
+                        runtimeMinutes = runtime,
+                        airDate = airDate,
+                        rating = rating,
+                    )
+                }
+                ?.sortedBy { it.episodeNumber }
+                .orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     private fun getString(url: String): String? {

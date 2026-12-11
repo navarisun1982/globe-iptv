@@ -193,4 +193,65 @@ class TmdbProxyClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun fetchesAndParsesSeasonEpisodesFromProxy() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return if (path.startsWith("/tv/1396/season/1") && path.contains("language=ar-SA")) {
+                    MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "season_number": 1,
+                          "episodes": [
+                            {
+                              "season_number": 1,
+                              "episode_number": 2,
+                              "name": "الحلقة الثانية",
+                              "overview": "ملخص الحلقة الثانية",
+                              "still_path": "/ep2.jpg",
+                              "runtime": 48,
+                              "air_date": "2008-01-27",
+                              "vote_average": 8.24
+                            },
+                            {
+                              "season_number": 1,
+                              "episode_number": 1,
+                              "name": "البداية",
+                              "overview": "ملخص الحلقة الأولى",
+                              "still_path": "/ep1.jpg",
+                              "runtime": 58,
+                              "air_date": "2008-01-20",
+                              "vote_average": 8.76
+                            }
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val client = TmdbProxyClient(OkHttpClient()).apply {
+                proxyBaseUrl = server.url("").toString().trimEnd('/')
+                fallbackApiKey = ""
+            }
+            val episodes = client.fetchSeasonEpisodes(tmdbId = "tmdb_tv_1396", season = 1, language = "ar-SA")
+            assertEquals(2, episodes.size)
+            assertEquals(1, episodes[0].episodeNumber)
+            assertEquals("البداية", episodes[0].name)
+            assertEquals("https://image.tmdb.org/t/p/w500/ep1.jpg", episodes[0].stillUrl)
+            assertEquals(58, episodes[0].runtimeMinutes)
+            assertEquals(8.8, episodes[0].rating!!, 0.01)
+            assertEquals(2, episodes[1].episodeNumber)
+            assertEquals("الحلقة الثانية", episodes[1].name)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

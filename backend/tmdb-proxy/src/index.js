@@ -12,6 +12,7 @@ const ALLOWED_TMDB_PATHS = [
   /^\/trending\/(all|movie|tv)\/(day|week)$/,
   /^\/(movie|tv)\/\d+$/,
   /^\/(movie|tv)\/\d+\/(external_ids|credits|videos|recommendations|similar)$/,
+  /^\/tv\/\d+\/season\/\d+$/,
   /^\/genre\/(movie|tv)\/list$/,
 ];
 
@@ -487,6 +488,60 @@ async function handleAuthAndAdmin(request, env, pathname) {
     }
   }
 
+  // Cloud Sync: GET /api/sync/state & POST /api/sync/state (Favorites, Continue Watching, Watched)
+  if (pathname === "/api/sync/state" && request.method === "GET") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    const row = await env.DB.prepare(
+      "SELECT state_json, updated_at FROM user_sync_state WHERE user_id = ?",
+    )
+      .bind(auth.user.id)
+      .first();
+    if (!row) {
+      return jsonResponse({
+        ok: true,
+        state: { favorites: [], continueWatching: [], watched: [] },
+        updatedAt: 0,
+      });
+    }
+    let parsed = { favorites: [], continueWatching: [], watched: [] };
+    try {
+      parsed = JSON.parse(row.state_json);
+    } catch {
+      // Fallback to empty structure
+    }
+    return jsonResponse({
+      ok: true,
+      state: parsed,
+      updatedAt: row.updated_at || 0,
+    });
+  }
+
+  if (pathname === "/api/sync/state" && request.method === "POST") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    const body = await readJsonBody(request);
+    if (!body || typeof body !== "object") {
+      return jsonResponse({ error: "Invalid JSON payload" }, 400);
+    }
+    const payload = {
+      favorites: Array.isArray(body.favorites) ? body.favorites.slice(0, 500) : [],
+      continueWatching: Array.isArray(body.continueWatching) ? body.continueWatching.slice(0, 200) : [],
+      watched: Array.isArray(body.watched) ? body.watched.slice(0, 2000) : [],
+    };
+    const serialized = JSON.stringify(payload);
+    if (serialized.length > 512 * 1024) {
+      return jsonResponse({ error: "Sync payload exceeds 512 KB limit" }, 413);
+    }
+    const now = Date.now();
+    await env.DB.prepare(
+      "INSERT INTO user_sync_state (user_id, state_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at",
+    )
+      .bind(auth.user.id, serialized, now)
+      .run();
+    return jsonResponse({ ok: true, updatedAt: now });
+  }
+
   return jsonResponse({ error: "Endpoint not found" }, 404);
 }
 
@@ -510,8 +565,8 @@ export default {
       });
     }
 
-    // Cloud Accounts & Admin API
-    if (pathname.startsWith("/auth/") || pathname.startsWith("/admin/")) {
+    // Cloud Accounts, Sync & Admin API
+    if (pathname.startsWith("/auth/") || pathname.startsWith("/admin/") || pathname.startsWith("/api/sync/")) {
       return handleAuthAndAdmin(request, env, pathname);
     }
 

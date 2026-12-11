@@ -22,6 +22,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class PublicIptvPreset(val title: String, val url: String) {
+    ARABIC("Free Arabic TV (iptv-org)", "https://iptv-org.github.io/iptv/languages/ara.m3u"),
+    EGYPT("Free Egypt TV (iptv-org)", "https://iptv-org.github.io/iptv/countries/eg.m3u"),
+    GLOBAL("Free Global TV (iptv-org)", "https://iptv-org.github.io/iptv/index.m3u"),
+}
+
 @HiltViewModel
 class PlaylistsViewModel @Inject constructor(
     private val playlistDao: PlaylistDao,
@@ -67,6 +73,11 @@ class PlaylistsViewModel @Inject constructor(
     fun stopQrPairing() {
         pairingServer.stopSession()
         _pairingSession.value = null
+    }
+
+    fun loadFreePublicChannels(preset: PublicIptvPreset) {
+        _statusMessage.value = "Loading ${preset.title}..."
+        addAndImportPlaylist(name = preset.title, sourceUri = preset.url)
     }
 
     fun addAndImportPlaylist(name: String, sourceUri: String) {

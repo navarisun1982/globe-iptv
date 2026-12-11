@@ -7,9 +7,14 @@ import com.globeiptv.core.database.CatalogDao
 import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.database.UserMediaStateEntity
 import com.globeiptv.core.database.UserStateDao
+import com.globeiptv.core.database.WatchedDao
+import com.globeiptv.core.database.WatchedItemEntity
 import com.globeiptv.core.metadata.MetadataRepository
 import com.globeiptv.core.model.AppSettings
 import com.globeiptv.core.model.ContentType
+import com.globeiptv.core.model.MetadataRecord
+import com.globeiptv.core.model.ProviderResult
+import com.globeiptv.core.model.StreamCandidate
 import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.pairing.CastDevice
@@ -17,12 +22,15 @@ import com.globeiptv.core.pairing.CastPlayRequest
 import com.globeiptv.core.pairing.GlobeCastConstants
 import com.globeiptv.core.pairing.GlobeCastSender
 import com.globeiptv.core.player.GlobePlayerController
+import com.globeiptv.core.player.NextEpisodeContext
 import com.globeiptv.core.player.OnlineSubtitle
 import com.globeiptv.core.player.PlaybackUiState
 import com.globeiptv.core.player.StreamFailoverQueue
 import com.globeiptv.core.player.TrackOption
+import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
+import com.globeiptv.feature.settings.CloudSyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,9 +47,12 @@ class PlayerViewModel @Inject constructor(
     val controller: GlobePlayerController,
     private val catalogDao: CatalogDao,
     private val userStateDao: UserStateDao,
+    private val watchedDao: WatchedDao,
     private val adultPinManager: AdultPinManager,
     private val metadataRepository: MetadataRepository,
+    private val scraperRepository: ScraperRepository,
     private val settingsRepository: AppSettingsRepository,
+    private val cloudSyncManager: CloudSyncManager,
     private val castSender: GlobeCastSender,
 ) : ViewModel() {
 
@@ -55,8 +66,18 @@ class PlayerViewModel @Inject constructor(
     private val _castStatus = MutableStateFlow<String?>(null)
     val castStatus: StateFlow<String?> = _castStatus.asStateFlow()
 
+    private val _nextEpisodeContext = MutableStateFlow<NextEpisodeContext?>(null)
+    val nextEpisodeContext: StateFlow<NextEpisodeContext?> = _nextEpisodeContext.asStateFlow()
+
+    private val _isLoadingNextEpisode = MutableStateFlow(false)
+    val isLoadingNextEpisode: StateFlow<Boolean> = _isLoadingNextEpisode.asStateFlow()
+
+    private val _nextEpisodeError = MutableStateFlow<String?>(null)
+    val nextEpisodeError: StateFlow<String?> = _nextEpisodeError.asStateFlow()
+
     private var currentEntry: MediaEntryEntity? = null
     private var autoSubtitleJob: Job? = null
+    private var nextEpisodeJob: Job? = null
 
     fun playEntry(entryId: Long, overrideUrl: String? = null) {
         viewModelScope.launch {
@@ -100,6 +121,8 @@ class PlayerViewModel @Inject constructor(
         val s = settingsRepository.settings.value
         controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
         val knownImdbId = StreamFailoverQueue.peekImdbId()
+        _nextEpisodeContext.value = StreamFailoverQueue.consumeNextEpisode()
+        _nextEpisodeError.value = null
         val queued = StreamFailoverQueue.consumeMatching(streamUrl)
         if (queued != null) {
             controller.playCandidateQueue(
@@ -296,7 +319,87 @@ class PlayerViewModel @Inject constructor(
 
     fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
 
+    fun playNextEpisode() {
+        val ctx = _nextEpisodeContext.value ?: return
+        if (_isLoadingNextEpisode.value) return
+        nextEpisodeJob?.cancel()
+        nextEpisodeJob = viewModelScope.launch {
+            _isLoadingNextEpisode.value = true
+            _nextEpisodeError.value = null
+            try {
+                val meta = MetadataRecord(
+                    cacheKey = "next_${ctx.tmdbId ?: ctx.seriesTitle}_${ctx.nextSeason}_${ctx.nextEpisode}",
+                    normalizedTitle = ctx.seriesTitle.lowercase(),
+                    year = ctx.year,
+                    contentType = ContentType.SERIES_EPISODE,
+                    displayTitle = ctx.seriesTitle,
+                    imdbId = ctx.imdbId,
+                    tmdbId = ctx.tmdbId,
+                )
+                val collected = mutableListOf<StreamCandidate>()
+                val seenUrls = HashSet<String>()
+                scraperRepository.resolveForMetadataFlow(
+                    metadata = meta,
+                    season = ctx.nextSeason,
+                    episode = ctx.nextEpisode,
+                    validateLinks = true,
+                    category = ctx.category,
+                ).collect { res ->
+                    if (res is ProviderResult.Success) {
+                        res.candidates.forEach { c ->
+                            if (seenUrls.add(c.streamUrl)) {
+                                collected.add(c)
+                            }
+                        }
+                    }
+                }
+                if (collected.isEmpty()) {
+                    _nextEpisodeError.value = "No streams found for ${ctx.formattedNextCode()}"
+                    return@launch
+                }
+                ctx.watchedBaseKey?.let { base ->
+                    val watchedKey = "${base}_S${ctx.nextSeason}E${ctx.nextEpisode}"
+                    watchedDao.markWatched(
+                        WatchedItemEntity(
+                            itemKey = watchedKey,
+                            title = "${ctx.seriesTitle} ${ctx.formattedNextCode()}",
+                            imdbId = ctx.imdbId,
+                            userName = settingsRepository.settings.value.signedInUserName,
+                        ),
+                    )
+                    cloudSyncManager.schedulePushAsync()
+                }
+                val ranked = com.globeiptv.core.model.StreamSourceRanker.rankCandidates(
+                    candidates = collected,
+                    preferArabic = settingsRepository.settings.value.subtitleLanguage.equals("Arabic", ignoreCase = true),
+                )
+                val nextTitle = "${ctx.seriesTitle} - ${ctx.formattedNextCode()}"
+                _nextEpisodeContext.value = ctx.advanceToFollowing()
+                controller.playCandidateQueue(
+                    title = nextTitle,
+                    candidates = ranked,
+                    startIndex = 0,
+                    isLive = false,
+                )
+                fetchAndAutoApplyOnlineSubtitles(
+                    title = ctx.seriesTitle,
+                    year = ctx.year,
+                    isSeries = true,
+                    season = ctx.nextSeason,
+                    episode = ctx.nextEpisode,
+                    knownImdbId = ctx.imdbId,
+                )
+            } finally {
+                _isLoadingNextEpisode.value = false
+            }
+        }
+    }
+
     fun selectTrack(option: TrackOption) = controller.selectTrack(option)
+
+    fun switchSource(index: Int) = controller.switchSource(index)
+
+    fun selectVideoQuality(maxHeight: Int?) = controller.selectVideoQuality(maxHeight)
 
     fun selectOnlineSubtitle(sub: OnlineSubtitle) {
         viewModelScope.launch {
@@ -366,6 +469,7 @@ class PlayerViewModel @Inject constructor(
                         durationMs = dur,
                     ),
                 )
+                cloudSyncManager.schedulePushAsync()
             }
         }
     }

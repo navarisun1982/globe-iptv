@@ -220,6 +220,9 @@ interface UserStateDao {
     @Query("SELECT * FROM user_media_state WHERE content_key = :contentKey")
     suspend fun getByKey(contentKey: String): UserMediaStateEntity?
 
+    @Query("SELECT * FROM user_media_state ORDER BY last_watched_at DESC LIMIT 200")
+    suspend fun getAll(): List<UserMediaStateEntity>
+
     @Query(
         """
         SELECT e.* FROM media_entries e
@@ -267,6 +270,9 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorite_items ORDER BY added_at DESC")
     fun observeAll(): Flow<List<FavoriteItemEntity>>
 
+    @Query("SELECT * FROM favorite_items ORDER BY added_at DESC")
+    suspend fun getAll(): List<FavoriteItemEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM favorite_items WHERE fav_key = :favKey)")
     fun observeIsFavorite(favKey: String): Flow<Boolean>
 
@@ -288,6 +294,9 @@ interface WatchedDao {
     @Query("SELECT * FROM watched_items ORDER BY watched_at DESC")
     fun observeAll(): Flow<List<WatchedItemEntity>>
 
+    @Query("SELECT * FROM watched_items ORDER BY watched_at DESC")
+    suspend fun getAll(): List<WatchedItemEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM watched_items WHERE item_key = :itemKey)")
     suspend fun isWatched(itemKey: String): Boolean
 
@@ -305,6 +314,9 @@ interface WatchedDao {
 interface ScraperProviderDao {
     @Query("SELECT * FROM scraper_providers ORDER BY priority ASC, name ASC")
     fun observeAll(): Flow<List<ScraperProviderEntity>>
+
+    @Query("SELECT COUNT(*) FROM scraper_providers")
+    suspend fun countAll(): Int
 
     @Query("SELECT * FROM scraper_providers WHERE enabled = 1 ORDER BY priority ASC")
     suspend fun getEnabled(): List<ScraperProviderEntity>

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
@@ -192,13 +194,34 @@ import com.globeiptv.feature.playlists.PlaylistsViewModel
 import com.globeiptv.feature.settings.AdultPinViewModel
 import com.globeiptv.feature.settings.ProviderLabUiState
 import com.globeiptv.core.scraper.ProviderHealthStatus
+import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.feature.settings.SettingsViewModel
 import com.globeiptv.feature.settings.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 @HiltAndroidApp
 class GlobeMobileApp : Application(), SingletonImageLoader.Factory {
+    @Inject
+    lateinit var scraperRepository: ScraperRepository
+
+    @Inject
+    lateinit var cloudSyncManager: com.globeiptv.feature.settings.CloudSyncManager
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        appScope.launch {
+            scraperRepository.autoSyncProvidersIfNeeded()
+        }
+        cloudSyncManager.pullInBackground()
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
             .memoryCache {
@@ -457,12 +480,14 @@ private fun GlobeMobileSplashOverlay(onFinished: () -> Unit) {
 private fun GlobeMobileRoot(
     homeViewModel: HomeViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
+    settingsViewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val appSettings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val showUpdateDialog by updateViewModel.showDialog.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -512,6 +537,11 @@ private fun GlobeMobileRoot(
                 drawerContainerColor = GlobeColors.SurfaceContainerLow,
                 drawerContentColor = GlobeColors.OnSurface,
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
                     Text(
                         text = "GLOBE IPTV",
@@ -565,6 +595,7 @@ private fun GlobeMobileRoot(
                 val utilityItems = listOf(
                     Triple("discover", "Discover", Icons.Default.Explore),
                     Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
+                    Triple("downloads", "Downloads", Icons.Default.Download),
                     Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
                     Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
                     Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
@@ -586,6 +617,8 @@ private fun GlobeMobileRoot(
                         ),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                     )
+                }
+                Spacer(Modifier.height(24.dp))
                 }
             }
         },
@@ -632,6 +665,13 @@ private fun GlobeMobileRoot(
                 composable("playlists") {
                     MobilePlaylistsScreen()
                 }
+                composable("downloads") {
+                    MobileDownloadsScreen(
+                        onPlayLocal = { title, uri ->
+                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(uri)}")
+                        },
+                    )
+                }
                 composable("account") {
                     MobileAccountScreen()
                 }
@@ -648,6 +688,7 @@ private fun GlobeMobileRoot(
                     MobileDetailScreen(
                         entryId = id,
                         discoveryId = null,
+                        isAdminSignedIn = appSettings.isAdminSignedIn,
                         onPlayEntry = { playId -> navController.navigate("player/$playId") },
                         onPlayDirectUrl = { title, url ->
                             navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
@@ -667,6 +708,7 @@ private fun GlobeMobileRoot(
                     MobileDetailScreen(
                         entryId = null,
                         discoveryId = discId,
+                        isAdminSignedIn = appSettings.isAdminSignedIn,
                         onPlayEntry = { playId -> navController.navigate("player/$playId") },
                         onPlayDirectUrl = { title, url ->
                             navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
@@ -1785,12 +1827,14 @@ private fun MobileDiscoverScreen(
 private fun MobileDetailScreen(
     entryId: Long?,
     discoveryId: String?,
+    isAdminSignedIn: Boolean = false,
     onPlayEntry: (Long) -> Unit,
     onPlayDirectUrl: (String, String) -> Unit,
     onPlayTrailer: (String?, String) -> Unit,
     onOpenDiscoveryDetail: (String) -> Unit,
     onOpenSettings: () -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
+    downloadsViewModel: com.globeiptv.feature.player.DownloadsViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(entryId, discoveryId) {
         if (entryId != null) {
@@ -1820,6 +1864,7 @@ private fun MobileDetailScreen(
             isLoading = state.isResolvingScrapers,
             candidates = state.streamCandidates,
             statusNotes = state.providerStatusNotes,
+            isAdminSignedIn = isAdminSignedIn,
             onBack = { showSourcesScreen = false },
             onRefresh = { viewModel.resolveScraperSources(clearExistingScrapers = true) },
             onOpenSettings = {
@@ -1830,18 +1875,70 @@ private fun MobileDetailScreen(
                 if (candidate.isDirectM3u && state.entry != null) {
                     onPlayEntry(state.entry!!.id)
                 } else {
+                    val isSeriesPlay = state.discoveryItem?.contentType == ContentType.SERIES_EPISODE ||
+                        state.metadata?.contentType == ContentType.SERIES_EPISODE
+                    val nextEpCtx = if (isSeriesPlay) {
+                        val maxEpCur = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)
+                            ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
+                        val totalSeasons = state.metadata?.totalSeasons
+                        val (nextS, nextE) = when {
+                            maxEpCur != null && state.selectedEpisode < maxEpCur -> state.selectedSeason to (state.selectedEpisode + 1)
+                            totalSeasons != null && state.selectedSeason < totalSeasons -> (state.selectedSeason + 1) to 1
+                            maxEpCur == null -> state.selectedSeason to (state.selectedEpisode + 1)
+                            else -> 0 to 0
+                        }
+                        if (nextS > 0 && nextE > 0) {
+                            val nextEpName = if (nextS == state.selectedSeason) {
+                                state.seasonEpisodes.firstOrNull { it.episodeNumber == nextE }?.name
+                            } else null
+                            com.globeiptv.core.player.NextEpisodeContext(
+                                seriesTitle = title,
+                                tmdbId = state.metadata?.tmdbId,
+                                imdbId = state.metadata?.imdbId ?: state.discoveryItem?.imdbId,
+                                year = state.metadata?.year ?: state.discoveryItem?.year,
+                                category = state.discoveryItem?.category,
+                                currentSeason = state.selectedSeason,
+                                currentEpisode = state.selectedEpisode,
+                                nextSeason = nextS,
+                                nextEpisode = nextE,
+                                nextEpisodeTitle = nextEpName,
+                                totalSeasons = totalSeasons,
+                                seasonEpisodeCounts = state.metadata?.seasonEpisodeCounts.orEmpty(),
+                                watchedBaseKey = viewModel.seriesWatchedBaseKey(),
+                            )
+                        } else null
+                    } else null
+                    if (isSeriesPlay) {
+                        viewModel.markEpisodeWatched(state.selectedSeason, state.selectedEpisode)
+                    }
                     StreamFailoverQueue.prepare(
                         list = state.streamCandidates,
                         selectedIndex = index,
                         imdbId = state.metadata?.imdbId ?: state.discoveryItem?.imdbId,
+                        nextEpisode = nextEpCtx,
                     )
-                    val playTitle = if (state.discoveryItem?.contentType == ContentType.SERIES_EPISODE) {
+                    val playTitle = if (isSeriesPlay) {
                         "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
                     } else {
                         title
                     }
                     onPlayDirectUrl(playTitle, candidate.streamUrl)
                 }
+            },
+            onDownloadCandidate = { candidate ->
+                val isSeriesDl = state.discoveryItem?.contentType == ContentType.SERIES_EPISODE ||
+                    state.metadata?.contentType == ContentType.SERIES_EPISODE
+                val dlTitle = if (isSeriesDl) {
+                    "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
+                } else {
+                    title
+                }
+                downloadsViewModel.startDownload(
+                    title = dlTitle,
+                    streamUrl = candidate.streamUrl,
+                    headers = candidate.headers,
+                    posterUrl = posterUrl,
+                )
             },
         )
         return
@@ -1943,6 +2040,7 @@ private fun MobileDetailScreen(
             item {
                 val maxSeason = state.metadata?.totalSeasons?.takeIf { it > 0 }
                 val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
+                    ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Row(
                         modifier = Modifier
@@ -1986,6 +2084,166 @@ private fun MobileDetailScreen(
                                 enabled = maxEp == null || state.selectedEpisode < maxEp,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) { Text("+", color = GlobeColors.OnSurface) }
+                        }
+                    }
+                }
+            }
+            if (state.isLoadingSeasonEpisodes) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
+                        Text("Loading Season ${state.selectedSeason} episodes...", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
+            } else if (state.seasonEpisodes.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Episodes — Season ${state.selectedSeason} (${state.seasonEpisodes.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = GlobeColors.OnSurface,
+                    )
+                }
+                items(state.seasonEpisodes, key = { "s${it.seasonNumber}_e${it.episodeNumber}" }) { ep ->
+                    val epWatchedKey = viewModel.episodeWatchedKey(ep.seasonNumber, ep.episodeNumber)
+                    val isEpWatched = epWatchedKey != null && epWatchedKey in state.watchedEpisodeKeys
+                    val isSelectedEp = ep.episodeNumber == state.selectedEpisode
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelectedEp) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainer,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = if (isSelectedEp) 1.5.dp else 0.dp,
+                                color = if (isSelectedEp) GlobeColors.ElectricCyan else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                viewModel.selectEpisode(ep.episodeNumber)
+                                showSourcesScreen = true
+                                viewModel.resolveScraperSources(
+                                    season = ep.seasonNumber,
+                                    episode = ep.episodeNumber,
+                                    clearExistingScrapers = true,
+                                )
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(GlobeColors.SurfaceContainerHigh),
+                            ) {
+                                AsyncImage(
+                                    model = ep.stillUrl ?: backdropUrl ?: posterUrl,
+                                    contentDescription = ep.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.Black.copy(alpha = 0.78f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text("E${ep.episodeNumber}", color = GlobeColors.ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                }
+                                if (isEpWatched) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xDD1B5E20))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    }
+                                }
+                                ep.runtimeMinutes?.let { mins ->
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.Black.copy(alpha = 0.78f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Text("${mins}m", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "${ep.episodeNumber}. ${ep.name}",
+                                    color = if (isSelectedEp) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                ep.overview?.let { ov ->
+                                    Text(
+                                        text = ov,
+                                        color = GlobeColors.OnSurfaceVariant,
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = ep.airDate.orEmpty(),
+                                        color = GlobeColors.OnSurfaceVariant,
+                                        fontSize = 10.sp,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (isEpWatched) Color(0x334CAF50) else GlobeColors.SurfaceContainerHigh,
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isEpWatched) Color(0xFF4CAF50) else GlobeColors.OutlineVariant,
+                                                shape = RoundedCornerShape(6.dp),
+                                            )
+                                            .clickable {
+                                                viewModel.toggleEpisodeWatched(ep.seasonNumber, ep.episodeNumber)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = if (isEpWatched) "✓ Watched" else "Mark Watched",
+                                            color = if (isEpWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2086,11 +2344,14 @@ private fun MobileSourcesScreen(
     isLoading: Boolean,
     candidates: List<com.globeiptv.core.model.StreamCandidate>,
     statusNotes: List<String>,
+    isAdminSignedIn: Boolean = false,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelectCandidate: (Int, com.globeiptv.core.model.StreamCandidate) -> Unit,
+    onDownloadCandidate: (com.globeiptv.core.model.StreamCandidate) -> Unit = {},
 ) {
+    var downloadToast by remember { mutableStateOf<String?>(null) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2171,8 +2432,10 @@ private fun MobileSourcesScreen(
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh Sources", tint = Color.White)
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Providers Settings", tint = Color.White)
+                    if (isAdminSignedIn) {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Default.Settings, contentDescription = "Providers Settings", tint = Color.White)
+                        }
                     }
                 }
             }
@@ -2184,6 +2447,19 @@ private fun MobileSourcesScreen(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
                 )
             }
+            downloadToast?.let { msg ->
+                Text(
+                    text = msg,
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(GlobeColors.PrimaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -2191,6 +2467,13 @@ private fun MobileSourcesScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 itemsIndexed(candidates) { index, candidate ->
+                    val badge = remember(candidate) { com.globeiptv.core.model.StreamSourceRanker.analyze(candidate) }
+                    val qualityColor = when (badge.qualityBadge) {
+                        "4K" -> Color(0xFFF5C518)
+                        "1080p" -> GlobeColors.ElectricCyan
+                        "720p" -> Color(0xFF4CAF50)
+                        else -> Color(0xFF90CAF9)
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2198,22 +2481,70 @@ private fun MobileSourcesScreen(
                             .background(Color(0xCC181B22))
                             .clickable { onSelectCandidate(index, candidate) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "${candidate.qualityLabel} • ${candidate.sourceName}",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (candidate.isDirectM3u) "M3U Direct" else "Direct Stream",
-                            color = GlobeColors.ElectricCyan,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(qualityColor.copy(alpha = 0.2f))
+                                    .border(1.dp, qualityColor, RoundedCornerShape(5.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(badge.qualityBadge, color = qualityColor, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(GlobeColors.SurfaceContainerHigh)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(badge.protocolBadge, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (badge.isArabicSubbed) Color(0x334CAF50) else Color(0x337C8AA6))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = badge.languageBadge,
+                                    color = if (badge.isArabicSubbed) Color(0xFF81C784) else Color(0xFFB0BEC5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = candidate.sourceName,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = {
+                                    onDownloadCandidate(candidate)
+                                    downloadToast = "⬇ Download started — check Downloads in the menu"
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Download for offline",
+                                    tint = GlobeColors.ElectricCyan,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -2241,8 +2572,10 @@ private fun MobileSourcesScreen(
                                 ) {
                                     Text("Retry", fontWeight = FontWeight.Bold)
                                 }
-                                OutlinedButton(onClick = onOpenSettings) {
-                                    Text("Provider Lab", color = GlobeColors.ElectricCyan)
+                                if (isAdminSignedIn) {
+                                    OutlinedButton(onClick = onOpenSettings) {
+                                        Text("Provider Lab", color = GlobeColors.ElectricCyan)
+                                    }
                                 }
                             }
                         }
@@ -2339,11 +2672,16 @@ private fun MobilePlayerScreen(
     val subColorArgb = appSettings.subtitleColor.argb
     val castDevices by viewModel.castDevices.collectAsStateWithLifecycle()
     val castStatus by viewModel.castStatus.collectAsStateWithLifecycle()
+    val nextEpisodeContext by viewModel.nextEpisodeContext.collectAsStateWithLifecycle()
+    val isLoadingNextEpisode by viewModel.isLoadingNextEpisode.collectAsStateWithLifecycle()
+    val nextEpisodeError by viewModel.nextEpisodeError.collectAsStateWithLifecycle()
     var showControls by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var showTracksDialog by remember { mutableStateOf(false) }
     var showCastDialog by remember { mutableStateOf(false) }
+    var showSourcesDialog by remember { mutableStateOf(false) }
+    var showQualityDialog by remember { mutableStateOf(false) }
     var manualTvIp by remember { mutableStateOf("") }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
@@ -2388,8 +2726,9 @@ private fun MobilePlayerScreen(
     }
 
     val isEffectivelyPlaying = state.isPlaying || state.playWhenReady
-    LaunchedEffect(showControls, isEffectivelyPlaying, isLocked, isScrubbing, controlsTouchSeq) {
-        if (showControls && isEffectivelyPlaying && !isLocked && !isScrubbing) {
+    val anyDialogOpen = showTracksDialog || showCastDialog || showSourcesDialog || showQualityDialog
+    LaunchedEffect(showControls, isEffectivelyPlaying, isLocked, isScrubbing, anyDialogOpen, controlsTouchSeq) {
+        if (showControls && isEffectivelyPlaying && !isLocked && !isScrubbing && !anyDialogOpen) {
             delay(3500L)
             showControls = false
         }
@@ -2401,6 +2740,114 @@ private fun MobilePlayerScreen(
         val m = (totalSec % 3600) / 60
         val s = totalSec % 60
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    if (showSourcesDialog) {
+        AlertDialog(
+            onDismissRequest = { showSourcesDialog = false },
+            containerColor = GlobeColors.SurfaceContainer,
+            title = {
+                Text(
+                    "Switch Source (${state.availableSources.size})",
+                    color = GlobeColors.OnSurface,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(state.availableSources) { idx, candidate ->
+                        val isActive = idx == state.activeSourceIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isActive) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh)
+                                .border(
+                                    width = if (isActive) 1.5.dp else 0.dp,
+                                    color = if (isActive) GlobeColors.ElectricCyan else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable {
+                                    viewModel.switchSource(idx)
+                                    showSourcesDialog = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "${candidate.qualityLabel} • ${candidate.sourceName}",
+                                    color = if (isActive) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (candidate.isDirectM3u) "M3U Direct" else "Server #${idx + 1}",
+                                    color = GlobeColors.OnSurfaceVariant,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            if (isActive) {
+                                Text("● Active", color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSourcesDialog = false }) {
+                    Text("Close", color = GlobeColors.ElectricCyan)
+                }
+            },
+        )
+    }
+
+    if (showQualityDialog) {
+        AlertDialog(
+            onDismissRequest = { showQualityDialog = false },
+            containerColor = GlobeColors.SurfaceContainer,
+            title = { Text("Video Quality", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.videoQualities.forEach { q ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (q.isSelected) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh)
+                                .clickable {
+                                    viewModel.selectVideoQuality(q.maxHeight)
+                                    showQualityDialog = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = q.label,
+                                color = if (q.isSelected) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                                fontWeight = if (q.isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 14.sp,
+                            )
+                            if (q.isSelected) {
+                                Text("✓", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQualityDialog = false }) {
+                    Text("Close", color = GlobeColors.ElectricCyan)
+                }
+            },
+        )
     }
 
     if (showTracksDialog) {
@@ -2681,6 +3128,55 @@ private fun MobilePlayerScreen(
             }
         }
 
+        // Floating "Next Episode" CTA during the last 90 seconds (credits window) of a series episode
+        val remainingMs = (state.durationMs - state.positionMs).coerceAtLeast(0L)
+        val showNextEpisodeCta = nextEpisodeContext != null &&
+            !state.isLive &&
+            state.durationMs > 120_000L &&
+            remainingMs <= 90_000L
+        if (showNextEpisodeCta || isLoadingNextEpisode || nextEpisodeError != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 92.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                nextEpisodeError?.let { err ->
+                    Text(
+                        text = err,
+                        color = GlobeColors.Error,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.8f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                nextEpisodeContext?.let { nextCtx ->
+                    Button(
+                        onClick = viewModel::playNextEpisode,
+                        enabled = !isLoadingNextEpisode,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        if (isLoadingNextEpisode) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.OnPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Loading ${nextCtx.formattedNextCode()}...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Next Episode • ${nextCtx.formattedNextCode()}", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         if (showControls) {
             if (isLocked) {
                 IconButton(
@@ -2716,6 +3212,39 @@ private fun MobilePlayerScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.availableSources.size > 1) {
+                            TextButton(
+                                onClick = {
+                                    controlsTouchSeq++
+                                    showSourcesDialog = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    "Sources (${state.availableSources.size})",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        if (state.videoQualities.size > 1) {
+                            val activeQ = state.videoQualities.firstOrNull { it.isSelected }?.label ?: "Auto"
+                            TextButton(
+                                onClick = {
+                                    controlsTouchSeq++
+                                    showQualityDialog = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    activeQ,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
                         IconButton(onClick = {
                             aspectMode = when (aspectMode) {
                                 AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -2854,6 +3383,111 @@ private fun MobilePlayerScreen(
 }
 
 @Composable
+private fun MobileDownloadsScreen(
+    onPlayLocal: (String, String) -> Unit,
+    viewModel: com.globeiptv.feature.player.DownloadsViewModel = hiltViewModel(),
+) {
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(GlobeColors.NearBlack)
+            .padding(GlobeMetrics.MobilePagePadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text(
+                text = "Offline Downloads (${downloads.size})",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Black,
+                color = GlobeColors.OnSurface,
+            )
+            Text(
+                text = "Downloaded movies & episodes play without Internet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = GlobeColors.OnSurfaceVariant,
+            )
+        }
+        if (downloads.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("No offline downloads yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Tap the ⬇ download icon next to any source when watching a movie or episode to save it offline.",
+                            color = GlobeColors.OnSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+        items(downloads, key = { it.id }) { item ->
+            val sizeMb = item.sizeBytes / (1024.0 * 1024.0)
+            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!item.posterUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = item.posterUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(item.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val statusText = when (item.status) {
+                                com.globeiptv.core.player.OfflineDownloadStatus.DOWNLOADING ->
+                                    "Downloading ${item.progressPercent}% • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}"
+                                com.globeiptv.core.player.OfflineDownloadStatus.COMPLETED ->
+                                    "✓ Ready Offline • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}"
+                                com.globeiptv.core.player.OfflineDownloadStatus.FAILED ->
+                                    "✕ Failed: ${item.errorMessage ?: "Unknown error"}"
+                            }
+                            Text(
+                                text = statusText,
+                                color = when (item.status) {
+                                    com.globeiptv.core.player.OfflineDownloadStatus.COMPLETED -> Color(0xFF66BB6A)
+                                    com.globeiptv.core.player.OfflineDownloadStatus.FAILED -> GlobeColors.Error
+                                    else -> GlobeColors.ElectricCyan
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (item.status == com.globeiptv.core.player.OfflineDownloadStatus.COMPLETED) {
+                            IconButton(onClick = { onPlayLocal(item.title, item.localFileUriString()) }) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play Offline", tint = GlobeColors.ElectricCyan)
+                            }
+                        }
+                        IconButton(onClick = { viewModel.deleteDownload(item.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = GlobeColors.Error)
+                        }
+                    }
+                    if (item.status == com.globeiptv.core.player.OfflineDownloadStatus.DOWNLOADING) {
+                        LinearProgressIndicator(
+                            progress = { (item.progressPercent / 100f).coerceIn(0f, 1f) },
+                            color = GlobeColors.ElectricCyan,
+                            trackColor = GlobeColors.SurfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MobilePlaylistsScreen(
     viewModel: PlaylistsViewModel = hiltViewModel(),
 ) {
@@ -2870,6 +3504,47 @@ private fun MobilePlaylistsScreen(
             .padding(GlobeMetrics.MobilePagePadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Load Free Public Channels (iptv-org)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = GlobeColors.ElectricCyan,
+                    )
+                    Text(
+                        text = "One-tap open-source free-to-air live TV playlists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlobeColors.OnSurfaceVariant,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            Button(
+                                onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.ARABIC) },
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            ) {
+                                Text("Arabic TV", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.EGYPT) },
+                            ) {
+                                Text("Egypt TV", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.GLOBAL) },
+                            ) {
+                                Text("Global TV", color = GlobeColors.OnSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             Text("M3U / M3U8 Subscriptions", style = MaterialTheme.typography.titleLarge, color = GlobeColors.OnSurface)
             Spacer(Modifier.height(8.dp))
@@ -3382,7 +4057,11 @@ private fun MobileSettingsScreen(
         }
 
         // ── FREE METADATA & JSON SCRAPER ──
-        item { SettingsSectionHeader("METADATA & JSON SCRAPER") }
+        item {
+            SettingsSectionHeader(
+                if (settings.isAdminSignedIn) "METADATA & JSON SCRAPER" else "METADATA",
+            )
+        }
         item {
             SettingsCheckTile(
                 title = "Auto IMDb Rating & Cast Info",
@@ -3406,11 +4085,12 @@ private fun MobileSettingsScreen(
                 }
             }
         }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("JSON Scraper Manager (Stremio / JSON API / CSS)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    Text("${providers.size} provider(s) configured", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        if (settings.isAdminSignedIn) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("JSON Scraper Manager (Admin Only)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text("${providers.size} provider(s) configured • Auto-syncs every 12h", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = providersUrl,
                         onValueChange = { providersUrl = it },
@@ -3453,6 +4133,14 @@ private fun MobileSettingsScreen(
                                 enabled = !scraperImportState.isLoading,
                             ) {
                                 Text("Pick .json File", color = GlobeColors.OnSurface)
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = viewModel::syncDefaultProvidersNow,
+                                enabled = !scraperImportState.isLoading,
+                            ) {
+                                Text("Sync GitHub", color = GlobeColors.ElectricCyan)
                             }
                         }
                         item {
@@ -3604,6 +4292,7 @@ private fun MobileSettingsScreen(
                     }
                 }
             }
+        }
         }
 
         // ── SYSTEM ──
@@ -3799,6 +4488,101 @@ private fun MobileAccountScreen(
                             }
                             OutlinedButton(onClick = viewModel::signOut) {
                                 Text("Sign Out", color = GlobeColors.OnSurface)
+                            }
+                        }
+                        var showChangePassword by remember { mutableStateOf(false) }
+                        var currentPasswordInput by remember { mutableStateOf("") }
+                        var newPasswordInput by remember { mutableStateOf("") }
+                        var confirmPasswordInput by remember { mutableStateOf("") }
+                        var localPasswordError by remember { mutableStateOf<String?>(null) }
+
+                        LaunchedEffect(authState.info) {
+                            if (authState.info?.contains("Password updated", ignoreCase = true) == true) {
+                                currentPasswordInput = ""
+                                newPasswordInput = ""
+                                confirmPasswordInput = ""
+                                localPasswordError = null
+                                showChangePassword = false
+                            }
+                        }
+
+                        HorizontalDivider(color = GlobeColors.OutlineVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = viewModel::syncCloudNow,
+                                enabled = !authState.isBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GlobeColors.ElectricCyan,
+                                    contentColor = GlobeColors.OnPrimary,
+                                ),
+                            ) {
+                                Text("Sync Cloud Now", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    showChangePassword = !showChangePassword
+                                    localPasswordError = null
+                                },
+                                enabled = !authState.isBusy,
+                            ) {
+                                Text(
+                                    text = if (showChangePassword) "Hide Password" else "Change Password",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (showChangePassword) {
+                            OutlinedTextField(
+                                value = currentPasswordInput,
+                                onValueChange = { currentPasswordInput = it; localPasswordError = null },
+                                label = { Text("Current Password") },
+                                singleLine = true,
+                                enabled = !authState.isBusy,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = newPasswordInput,
+                                onValueChange = { newPasswordInput = it; localPasswordError = null },
+                                label = { Text("New Password (min 4 chars)") },
+                                singleLine = true,
+                                enabled = !authState.isBusy,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = confirmPasswordInput,
+                                onValueChange = { confirmPasswordInput = it; localPasswordError = null },
+                                label = { Text("Confirm New Password") },
+                                singleLine = true,
+                                enabled = !authState.isBusy,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            localPasswordError?.let { err ->
+                                Text(err, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    when {
+                                        currentPasswordInput.isBlank() -> localPasswordError = "Enter your current password"
+                                        newPasswordInput.length < 4 -> localPasswordError = "New password must be at least 4 characters"
+                                        newPasswordInput != confirmPasswordInput -> localPasswordError = "New passwords do not match"
+                                        else -> {
+                                            localPasswordError = null
+                                            viewModel.changeOnlinePassword(currentPasswordInput, newPasswordInput)
+                                        }
+                                    }
+                                },
+                                enabled = !authState.isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            ) {
+                                if (authState.isBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GlobeColors.OnPrimary, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text("Update Password", fontWeight = FontWeight.Bold)
                             }
                         }
                     } else {
