@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-11T20:10:00Z",
+  "updatedAtUtc": "2026-12-11T20:17:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -83,6 +83,81 @@
         "anime",
         "arabic",
         "global"
+      ]
+    },
+    {
+      "id": "cncverse_bridge_stremio",
+      "name": "CNCVerse Bridge (Direct HTTP)",
+      "enabled": true,
+      "priority": 4,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://cncverse.dpdns.org/u/p_0w1h8kl2m1r1eu",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": ""
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
+      },
+      "categories": [
+        "all"
+      ]
+    },
+    {
+      "id": "kydra_web_stremio",
+      "name": "Kydra Web (HLS Direct)",
+      "enabled": true,
+      "priority": 5,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://kydra-web-addon-242i.onrender.com",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": ""
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
+      },
+      "categories": [
+        "all"
+      ]
+    },
+    {
+      "id": "penguplay_stremio",
+      "name": "PenguPlay (MP4 Direct)",
+      "enabled": true,
+      "priority": 6,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://pengu.uk",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": ""
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
+      },
+      "categories": [
+        "all"
       ]
     },
     {
