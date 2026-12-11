@@ -15,3 +15,4 @@ captures/
 *.jks
 .wrangler/
 **/.wrangler/
+vercel-feeds/
