@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-11T02:58:00Z",
+  "updatedAtUtc": "2026-12-11T20:10:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -25,6 +25,64 @@
       },
       "categories": [
         "all"
+      ]
+    },
+    {
+      "id": "tarboosh_stremio",
+      "name": "Tarboosh (طربوش · عربي وعالمي)",
+      "enabled": true,
+      "priority": 2,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://tarboosh.wixct.cc",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": ""
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
+      },
+      "categories": [
+        "all",
+        "arabic",
+        "turkish",
+        "kids",
+        "anime",
+        "global"
+      ]
+    },
+    {
+      "id": "armation_arabic_dub",
+      "name": "Armation (كرتون وأنيميشن مدبلج)",
+      "enabled": true,
+      "priority": 3,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://armation.vercel.app",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "search": {
+        "urlTemplate": ""
+      },
+      "extract": {
+        "mode": "stremio_addon",
+        "streamArrayKey": "streams",
+        "urlField": "url"
+      },
+      "categories": [
+        "kids",
+        "anime",
+        "arabic",
+        "global"
       ]
     },
     {
