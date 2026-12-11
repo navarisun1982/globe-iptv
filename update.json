@@ -1,8 +1,8 @@
 {
   "versionCode": 25,
   "versionName": "1.3.5.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/app-mobile-universal-release.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/app-tv-universal-release.apk",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.0/Globe_IPTV_Android_TV_Universal.apk",
   "changelogEn": "v1.3.5.0: Automatic background providers.json Auto-Sync (12h + first run) & Admin-only Providers Manager; In-Player Source Switcher & adaptive HLS/DASH Quality Selector + unified Mobile/TV Player; Visual Episode Picker with episode thumbnails, summaries, per-episode Watched toggle & Next Episode CTA; Smart Source Ranking with Quality/Protocol/Language badges + Open-Source backup subtitles fallback; Two-way Cloud Sync (Favorites, Continue Watching, Watched) via Cloudflare D1; One-tap Free Public Live TV (iptv-org) & Mobile Offline Downloads; Change Password in Account; signed Release APKs.",
   "changelogAr": "الإصدار 1.3.5.0: مزامنة تلقائية لملف providers.json في الخلفية (كل 12 ساعة وعند أول تشغيل) وإخفاء إدارة المصادر عن المستخدم العادي (للـ Admin فقط)؛ تبديل سريع بين السيرفرات واختيار الجودة من داخل المشغّل مع توحيد مشغّل الموبايل والـ TV؛ قائمة الحلقات المرئية بالصور والأسماء والملخصات وعلامة المشاهدة وزر Next Episode؛ الترتيب الذكي للمصادر مع بادجات الجودة واللغة + مصدر ترجمة احتياطي مفتوح المصدر؛ مزامنة سحابية تلقائية بين الموبايل والـ TV عبر Cloudflare D1؛ تحميل القنوات المفتوحة (iptv-org) بضغطة واحدة + التحميل للمشاهدة أوفلاين على الموبايل + تغيير كلمة المرور من شاشة Account؛ نسخ Release موقّعة رسمياً.",
   "forceUpdate": false,
