@@ -1,0 +1,14 @@
+{
+  "passed": 7,
+  "checks": [
+    "Reported trap: Down exits the category filter and reaches the first movie",
+    "Seven categories start on a card and accept numeric-only Samsung arrow events",
+    "Type selector opens with OK, changes with Down, applies with OK, and returns focus to movies",
+    "Samsung Back closes the selector and restores its trigger; Down still reaches movies",
+    "Physical left/right respect both language layouts, row boundaries and the side menu",
+    "D-pad and OK alone open the selected film, its Play action, a source, and mocked playback",
+    "Settings selectors use remote buttons and can be exited with Back and Down"
+  ],
+  "environment": "DOM with deterministic screen rectangles and mocked Samsung AVPlay",
+  "tv_verified": false
+}

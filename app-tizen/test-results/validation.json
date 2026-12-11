@@ -1,0 +1,53 @@
+{
+  "version": "0.1.1",
+  "core_tests": {
+    "passed": 11,
+    "failed": 0
+  },
+  "integration": {
+    "passed": 8,
+    "checks": [
+      "Arabic home, API-shaped catalog and provider initialization",
+      "Source search, explicit Android-only failure and native playback lifecycle (mock API)",
+      "Favorite and resume data saved; seek and subtitle commands sent",
+      "M3U import, Arabic library search and rollback after 450 staged refresh records",
+      "Season and episode selection; completed episode opens the next episode",
+      "Cloud favorite import merges locally and sends no remote library state writes",
+      "Language, menu labels and page direction switch to English",
+      "Late asynchronous preparation cannot start a canceled video"
+    ],
+    "environment": "JSDOM + fake-indexeddb; mock public APIs and Samsung AVPlay",
+    "visual_layout_verified": false,
+    "hardware_verified": false
+  },
+  "remote_navigation": {
+    "passed": 7,
+    "checks": [
+      "Reported trap: Down exits the category filter and reaches the first movie",
+      "Seven categories start on a card and accept numeric-only Samsung arrow events",
+      "Type selector opens with OK, changes with Down, applies with OK, and returns focus to movies",
+      "Samsung Back closes the selector and restores its trigger; Down still reaches movies",
+      "Physical left/right respect both language layouts, row boundaries and the side menu",
+      "D-pad and OK alone open the selected film, its Play action, a source, and mocked playback",
+      "Settings selectors use remote buttons and can be exited with Back and Down"
+    ],
+    "environment": "DOM with deterministic screen rectangles and mocked Samsung AVPlay",
+    "tv_verified": false
+  },
+  "regression_before_update": {
+    "reproduced": true,
+    "failure": "Arrow Down must leave the category filter and reach a movie; active=SELECT#catalog-type"
+  },
+  "browser": {
+    "status": "not_run",
+    "reason": "No executable local browser is installed; attempted browser download was unavailable.",
+    "hardware_tested": false
+  },
+  "user_report": {
+    "previous_version": "0.1.0",
+    "installed_and_catalog_loaded": true,
+    "reported_issue": "focus trapped on top selector"
+  },
+  "updated_build_on_tv_verified": false,
+  "tv_decoding_verified": false
+}

@@ -1,0 +1,16 @@
+{
+  "passed": 8,
+  "checks": [
+    "Arabic home, API-shaped catalog and provider initialization",
+    "Source search, explicit Android-only failure and native playback lifecycle (mock API)",
+    "Favorite and resume data saved; seek and subtitle commands sent",
+    "M3U import, Arabic library search and rollback after 450 staged refresh records",
+    "Season and episode selection; completed episode opens the next episode",
+    "Cloud favorite import merges locally and sends no remote library state writes",
+    "Language, menu labels and page direction switch to English",
+    "Late asynchronous preparation cannot start a canceled video"
+  ],
+  "environment": "JSDOM + fake-indexeddb; mock public APIs and Samsung AVPlay",
+  "visual_layout_verified": false,
+  "hardware_verified": false
+}
