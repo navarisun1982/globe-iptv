@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAtUtc": "2026-12-11T02:52:00Z",
+  "updatedAtUtc": "2026-12-11T02:58:00Z",
   "providers": [
     {
       "id": "notorrent_stremio",
@@ -590,7 +590,7 @@
         "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
       },
       "search": {
-        "urlTemplate": "{baseUrl}/?s={titleEncoded}",
+        "urlTemplate": "{baseUrl}/search.php?keywords={titleEncoded}",
         "resultSelector": "a[href*='watch.php?vid='], a[href*='video.php?vid='], a[href*='play.php?vid=']",
         "hrefAttr": "href"
       },
@@ -661,8 +661,41 @@
         "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
       },
       "categories": [
+        "turkish",
         "arabic",
         "global"
+      ]
+    },
+    {
+      "id": "wecima_energy_arabic",
+      "name": "WeCima (وي سيما)",
+      "enabled": true,
+      "priority": 10,
+      "supports": [
+        "movie",
+        "series"
+      ],
+      "baseUrl": "https://wecima.energy",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8"
+      },
+      "search": {
+        "urlTemplate": "{baseUrl}/search/{titleEncoded}/",
+        "resultSelector": "a[title][href], .GridItem a[href], article a[href]",
+        "hrefAttr": "href"
+      },
+      "extract": {
+        "mode": "webview_sniffer",
+        "streamSelector": "iframe[src]",
+        "streamAttr": "src",
+        "regexFallback": "(https?://[^\"'\\s]+(?:\\.m3u8|\\.mp4)[^\"'\\s]*)"
+      },
+      "categories": [
+        "arabic",
+        "global",
+        "turkish",
+        "indian"
       ]
     },
     {
