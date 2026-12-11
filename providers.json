@@ -272,7 +272,7 @@
     {
       "id": "vidsrc_to",
       "name": "Vidsrc.to (IMDb WebView)",
-      "enabled": false,
+      "enabled": true,
       "priority": 6,
       "supports": [
         "movie",
@@ -301,7 +301,7 @@
     {
       "id": "autoembed_me",
       "name": "AutoEmbed.me (IMDb WebView)",
-      "enabled": false,
+      "enabled": true,
       "priority": 7,
       "supports": [
         "movie",
@@ -388,7 +388,7 @@
     {
       "id": "twoembed_cc_tmdb",
       "name": "2Embed (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 10,
       "supports": [
         "movie",
@@ -475,7 +475,7 @@
     {
       "id": "prstej_arabic_movies",
       "name": "Prstej Arabic Movies (عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 13,
       "supports": [
         "movie"
@@ -504,7 +504,7 @@
     {
       "id": "prstej_arabic_series",
       "name": "Prstej Arabic Series (مسلسلات عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 14,
       "supports": [
         "series"
@@ -651,7 +651,7 @@
     {
       "id": "akwam_arabic",
       "name": "Akwam (أكوام عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 17,
       "supports": [
         "movie",
@@ -982,7 +982,7 @@
     {
       "id": "animekai_anime",
       "name": "AnimeKai (Anime)",
-      "enabled": false,
+      "enabled": true,
       "priority": 21,
       "supports": [
         "movie",
@@ -1042,7 +1042,7 @@
     {
       "id": "stardima_kids_ar",
       "name": "Stardima Kids & Cartoons (كرتون عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 23,
       "supports": [
         "movie",
@@ -1102,7 +1102,7 @@
     {
       "id": "vidsrc_sh_tmdb",
       "name": "VidSrc.sh (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 25,
       "supports": [
         "movie",
@@ -1160,7 +1160,7 @@
     {
       "id": "vidsrc_su_tmdb",
       "name": "VidSrc.su (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 27,
       "supports": [
         "movie",
@@ -1218,7 +1218,7 @@
     {
       "id": "vidprime_top_tmdb",
       "name": "VidPrime (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 29,
       "supports": [
         "movie",
@@ -1276,7 +1276,7 @@
     {
       "id": "multiembed_mov_tmdb",
       "name": "MultiEmbed (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 31,
       "supports": [
         "movie",
@@ -1305,7 +1305,7 @@
     {
       "id": "nontongo_win_tmdb",
       "name": "NontonGo (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 32,
       "supports": [
         "movie",
@@ -1392,7 +1392,7 @@
     {
       "id": "vidnest_fun_tmdb",
       "name": "VidNest (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 35,
       "supports": [
         "movie",
@@ -1421,7 +1421,7 @@
     {
       "id": "mapple_fun_tmdb",
       "name": "Mapple.fun (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 36,
       "supports": [
         "movie",
@@ -1508,7 +1508,7 @@
     {
       "id": "viduki_net_tmdb",
       "name": "Viduki (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 39,
       "supports": [
         "movie",
@@ -1537,7 +1537,7 @@
     {
       "id": "sevenmovies_mn_tmdb",
       "name": "7Movies.mn (TMDB Multi-Lang)",
-      "enabled": false,
+      "enabled": true,
       "priority": 40,
       "supports": [
         "movie",
@@ -1566,7 +1566,7 @@
     {
       "id": "iegybest_cimawbas_movies",
       "name": "CimaWBas Arabic Movies (عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 41,
       "supports": [
         "movie"
@@ -1595,7 +1595,7 @@
     {
       "id": "iegybest_cimawbas_series",
       "name": "CimaWBas Arabic Series (مسلسلات عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 42,
       "supports": [
         "series"
@@ -1654,7 +1654,7 @@
     {
       "id": "halacima_arabic",
       "name": "HalaCima Arabic (عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 44,
       "supports": [
         "movie",
@@ -1684,7 +1684,7 @@
     {
       "id": "qesset_esheq_arabic",
       "name": "3isk Qesset Esheq (مسلسلات تركي/عربي)",
-      "enabled": false,
+      "enabled": true,
       "priority": 45,
       "supports": [
         "series"
@@ -1741,7 +1741,7 @@
     {
       "id": "kissasian_gr_korean",
       "name": "KissAsian (Korean Drama)",
-      "enabled": false,
+      "enabled": true,
       "priority": 47,
       "supports": [
         "movie",
@@ -1770,7 +1770,7 @@
     {
       "id": "dramahood_korean",
       "name": "DramaHood (Korean Drama)",
-      "enabled": false,
+      "enabled": true,
       "priority": 48,
       "supports": [
         "movie",
@@ -1858,7 +1858,7 @@
     {
       "id": "miruro_tv_anime",
       "name": "Miruro.tv (Anime)",
-      "enabled": false,
+      "enabled": true,
       "priority": 51,
       "supports": [
         "movie",
