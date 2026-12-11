@@ -4,11 +4,11 @@ Native Kotlin multi-module IPTV application targeting **Android 8.0+ (API 26+)**
 
 ## Downloads / التحميل
 
-- **Android Mobile & Android TV (`v1.3.5.0`):** Download the signed APKs from the [Latest Release (`v1.3.5.0`)](https://github.com/navarisun1982/globe-iptv/releases/tag/v1.3.5.0).
-- **Samsung Smart TV — Tizen 6.0+ (`samsung-v0.1.1`):**
-  - Direct WGT download: [Globe_IPTV_Samsung_Test_0.1.1.wgt](https://github.com/navarisun1982/globe-iptv/releases/download/samsung-v0.1.1/Globe_IPTV_Samsung_Test_0.1.1.wgt)
-  - Release page: [Globe IPTV Samsung Tizen v0.1.1](https://github.com/navarisun1982/globe-iptv/releases/tag/samsung-v0.1.1)
-  - Arabic installation guide (via Apps2Samsung): [app-tizen/README_AR.md](app-tizen/README_AR.md)
+All platforms are published together in the **[Latest Release (`v1.3.5.0`)](https://github.com/navarisun1982/globe-iptv/releases/tag/v1.3.5.0)**:
+
+- **Android Mobile:** [app-mobile-universal-release.apk](https://github.com/navarisun1982/globe-iptv/releases/download/v1.3.5.0/app-mobile-universal-release.apk)
+- **Android TV:** [app-tv-universal-release.apk](https://github.com/navarisun1982/globe-iptv/releases/download/v1.3.5.0/app-tv-universal-release.apk)
+- **Samsung Smart TV (Tizen 6.0+):** [Globe_IPTV_Samsung_Test_0.1.1.wgt](https://github.com/navarisun1982/globe-iptv/releases/download/v1.3.5.0/Globe_IPTV_Samsung_Test_0.1.1.wgt) — [دليل التثبيت بالعربي (`app-tizen/README_AR.md`)](app-tizen/README_AR.md)
 
 ## Architecture Highlights
 
