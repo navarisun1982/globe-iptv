@@ -2,6 +2,7 @@ package com.globeiptv.core.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -12,13 +13,16 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.globeiptv.core.model.StreamCandidate
 import dagger.Module
@@ -68,6 +72,7 @@ data class PlaybackUiState(
     val streamUrl: String = "",
     val isLive: Boolean = false,
     val isPlaying: Boolean = false,
+    val playWhenReady: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -154,6 +159,10 @@ class GlobePlayerController @Inject constructor(
     private var activeOnlineSubtitleIndex: Int = -1
     private var userManuallyDisabledSubs: Boolean = false
     private var autoSelectedTrackForCurrentMedia: Boolean = false
+    private var retryCountForCurrentSource: Int = 0
+    private var pendingSeekTargetMs: Long? = null
+    private var pendingSeekUntilMs: Long = 0L
+    private var lastGoodPositionMs: Long = 0L
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -161,9 +170,11 @@ class GlobePlayerController @Inject constructor(
     fun getOrCreatePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
 
+        // Industry-standard IPTV/Streaming LoadControl (fast 1.5s start + 15s instant back-buffer for -10s rewind)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
+            .setBackBuffer(15_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val renderersFactory = DefaultRenderersFactory(context)
@@ -179,21 +190,44 @@ class GlobePlayerController @Inject constructor(
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
         player.volume = 1.0f
 
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    _state.update { it.copy(isPlaying = isPlaying) }
+                    _state.update { cur ->
+                        cur.copy(
+                            isPlaying = isPlaying,
+                            playWhenReady = player.playWhenReady,
+                            errorMessage = if (isPlaying) null else cur.errorMessage,
+                            failoverStatus = if (isPlaying) null else cur.failoverStatus,
+                        )
+                    }
+                    if (isPlaying) {
+                        retryCountForCurrentSource = 0
+                    }
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    _state.update { it.copy(playWhenReady = playWhenReady) }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    _state.update {
-                        it.copy(
+                    val isReady = playbackState == Player.STATE_READY
+                    if (isReady) {
+                        retryCountForCurrentSource = 0
+                        pendingSeekTargetMs = null
+                    }
+                    _state.update { cur ->
+                        cur.copy(
                             isBuffering = playbackState == Player.STATE_BUFFERING,
+                            isPlaying = player.isPlaying,
+                            playWhenReady = player.playWhenReady,
                             durationMs = player.duration.coerceAtLeast(0L),
-                            failoverStatus = if (playbackState == Player.STATE_READY) null else it.failoverStatus,
+                            failoverStatus = if (isReady) null else cur.failoverStatus,
+                            errorMessage = if (isReady) null else cur.errorMessage,
                         )
                     }
                 }
@@ -250,9 +284,31 @@ class GlobePlayerController @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    // Seamless Auto-Failover: try the next verified stream candidate automatically
+                    val curUrl = _state.value.streamUrl
+                    val isUnplayableFormat = error.cause is UnrecognizedInputFormatException
+                    // 1. Silent self-recovery on transient network/seek hiccups (up to 2 attempts) BEFORE showing error
+                    if (!isUnplayableFormat && curUrl.isNotBlank() && retryCountForCurrentSource < 2) {
+                        retryCountForCurrentSource++
+                        val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+                        _state.update {
+                            it.copy(
+                                isBuffering = true,
+                                errorMessage = null,
+                                failoverStatus = "Reconnecting stream (attempt $retryCountForCurrentSource/2)...",
+                            )
+                        }
+                        if (!currentIsLive && resumeAt > 0L) {
+                            player.seekTo(resumeAt)
+                        }
+                        player.prepare()
+                        player.playWhenReady = true
+                        return
+                    }
+
+                    // 2. Seamless Auto-Failover: try the next verified stream candidate automatically
                     if (currentCandidateIndex + 1 < fallbackCandidates.size) {
                         currentCandidateIndex++
+                        retryCountForCurrentSource = 0
                         val next = fallbackCandidates[currentCandidateIndex]
                         val stepLabel = "Source failed — trying ${next.sourceName} (${currentCandidateIndex + 1}/${fallbackCandidates.size})..."
                         playStreamInternal(
@@ -260,7 +316,7 @@ class GlobePlayerController @Inject constructor(
                             streamUrl = next.streamUrl,
                             isLive = currentIsLive,
                             headers = next.headers,
-                            resumePositionMs = 0L,
+                            resumePositionMs = if (currentIsLive) 0L else lastGoodPositionMs,
                             preserveOnlineSubs = _state.value.onlineSubtitles,
                             activeSourceName = next.sourceName,
                             failoverStatus = stepLabel,
@@ -285,6 +341,7 @@ class GlobePlayerController @Inject constructor(
                         it.copy(
                             isBuffering = false,
                             isPlaying = false,
+                            playWhenReady = false,
                             failoverStatus = null,
                             errorMessage = detail,
                         )
@@ -341,7 +398,7 @@ class GlobePlayerController @Inject constructor(
         }
         val req = Request.Builder()
             .url(endpoint)
-            .header("User-Agent", "GlobeIPTV/1.3 (Android)")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .header("Accept", "application/json")
             .get()
             .build()
@@ -440,7 +497,7 @@ class GlobePlayerController @Inject constructor(
     private fun downloadSubtitleUtf8(url: String): String? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "GlobeIPTV/1.3 (Android Subtitle Client)")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .header("Accept", "text/plain, text/vtt, application/x-subrip, */*")
             .get()
             .build()
@@ -458,7 +515,11 @@ class GlobePlayerController @Inject constructor(
             val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
             val ext = if (isVtt) "vtt" else "srt"
             val file = File(dir, "active_sub_${offsetMs}.$ext")
-            val content = SubtitleSyncEngine.shiftTimestamps(rawUtf8Text, offsetMs)
+            // Strip ASS/SSA override tags like {\an8\fad(500,500)} and <font ...> wrappers for crisp Arabic rendering
+            val cleaned = rawUtf8Text
+                .replace(Regex("""\{\\[^}]*\}"""), "")
+                .replace(Regex("""</?font[^>]*>""", RegexOption.IGNORE_CASE), "")
+            val content = SubtitleSyncEngine.shiftTimestamps(cleaned, offsetMs)
             file.writeText(content, StandardCharsets.UTF_8)
             Uri.fromFile(file)
         }.getOrNull()
@@ -482,6 +543,7 @@ class GlobePlayerController @Inject constructor(
 
         val localUri = rawText?.let { writeLocalSubtitleFile(it, isVtt, 0L) } ?: Uri.parse(sub.url)
         val badgeText = sub.syncBadge?.let { " • $it" }.orEmpty()
+        runCatching { android.util.Log.i("GlobeSub", "APPLY sub='${sub.label}' localUri=$localUri isVtt=$isVtt bytes=${rawText?.length ?: 0}") }
         withContext(Dispatchers.Main) {
             val resumeAt = currentPositionMs()
             playStream(
@@ -667,18 +729,24 @@ class GlobePlayerController @Inject constructor(
             .readTimeout(45, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-        val dsFactory = OkHttpDataSource.Factory(streamClient).apply {
+        val httpDsFactory = OkHttpDataSource.Factory(streamClient).apply {
+            val sanitized = sanitizePlaybackHeaders(headers)
             val merged = buildMap {
-                put("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
-                putAll(headers)
+                put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                putAll(sanitized)
             }
             setDefaultRequestProperties(merged)
         }
+        // Wrap OkHttpDataSource in DefaultDataSource so file:// (auto-synced cached subtitles)
+        // and content:// (user-picked .srt/.vtt files) load seamlessly alongside http(s):// video streams!
+        val dsFactory = DefaultDataSource.Factory(context, httpDsFactory)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
         if (subtitleUri != null) {
-            val mimeType = inferSubtitleMimeType(subtitleLabel ?: subtitleUri.toString())
+            // Check actual URI extension first (e.g. active_sub_0.vtt vs .srt), falling back to label
+            val mimeType = inferSubtitleMimeType("${subtitleUri} ${subtitleLabel.orEmpty()}")
             val subLang = preferredLanguageCodes(preferredSubLanguage).firstOrNull() ?: "ar"
             val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(subtitleUri)
                 .setMimeType(mimeType)
@@ -689,13 +757,19 @@ class GlobePlayerController @Inject constructor(
             mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
         val mediaSource = DefaultMediaSourceFactory(dsFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
             .createMediaSource(mediaItemBuilder.build())
 
+        retryCountForCurrentSource = 0
+        pendingSeekTargetMs = null
+        lastGoodPositionMs = resumePositionMs.coerceAtLeast(0L)
         _state.value = PlaybackUiState(
             title = title,
             streamUrl = streamUrl,
             isLive = isLive,
+            playWhenReady = true,
             isBuffering = true,
+            positionMs = resumePositionMs.coerceAtLeast(0L),
             onlineSubtitles = preserveOnlineSubs,
             externalSubtitleUrl = subtitleUri?.toString(),
             externalSubtitleLabel = subtitleLabel,
@@ -703,6 +777,7 @@ class GlobePlayerController @Inject constructor(
             subtitleOffsetMs = activeSubtitleOffsetMs,
             activeSourceName = activeSourceName,
             failoverStatus = failoverStatus,
+            errorMessage = null,
         )
         player.setMediaSource(mediaSource)
         if (!isLive && resumePositionMs > 0L) {
@@ -742,19 +817,39 @@ class GlobePlayerController @Inject constructor(
         val p = exoPlayer ?: return
         if (p.playbackState == Player.STATE_IDLE && _state.value.streamUrl.isNotBlank()) {
             val resumeAt = _state.value.positionMs
-            _state.update { it.copy(errorMessage = null, isBuffering = true) }
+            retryCountForCurrentSource = 0
+            _state.update { it.copy(errorMessage = null, isBuffering = true, playWhenReady = true) }
             p.prepare()
             if (resumeAt > 0L) p.seekTo(resumeAt)
             p.playWhenReady = true
             return
         }
-        if (p.isPlaying) p.pause() else p.play()
+        if (p.playbackState == Player.STATE_ENDED) {
+            p.seekTo(0L)
+            p.playWhenReady = true
+            _state.update { it.copy(playWhenReady = true, positionMs = 0L, errorMessage = null) }
+            return
+        }
+        if (p.playWhenReady || p.isPlaying) {
+            p.pause()
+            _state.update { it.copy(isPlaying = false, playWhenReady = false) }
+        } else {
+            p.play()
+            _state.update { it.copy(playWhenReady = true, errorMessage = null) }
+        }
     }
 
     fun seekBy(deltaMs: Long) {
         val p = exoPlayer ?: return
         val dur = p.duration.takeIf { it > 0L } ?: _state.value.durationMs
-        val raw = (p.currentPosition + deltaMs).coerceAtLeast(0L)
+        val now = SystemClock.elapsedRealtime()
+        // Accumulate rapid +10s / -10s taps cleanly instead of snapping back to the old position
+        val basePos = if (pendingSeekTargetMs != null && now < pendingSeekUntilMs) {
+            pendingSeekTargetMs!!
+        } else {
+            p.currentPosition.coerceAtLeast(0L)
+        }
+        val raw = (basePos + deltaMs).coerceAtLeast(0L)
         val target = if (dur > 0L) raw.coerceAtMost(dur) else raw
         seekTo(target)
     }
@@ -767,6 +862,9 @@ class GlobePlayerController @Inject constructor(
             p.prepare()
             p.playWhenReady = true
         }
+        pendingSeekTargetMs = clamped
+        pendingSeekUntilMs = SystemClock.elapsedRealtime() + 1_500L
+        lastGoodPositionMs = clamped
         p.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped, errorMessage = null) }
     }
@@ -799,12 +897,46 @@ class GlobePlayerController @Inject constructor(
 
     fun refreshPosition() {
         val p = exoPlayer ?: return
+        val now = SystemClock.elapsedRealtime()
+        val pendingTarget = pendingSeekTargetMs
+        val livePos = p.currentPosition.coerceAtLeast(0L)
+        val effectivePos = if (pendingTarget != null && now < pendingSeekUntilMs) {
+            // Avoid snapping slider thumb backward while ExoPlayer is seeking to the new byte range
+            pendingTarget
+        } else {
+            pendingSeekTargetMs = null
+            if (livePos > 0L) lastGoodPositionMs = livePos
+            livePos
+        }
         _state.update {
             it.copy(
-                positionMs = p.currentPosition.coerceAtLeast(0L),
+                positionMs = effectivePos,
                 durationMs = p.duration.coerceAtLeast(0L),
+                isPlaying = p.isPlaying,
+                playWhenReady = p.playWhenReady,
             )
         }
+    }
+
+    companion object {
+        private val BLOCKED_STREAM_HEADERS = setOf(
+            "range",
+            "if-range",
+            "host",
+            "content-length",
+            "connection",
+            "accept-encoding",
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+        )
+
+        /**
+         * Strips range-breaking / hop-by-hop headers (especially `Range: bytes=0-` captured from WebView)
+         * so ExoPlayer can freely issue HTTP Range requests when seeking forward/backward or scrubbing!
+         */
+        fun sanitizePlaybackHeaders(headers: Map<String, String>): Map<String, String> =
+            headers.filterKeys { key -> key.trim().lowercase(Locale.US) !in BLOCKED_STREAM_HEADERS }
     }
 
     fun currentPositionMs(): Long = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L

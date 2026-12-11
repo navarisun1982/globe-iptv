@@ -161,9 +161,20 @@ class JsonScraperEngine @Inject constructor(
         provider: ScraperProviderConfig,
         category: DiscoveryCategory?,
         metadata: MetadataRecord,
-    ): Boolean {
+    ): Boolean = categoryPriorityOffset(provider, category, metadata) != null
+
+    /**
+     * Returns `null` if [provider] does not serve [category], `0` if [category] matches the
+     * provider's primary specialization (first tag or `"all"`), or `+50` if it matches as a
+     * secondary specialization (e.g., an Arabic site tagged `["arabic", "global"]` running on
+     * a Hollywood movie so native global providers run first while Arabic-subbed mirrors still appear).
+     */
+    internal fun categoryPriorityOffset(
+        provider: ScraperProviderConfig,
+        category: DiscoveryCategory?,
+        metadata: MetadataRecord,
+    ): Int? {
         val cats = provider.categories.map { it.trim().lowercase() }.filter { it.isNotBlank() }
-        if (cats.isEmpty() || "all" in cats) return true
 
         val effectiveCategory = category ?: when {
             metadata.displayTitle.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' } ->
@@ -177,13 +188,36 @@ class JsonScraperEngine @Inject constructor(
             else -> DiscoveryCategory.MOVIES
         }
 
-        return when (effectiveCategory) {
-            DiscoveryCategory.ARABIC -> "arabic" in cats
-            DiscoveryCategory.KOREAN_DRAMA -> "korean" in cats
-            DiscoveryCategory.KIDS_ANIMATION -> "anime" in cats || "kids" in cats
-            DiscoveryCategory.MOVIES -> "global" in cats || "movies" in cats
-            DiscoveryCategory.TV_SERIES -> "global" in cats || "series" in cats
+        // Generic catch-all providers ("all") run at priority 0 for Movies/TV Series,
+        // but after native specialized providers (+30) on Arabic, Korean, and Anime/Kids
+        // so native Arabic/Korean/Anime scrapers get the WebView slots at second 0!
+        if (cats.isEmpty() || "all" in cats) {
+            return when (effectiveCategory) {
+                DiscoveryCategory.ARABIC,
+                DiscoveryCategory.KOREAN_DRAMA,
+                DiscoveryCategory.KIDS_ANIMATION,
+                -> 30
+                DiscoveryCategory.MOVIES,
+                DiscoveryCategory.TV_SERIES,
+                DiscoveryCategory.INDIAN,
+                DiscoveryCategory.TURKISH,
+                -> 0
+            }
         }
+
+        val acceptedTags = when (effectiveCategory) {
+            DiscoveryCategory.ARABIC -> setOf("arabic")
+            DiscoveryCategory.KOREAN_DRAMA -> setOf("korean")
+            DiscoveryCategory.INDIAN -> setOf("indian", "bollywood", "global", "arabic")
+            DiscoveryCategory.TURKISH -> setOf("turkish", "arabic", "global")
+            DiscoveryCategory.KIDS_ANIMATION -> setOf("anime", "kids")
+            DiscoveryCategory.MOVIES -> setOf("global", "movies")
+            DiscoveryCategory.TV_SERIES -> setOf("global", "series")
+        }
+
+        val matchIndex = cats.indexOfFirst { it in acceptedTags }
+        if (matchIndex < 0) return null
+        return if (matchIndex == 0) 0 else 50
     }
 
     suspend fun resolveStreams(
@@ -200,13 +234,15 @@ class JsonScraperEngine @Inject constructor(
         }
 
         providers
-            .filter {
-                it.enabled &&
-                    it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } &&
-                    matchesCategory(it, category, metadata)
+            .mapNotNull { provider ->
+                if (!provider.enabled || provider.supports.none { s -> s.equals(typeKey, ignoreCase = true) }) {
+                    return@mapNotNull null
+                }
+                val offset = categoryPriorityOffset(provider, category, metadata) ?: return@mapNotNull null
+                provider to (provider.priority + offset)
             }
-            .sortedBy { it.priority }
-            .map { provider ->
+            .sortedWith(compareBy({ it.second }, { it.first.priority }))
+            .map { (provider, _) ->
                 async(Dispatchers.IO) {
                     val gate = if (isWebViewMode(provider)) snifferConcurrencyGate else httpConcurrencyGate
                     gate.withPermit {
@@ -238,12 +274,15 @@ class JsonScraperEngine @Inject constructor(
         }
 
         val matching = providers
-            .filter {
-                it.enabled &&
-                    it.supports.any { s -> s.equals(typeKey, ignoreCase = true) } &&
-                    matchesCategory(it, category, metadata)
+            .mapNotNull { provider ->
+                if (!provider.enabled || provider.supports.none { s -> s.equals(typeKey, ignoreCase = true) }) {
+                    return@mapNotNull null
+                }
+                val offset = categoryPriorityOffset(provider, category, metadata) ?: return@mapNotNull null
+                provider to (provider.priority + offset)
             }
-            .sortedBy { it.priority }
+            .sortedWith(compareBy({ it.second }, { it.first.priority }))
+            .map { it.first }
 
         for (provider in matching) {
             launch(Dispatchers.IO) {
@@ -407,13 +446,19 @@ class JsonScraperEngine @Inject constructor(
         expectedYear: Int?,
         candidateTitle: String,
         candidateYear: Int? = null,
+        allowLaterYear: Boolean = false,
     ): Boolean {
         if (candidateTitle.isBlank()) return false
         if (isSuspiciousNonFeatureLabel(candidateTitle)) return false
 
         val detectedYear = candidateYear ?: extractYearFromText(candidateTitle)
-        if (expectedYear != null && detectedYear != null && abs(expectedYear - detectedYear) > 1) {
-            return false
+        if (expectedYear != null && detectedYear != null) {
+            if (allowLaterYear) {
+                // TV series carry Season 1's first-air year on TMDB, while later seasons air years later
+                if (detectedYear < expectedYear - 1) return false
+            } else if (abs(expectedYear - detectedYear) > 1) {
+                return false
+            }
         }
 
         val expectedTokens = normalizeMatchTokens(expectedTitle)
@@ -426,14 +471,59 @@ class JsonScraperEngine @Inject constructor(
         val candidateSet = candidateTokens.toSet()
         val intersection = expectedSet.intersect(candidateSet).size
 
-        // For 1-word titles (e.g. "Dune"), require exact word match and no extra unrelated words
+        // For 1-word titles (e.g. "Dune" or "الاختيار"), require exact word match and no extra unrelated words,
+        // except when matching a series episode whose title starts with that exact word (e.g. "مسلسل الاختيار الحلقة 1").
         if (expectedSet.size == 1) {
-            return intersection == 1 && candidateSet.size <= 2
+            if (intersection != 1) return false
+            if (candidateSet.size <= 2) return true
+            return EPISODE_NUMBER_REGEX.containsMatchIn(candidateTitle) &&
+                candidateTokens.firstOrNull() == expectedTokens.firstOrNull()
         }
 
         val expectedCoverage = intersection.toDouble() / expectedSet.size.toDouble()
+        // If 100% of the expected title's words appear in the candidate AND it's either a prefix match
+        // or carries an explicit episode/season marker (e.g. "مسلسل نصيبي وقسمتك 4 - غرام بإنتظام الحلقة 1 الاولي"),
+        // accept it even when episode/story-arc words make the candidate title longer.
+        if (intersection == expectedSet.size) {
+            val expectedPhrase = expectedTokens.joinToString(" ")
+            val candidatePhrase = candidateTokens.joinToString(" ")
+            if (candidatePhrase.startsWith(expectedPhrase) || EPISODE_NUMBER_REGEX.containsMatchIn(candidateTitle)) {
+                return true
+            }
+        }
         val overallSimilarity = intersection.toDouble() / max(expectedSet.size, candidateSet.size).toDouble()
         return expectedCoverage >= 0.75 && overallSimilarity >= 0.60
+    }
+
+    internal fun normalizeArabicSearchQuery(raw: String): String {
+        return raw
+            .replace(Regex("""[\u064B-\u065F\u0670\u0640]"""), "")
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ٱ', 'ا')
+            .trim()
+    }
+
+    internal fun matchesRequestedSeasonHint(season: Int?, candidateTitle: String): Boolean {
+        val s = season ?: return false
+        if (s <= 1) return false
+        val lower = candidateTitle.lowercase()
+        val arabicOrdinals = mapOf(
+            2 to listOf("الثاني", "الثانى", "2"),
+            3 to listOf("الثالث", "3"),
+            4 to listOf("الرابع", "4"),
+            5 to listOf("الخامس", "5"),
+            6 to listOf("السادس", "6"),
+            7 to listOf("السابع", "7"),
+            8 to listOf("الثامن", "8"),
+            9 to listOf("التاسع", "9"),
+            10 to listOf("العاشر", "10"),
+        )
+        if (Regex("""(?i)\b(?:season|s)\s*0?$s\b""").containsMatchIn(lower)) return true
+        if (Regex("""(?:الموسم|الجزء)\s*$s\b""").containsMatchIn(lower)) return true
+        if (Regex("""\s$s\s""").containsMatchIn(" $lower ")) return true
+        return arabicOrdinals[s]?.any { ord -> ord.length > 1 && lower.contains(ord) } == true
     }
 
     private fun extractYearFromText(text: String): Int? {
@@ -579,52 +669,272 @@ class JsonScraperEngine @Inject constructor(
             return ProviderResult.Error(provider.id, "Invalid rendered URL: $renderedUrl")
         }
 
-        // If a non-iframe resultSelector is configured, resolve the detail page via HTML search first
-        val pageToSniff = if (provider.search.resultSelector.isNotBlank() &&
+        val isSearchBasedSite = provider.search.resultSelector.isNotBlank() &&
             !provider.search.resultSelector.contains("iframe", ignoreCase = true)
-        ) {
+
+        // If a non-iframe resultSelector is configured, resolve the detail page via HTML search first
+        val pageToSniff = if (isSearchBasedSite) {
+            val isSeries = metadata.contentType == ContentType.SERIES_EPISODE
+            val targetEp = (episode ?: 1).coerceAtLeast(1)
+
+            fun pickFromSearchHtml(html: String): Pair<String, Boolean>? {
+                val doc = Jsoup.parse(html, provider.baseUrl)
+                val titleMatched = doc.select(provider.search.resultSelector)
+                    .take(60)
+                    .mapNotNull { el ->
+                        val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
+                        if (href.isBlank()) return@mapNotNull null
+                        val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
+                        if (isTitleAndYearMatch(
+                                expectedTitle = metadata.displayTitle,
+                                expectedYear = metadata.year,
+                                candidateTitle = candidateTitle,
+                                allowLaterYear = isSeries,
+                            )
+                        ) {
+                            href to candidateTitle
+                        } else {
+                            null
+                        }
+                    }
+                if (titleMatched.isEmpty()) return null
+
+                // 1. Prefer candidates that already match the exact requested episode (e.g. Laroza / Fussshaaar)
+                val exactEpMatches = titleMatched.filter { (_, title) ->
+                    if (!isSeries) {
+                        true
+                    } else {
+                        EPISODE_NUMBER_REGEX.containsMatchIn(title) &&
+                            matchesRequestedEpisodeIfSeries(metadata.contentType, targetEp, title)
+                    }
+                }
+                if (exactEpMatches.isNotEmpty()) {
+                    if (isSeries && (season ?: 1) > 1) {
+                        exactEpMatches.firstOrNull { (_, title) -> matchesRequestedSeasonHint(season, title) }
+                            ?.let { return it.first to true }
+                    }
+                    return exactEpMatches.first().first to true
+                }
+
+                // 2. For series sites (MySeed / Asia2TV / AraDramaTV / GogoAnime), search returns the series page
+                // or newest episode page — return it with exactEpisodeMatched=false so Hop 2 resolves the exact episode!
+                if (isSeries) {
+                    if ((season ?: 1) > 1) {
+                        titleMatched.firstOrNull { (_, title) -> matchesRequestedSeasonHint(season, title) }
+                            ?.let { return it.first to false }
+                    }
+                    return titleMatched.first().first to false
+                }
+                return null
+            }
+
             val searchHtml = fetchBody(renderedUrl, provider.headers)
                 ?: return ProviderResult.Blocked(provider.id, "HTTP 403/429 or anti-bot challenge on search")
-            val doc = Jsoup.parse(searchHtml, provider.baseUrl)
-            val matchedDetailUrl = doc.select(provider.search.resultSelector)
-                .take(25)
-                .firstNotNullOfOrNull { el ->
-                    val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
-                    if (href.isBlank()) return@firstNotNullOfOrNull null
-                    val candidateTitle = el.attr(provider.search.titleAttr).ifBlank { el.text() }.trim()
-                    if (isTitleAndYearMatch(metadata.displayTitle, metadata.year, candidateTitle) &&
-                        matchesRequestedEpisodeIfSeries(metadata.contentType, episode, candidateTitle)
-                    ) href else null
-                } ?: return ProviderResult.Empty(provider.id)
-            // Arabic PHP-video sites (e.g. Laroza / Prstej): video.php?vid=X -> play.php?vid=X hosts the embed player
-            if (matchedDetailUrl.contains("/video.php?vid=", ignoreCase = true)) {
-                matchedDetailUrl.replace("/video.php?vid=", "/play.php?vid=", ignoreCase = true)
-            } else {
-                matchedDetailUrl
+            var searchPick = pickFromSearchHtml(searchHtml)
+
+            // Arabic hamza fallback: many Arabic sites index "اوي" without hamza while TMDB uses "أوي"
+            if (searchPick == null && template.contains("{titleEncoded}", ignoreCase = true)) {
+                val normalizedQuery = normalizeArabicSearchQuery(metadata.displayTitle)
+                if (normalizedQuery.isNotBlank() && normalizedQuery != metadata.displayTitle) {
+                    val fallbackMeta = metadata.copy(displayTitle = normalizedQuery)
+                    val fallbackUrl = renderTemplate(template, provider.baseUrl, fallbackMeta, season, episode)
+                    val fallbackHtml = runCatching { fetchBody(fallbackUrl, provider.headers) }.getOrNull()
+                    if (!fallbackHtml.isNullOrBlank()) {
+                        searchPick = pickFromSearchHtml(fallbackHtml)
+                    }
+                }
             }
+
+            val (initialDetailUrl, exactEpisodeMatched) = searchPick ?: return ProviderResult.Empty(provider.id)
+
+            // Hop 2: If this is a series and Hop 1 landed on a series page or sibling episode (e.g. ep 30),
+            // fetch that page and pick the exact episode link (e.g. "الحلقة 1" / "Episode 1").
+            val resolvedDetailUrl = if (isSeries && !exactEpisodeMatched) {
+                val detailHtml = runCatching { fetchBody(initialDetailUrl, provider.headers) }.getOrNull()
+                if (!detailHtml.isNullOrBlank()) {
+                    findEpisodeLinkInPage(detailHtml, initialDetailUrl, targetEp, metadata.displayTitle) ?: initialDetailUrl
+                } else {
+                    initialDetailUrl
+                }
+            } else {
+                initialDetailUrl
+            }
+
+            normalizePlayerWatchUrl(resolvedDetailUrl)
         } else {
             renderedUrl
         }
 
-        val sniffed = sniffer.sniff(pageToSniff, provider.headers, SNIFFER_TIMEOUT_MS)
-        if (sniffed.blockedReason != null) {
-            return ProviderResult.Blocked(provider.id, sniffed.blockedReason)
-        }
-        val candidates = sniffed.streams.map { s ->
-            StreamCandidate(
-                sourceName = "${provider.name} (Sniffed)",
-                streamUrl = s.url,
-                qualityLabel = inferQualityLabel(s.url),
-                headers = s.headers,
-                isDirectM3u = false,
-            )
-        }.distinctBy { it.streamUrl }
-
-        return if (candidates.isNotEmpty()) {
-            ProviderResult.Success(provider.id, candidates)
+        // For multi-server sites (MySeed / Fussshaaar / Laroza / TukTuk / Asia2TV), extract up to 3
+        // additional embed server URLs from the watch page HTML and sniff them in parallel with the main page!
+        val extraEmbedUrls = if (isSearchBasedSite) {
+            val watchHtml = runCatching { fetchBody(pageToSniff, provider.headers) }.getOrNull()
+            if (!watchHtml.isNullOrBlank()) {
+                extractEmbedServerUrls(watchHtml, pageToSniff).take(3)
+            } else {
+                emptyList()
+            }
         } else {
-            ProviderResult.Empty(provider.id)
+            emptyList()
         }
+
+        val allSniffTasks = coroutineScope {
+            val mainTask = async(Dispatchers.IO) {
+                "" to sniffer.sniff(pageToSniff, provider.headers, SNIFFER_TIMEOUT_MS)
+            }
+            val embedTasks = extraEmbedUrls.map { embedUrl ->
+                async(Dispatchers.IO) {
+                    val embedHeaders = provider.headers + ("Referer" to pageToSniff)
+                    val hostTag = extractShortHostLabel(embedUrl)
+                    hostTag to sniffer.sniff(embedUrl, embedHeaders, MULTI_SERVER_SNIFFER_TIMEOUT_MS)
+                }
+            }
+            listOf(mainTask) + embedTasks
+        }.awaitAll()
+
+        val allCandidates = mutableListOf<StreamCandidate>()
+        var firstBlockedReason: String? = null
+        for ((hostTag, sniffed) in allSniffTasks) {
+            if (sniffed.blockedReason != null && firstBlockedReason == null) {
+                firstBlockedReason = sniffed.blockedReason
+            }
+            sniffed.streams.forEach { s ->
+                val label = if (hostTag.isNotBlank()) "${provider.name} • $hostTag" else "${provider.name} (Sniffed)"
+                allCandidates.add(
+                    StreamCandidate(
+                        sourceName = label,
+                        streamUrl = s.url,
+                        qualityLabel = inferQualityLabel(s.url),
+                        headers = s.headers,
+                        isDirectM3u = false,
+                    ),
+                )
+            }
+        }
+        val candidates = allCandidates.distinctBy { it.streamUrl }
+
+        return when {
+            candidates.isNotEmpty() -> ProviderResult.Success(provider.id, candidates)
+            firstBlockedReason != null -> ProviderResult.Blocked(provider.id, firstBlockedReason)
+            else -> ProviderResult.Empty(provider.id)
+        }
+    }
+
+    internal fun extractEmbedServerUrls(html: String, pageUrl: String): List<String> {
+        val doc = Jsoup.parse(html, pageUrl)
+        val rawUrls = mutableListOf<String>()
+        doc.select("iframe[src]").forEach { el ->
+            val u = el.absUrl("src").ifBlank { el.attr("src") }.trim()
+            if (u.isNotBlank()) rawUrls.add(u)
+        }
+        for (attr in listOf("data-embed-url", "data-url", "data-src")) {
+            doc.select("[$attr]").forEach { el ->
+                val u = el.absUrl(attr).ifBlank { el.attr(attr) }.trim()
+                if (u.isNotBlank()) rawUrls.add(u)
+            }
+        }
+
+        val pageHost = runCatching { java.net.URI(pageUrl).host.orEmpty().lowercase() }.getOrDefault("")
+        return rawUrls.mapNotNull { raw ->
+            val decoded = decodeEmbeddedProxyUrl(raw)
+            if (!decoded.startsWith("http://", true) && !decoded.startsWith("https://", true)) {
+                return@mapNotNull null
+            }
+            val lower = decoded.lowercase()
+            if (decoded == pageUrl) return@mapNotNull null
+            if (NON_EMBED_URL_PATTERNS.any { lower.contains(it) }) return@mapNotNull null
+            val host = runCatching { java.net.URI(decoded).host.orEmpty().lowercase() }.getOrDefault("")
+            // Skip same-host navigation links (e.g. /selary/, /category/) while keeping /vids.php or external embeds
+            if (host == pageHost && !lower.contains("vid") && !lower.contains("embed") && !lower.contains("player")) {
+                return@mapNotNull null
+            }
+            decoded
+        }.distinct()
+    }
+
+    internal fun decodeEmbeddedProxyUrl(url: String): String {
+        val idMatch = Regex("""[?&]id=([A-Za-z0-9+/=_-]{16,})""").find(url) ?: return url
+        val b64 = idMatch.groupValues[1]
+        val padded = when (b64.length % 4) {
+            2 -> "$b64=="
+            3 -> "$b64="
+            else -> b64
+        }
+        val decoded = runCatching {
+            String(java.util.Base64.getUrlDecoder().decode(padded), Charsets.UTF_8)
+        }.getOrElse {
+            runCatching {
+                String(java.util.Base64.getDecoder().decode(padded), Charsets.UTF_8)
+            }.getOrNull()
+        }?.trim().orEmpty()
+        return if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true)) {
+            decoded
+        } else {
+            url
+        }
+    }
+
+    private fun extractShortHostLabel(url: String): String {
+        val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+            .removePrefix("www.")
+            .removePrefix("m.")
+        val base = host.substringBefore('.').trim()
+        return base.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
+    internal fun findEpisodeLinkInPage(
+        html: String,
+        baseUrl: String,
+        targetEpisode: Int,
+        expectedTitle: String = "",
+    ): String? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val epRegex = Regex(
+            """(?:^|[^\d])(?:الحلقة|حلقة|episode|ep\.?|e)\s*0*$targetEpisode(?:[^\d]|$)""",
+            RegexOption.IGNORE_CASE,
+        )
+        val expectedTokens = normalizeMatchTokens(expectedTitle).toSet()
+        val candidates = doc.select("a[href]").mapNotNull { el ->
+            val href = el.absUrl("href").ifBlank { el.attr("href") }.trim()
+            if (!href.startsWith("http://", true) && !href.startsWith("https://", true)) {
+                return@mapNotNull null
+            }
+            val label = listOf(el.text(), el.attr("title"), el.attr("aria-label"))
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                .orEmpty()
+            if (label.isBlank() || !epRegex.containsMatchIn(label)) return@mapNotNull null
+
+            val labelTokens = normalizeMatchTokens(label)
+            val matchesExpectedTitle = expectedTokens.isNotEmpty() &&
+                expectedTokens.any { it in labelTokens }
+            val isShortEpisodeButton = label.split(Regex("""\s+""")).size <= 3
+
+            // Reject sidebar recommendations for unrelated shows (e.g. "مسلسل عالم ... الحلقة 5")
+            if (!matchesExpectedTitle && !isShortEpisodeButton) {
+                return@mapNotNull null
+            }
+            val score = if (matchesExpectedTitle) 2 else 1
+            score to href
+        }
+        return candidates.maxByOrNull { it.first }?.second
+    }
+
+    internal fun normalizePlayerWatchUrl(url: String): String {
+        // Arabic PHP-video sites (Laroza / Prstej / Fussshaaar): video.php?vid= or watch.php?vid= -> play.php?vid=
+        if (url.contains("/video.php?vid=", ignoreCase = true)) {
+            return url.replace("/video.php?vid=", "/play.php?vid=", ignoreCase = true)
+        }
+        if (url.contains("/watch.php?vid=", ignoreCase = true)) {
+            return url.replace("/watch.php?vid=", "/play.php?vid=", ignoreCase = true)
+        }
+        // MySeed.tv hosts the actual video iframe on <detail-url>/watch/
+        if (url.contains("myseed.", ignoreCase = true) &&
+            !url.trimEnd('/').endsWith("/watch", ignoreCase = true)
+        ) {
+            return url.trimEnd('/') + "/watch/"
+        }
+        return url
     }
 
     internal fun matchesRequestedEpisodeIfSeries(
@@ -664,6 +974,7 @@ class JsonScraperEngine @Inject constructor(
             1
         }
 
+        val isSeries = metadata.contentType == ContentType.SERIES_EPISODE
         val matchedDrama = results.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
             .firstOrNull { obj ->
                 val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
@@ -673,12 +984,12 @@ class JsonScraperEngine @Inject constructor(
                 } else {
                     !Regex("""\bseason\s+[2-9]\b""", RegexOption.IGNORE_CASE).containsMatchIn(title)
                 }
-                seasonHintMatch && isTitleAndYearMatch(metadata.displayTitle, metadata.year, title)
+                seasonHintMatch && isTitleAndYearMatch(metadata.displayTitle, metadata.year, title, allowLaterYear = isSeries)
             }
             ?: results.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
                 .firstOrNull { obj ->
                     val title = obj["title"]?.jsonPrimitive?.content?.trim().orEmpty()
-                    isTitleAndYearMatch(metadata.displayTitle, metadata.year, title)
+                    isTitleAndYearMatch(metadata.displayTitle, metadata.year, title, allowLaterYear = isSeries)
                 }
             ?: return ProviderResult.Empty(provider.id)
 
@@ -1007,7 +1318,7 @@ class JsonScraperEngine @Inject constructor(
                     ?.takeIf { it.isNotBlank() }
             } else {
                 doc.select(provider.search.resultSelector)
-                    .take(25)
+                    .take(60)
                     .firstNotNullOfOrNull { el ->
                         val href = el.absUrl(provider.search.hrefAttr).ifBlank { el.attr(provider.search.hrefAttr) }
                         if (href.isBlank()) return@firstNotNullOfOrNull null
@@ -1858,12 +2169,20 @@ class JsonScraperEngine @Inject constructor(
     }
 
     companion object {
-        private const val PROVIDER_TIMEOUT_MS = 18_000L
+        private const val PROVIDER_TIMEOUT_MS = 22_000L
         private const val SNIFFER_TIMEOUT_MS = 12_000L
+        private const val MULTI_SERVER_SNIFFER_TIMEOUT_MS = 9_000L
         private const val PROBE_TIMEOUT_MS = 6_000L
         private const val MAX_CONCURRENT_HTTP_PROVIDERS = 6
-        private const val MAX_CONCURRENT_SNIFFER_PROVIDERS = 2
-        private const val MAX_PROBES_PER_PROVIDER = 4
+        private const val MAX_CONCURRENT_SNIFFER_PROVIDERS = 3
+        private const val MAX_PROBES_PER_PROVIDER = 6
+        private val NON_EMBED_URL_PATTERNS = listOf(
+            ".js", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
+            "facebook.com", "twitter.com", "instagram.com", "t.me/", "whatsapp.com",
+            "google-analytics", "googletagmanager", "googlesyndication", "doubleclick",
+            "histats.com", "cloudflareinsights", "youtube.com/embed", "youtu.be",
+            "/selary/", "/category/", "/actor/", "/tag/", "/author/",
+        )
         private const val MIN_MOVIE_BYTES = 2_000_000L
         private const val DEFAULT_REGEX_FALLBACK = """(https?://[^"'\s]+(?:\.m3u8|\.mp4)[^"'\s]*)"""
         private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")

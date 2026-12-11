@@ -15,6 +15,8 @@ enum class DiscoveryCategory {
     TV_SERIES,
     ARABIC,
     KOREAN_DRAMA,
+    INDIAN,
+    TURKISH,
     KIDS_ANIMATION,
 }
 
@@ -135,6 +137,8 @@ data class MetadataRecord(
     val wikidataId: String? = null,
     val imdbId: String? = null,
     val tmdbId: String? = null,
+    val totalSeasons: Int? = null,
+    val seasonEpisodeCounts: Map<Int, Int> = emptyMap(),
     val attribution: String = "",
     val fetchedAt: Long = 0L,
 )
@@ -176,7 +180,7 @@ data class DiscoverFilterState(
     val genre: String? = null,
     val year: Int? = null,
     val network: StreamingService? = null,
-    val sort: DiscoverSortOption = DiscoverSortOption.POPULARITY,
+    val sort: DiscoverSortOption = DiscoverSortOption.RELEASE_DATE,
 )
 
 @Serializable

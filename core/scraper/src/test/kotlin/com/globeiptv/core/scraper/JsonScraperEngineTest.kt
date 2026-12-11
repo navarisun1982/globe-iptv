@@ -713,4 +713,160 @@ class JsonScraperEngineTest {
         val res = engine.runSingleProvider(hardcodedHindi, animeMeta, season = 1, episode = 1)
         assertTrue("Hardcoded static URL must be rejected", res is ProviderResult.Error)
     }
+
+    @Test
+    fun ranksPrimaryCategoryAheadOfSecondaryMultiTagCategory() {
+        val arabicAndGlobal = ScraperProviderConfig(
+            id = "laroza_multi",
+            name = "Laroza",
+            categories = listOf("arabic", "global"),
+            baseUrl = "https://laroza1.hair",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/search.php?keywords={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val kissKhMulti = ScraperProviderConfig(
+            id = "kisskh_multi",
+            name = "KissKH",
+            categories = listOf("korean", "anime", "global"),
+            baseUrl = "https://kisskh.co",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/api/DramaList/Search?q={titleEncoded}"),
+            extract = ScraperExtractConfig(mode = "kisskh"),
+        )
+        val hollywoodMeta = MetadataRecord(
+            cacheKey = "inception|2010|MOVIE",
+            normalizedTitle = "inception",
+            year = 2010,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Inception",
+        )
+        val arabicMeta = MetadataRecord(
+            cacheKey = "el_feel|2019|MOVIE",
+            normalizedTitle = "الفيل الازرق",
+            year = 2019,
+            contentType = ContentType.MOVIE,
+            displayTitle = "الفيل الأزرق",
+        )
+
+        // Primary match = 0 offset
+        assertEquals(0, engine.categoryPriorityOffset(arabicAndGlobal, com.globeiptv.core.model.DiscoveryCategory.ARABIC, arabicMeta))
+        assertEquals(0, engine.categoryPriorityOffset(kissKhMulti, com.globeiptv.core.model.DiscoveryCategory.KOREAN_DRAMA, hollywoodMeta))
+
+        // Secondary match = +50 offset (still runs, after native primary providers!)
+        assertEquals(50, engine.categoryPriorityOffset(arabicAndGlobal, com.globeiptv.core.model.DiscoveryCategory.MOVIES, hollywoodMeta))
+        assertEquals(50, engine.categoryPriorityOffset(kissKhMulti, com.globeiptv.core.model.DiscoveryCategory.MOVIES, hollywoodMeta))
+
+        // Non-matching category = null (blocked)
+        assertEquals(null, engine.categoryPriorityOffset(arabicAndGlobal, com.globeiptv.core.model.DiscoveryCategory.KOREAN_DRAMA, hollywoodMeta))
+
+        // Generic "all" providers run AFTER native Arabic/Korean/Anime (+30) so native sites get WebView slots first
+        val genericAll = ScraperProviderConfig(
+            id = "vidsrc_all",
+            name = "VidSrc",
+            categories = listOf("all"),
+            baseUrl = "https://vidsrc.to",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/embed/movie/{imdbId}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        assertEquals(30, engine.categoryPriorityOffset(genericAll, com.globeiptv.core.model.DiscoveryCategory.ARABIC, arabicMeta))
+        assertEquals(0, engine.categoryPriorityOffset(genericAll, com.globeiptv.core.model.DiscoveryCategory.MOVIES, hollywoodMeta))
+
+        // Arabic series episode with extra season/story-arc words matches ep 1 and rejects ep 4
+        assertTrue(
+            engine.isTitleAndYearMatch(
+                expectedTitle = "نصيبي وقسمتك",
+                expectedYear = 2016,
+                candidateTitle = "مسلسل نصيبي وقسمتك 4 - غرام بإنتظام الحلقة 1 الاولي",
+            ),
+        )
+        assertTrue(
+            engine.matchesRequestedEpisodeIfSeries(
+                contentType = ContentType.SERIES_EPISODE,
+                requestedEpisode = 1,
+                candidateTitle = "مسلسل نصيبي وقسمتك 4 - غرام بإنتظام الحلقة 1 الاولي",
+            ),
+        )
+        assertTrue(
+            !engine.matchesRequestedEpisodeIfSeries(
+                contentType = ContentType.SERIES_EPISODE,
+                requestedEpisode = 1,
+                candidateTitle = "مسلسل نصيبي وقسمتك 4 - أوضة وصالة الحلقة 4 الرابعة",
+            ),
+        )
+    }
+
+    @Test
+    fun allowsLaterYearsForMultiSeasonSeriesAndNormalizesArabicHamza() {
+        // Series first aired 2010 (Season 1), Season 6 aired 2022 -> allowed when allowLaterYear=true
+        assertTrue(
+            engine.isTitleAndYearMatch(
+                expectedTitle = "الكبير أوي",
+                expectedYear = 2010,
+                candidateTitle = "مسلسل الكبير اوي 6 الحلقة 1 (2022)",
+                allowLaterYear = true,
+            ),
+        )
+        // Movie from 2010 must still reject 2022 remake/different film when allowLaterYear=false
+        assertTrue(
+            !engine.isTitleAndYearMatch(
+                expectedTitle = "الكبير أوي",
+                expectedYear = 2010,
+                candidateTitle = "فيلم الكبير اوي (2022)",
+                allowLaterYear = false,
+            ),
+        )
+        // Arabic hamza normalization for fallback search queries
+        assertEquals("الكبير اوي", engine.normalizeArabicSearchQuery("الكبير أوي"))
+        assertEquals("الاختيار", engine.normalizeArabicSearchQuery("الإختيار"))
+
+        // Season hint matching for multi-season series
+        assertTrue(engine.matchesRequestedSeasonHint(6, "مسلسل الكبير اوي 6 الحلقة 1"))
+        assertTrue(engine.matchesRequestedSeasonHint(6, "مسلسل الكبير أوي الجزء السادس الحلقة 1"))
+        assertTrue(!engine.matchesRequestedSeasonHint(6, "مسلسل الكبير اوي 8 الحلقة 1"))
+
+        // 2-hop episode link resolution (must skip unrelated sidebar shows and match الحلقة 1, NOT الحلقة 10/11)
+        val seriesHtml = """
+            <html><body>
+              <a href="/other-show-ep-1/">مسلسل عالم سمسم الموسم الثاني الحلقة 1 الاولى</a>
+              <a href="/ep-10/">الحلقة 10</a>
+              <a href="/ep-11/">الحلقة 11</a>
+              <a href="/ep-1/">الحلقة 1</a>
+            </body></html>
+        """.trimIndent()
+        assertEquals(
+            "https://m.myseed.tv/ep-1/",
+            engine.findEpisodeLinkInPage(seriesHtml, "https://m.myseed.tv/ep-30/", targetEpisode = 1, expectedTitle = "الكبير أوي"),
+        )
+        assertEquals(
+            "https://m.myseed.tv/ep-1/watch/",
+            engine.normalizePlayerWatchUrl("https://m.myseed.tv/ep-1/"),
+        )
+        assertEquals(
+            "https://laroza1.hair/play.php?vid=123",
+            engine.normalizePlayerWatchUrl("https://laroza1.hair/video.php?vid=123"),
+        )
+        assertEquals(
+            "https://fussshaaar.bond/play.php?vid=2da931c8e",
+            engine.normalizePlayerWatchUrl("https://fussshaaar.bond/watch.php?vid=2da931c8e"),
+        )
+
+        // Multi-server embed extraction + base64 proxy decoding + ad/nav filtering
+        val watchHtml = """
+            <html><body>
+              <iframe src="https://strmup.cc/0a6edbe2f864"></iframe>
+              <iframe src="https://vidspeeds.net/e/zyyqu1wwrm2o"></iframe>
+              <li data-url="https://m.myseed.pics/vid/?id=aHR0cHM6Ly92aWRtb2x5Lm5ldC9lbWJlZC1kMmlzMzJ0MHMxbHkuaHRtbA">Server 3</li>
+              <li data-url="https://m.myseed.tv/selary/some-show/">Nav link</li>
+              <iframe src="https://www.youtube.com/embed/abc"></iframe>
+            </body></html>
+        """.trimIndent()
+        val embeds = engine.extractEmbedServerUrls(watchHtml, "https://m.myseed.tv/ep-1/watch/")
+        assertEquals(
+            listOf(
+                "https://strmup.cc/0a6edbe2f864",
+                "https://vidspeeds.net/e/zyyqu1wwrm2o",
+                "https://vidmoly.net/embed-d2is32t0s1ly.html",
+            ),
+            embeds,
+        )
+    }
 }

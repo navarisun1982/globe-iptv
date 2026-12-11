@@ -16,6 +16,9 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFram
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -237,7 +240,214 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = GlobeMobileColorScheme) {
-                GlobeMobileRoot()
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    GlobeMobileRoot()
+                    if (showSplash) {
+                        GlobeMobileSplashOverlay(onFinished = { showSplash = false })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlobeMobileSplashOverlay(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    var started by remember { mutableStateOf(false) }
+    var textVisible by remember { mutableStateOf(false) }
+    var fadingOut by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val mp = runCatching {
+            android.media.MediaPlayer.create(context, R.raw.globe_splash_chime)?.apply {
+                setVolume(0.45f, 0.45f)
+                setOnCompletionListener { runCatching { it.release() } }
+                start()
+            }
+        }.getOrNull()
+        onDispose {
+            runCatching {
+                if (mp?.isPlaying == true) mp.stop()
+                mp?.release()
+            }
+        }
+    }
+
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "splashOrbit")
+    val orbitAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 2200, easing = androidx.compose.animation.core.LinearEasing),
+        ),
+        label = "orbitAngle",
+    )
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1.08f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 950),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "glowPulse",
+    )
+    val logoScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (started) 1f else 0.65f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessLow,
+        ),
+        label = "splashScale",
+    )
+    val titleAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (textVisible) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 550),
+        label = "splashTitleAlpha",
+    )
+    val titleOffsetY by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (textVisible) 0f else 28f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 550),
+        label = "splashTitleOffset",
+    )
+    val barProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1650),
+        label = "splashBar",
+    )
+    val overlayAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (fadingOut) 0f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 420),
+        label = "splashOverlayAlpha",
+    )
+
+    LaunchedEffect(Unit) {
+        started = true
+        delay(320L)
+        textVisible = true
+        delay(1450L)
+        fadingOut = true
+        delay(440L)
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha }
+            .background(Color(0xFF0B1013)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(216.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = size.minDimension / 2f
+                    // Pulsing cyan radial ambient glow
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                GlobeColors.ElectricCyan.copy(alpha = 0.28f),
+                                GlobeColors.ElectricCyan.copy(alpha = 0.06f),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = radius * glowPulse,
+                        ),
+                        radius = radius * glowPulse,
+                    )
+                    // Outer rotating dual neon orbital arcs
+                    val strokeW = 3.5.dp.toPx()
+                    val inset = 8.dp.toPx()
+                    val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+                    val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(Color.Transparent, GlobeColors.ElectricCyan, Color.White, Color.Transparent),
+                        ),
+                        startAngle = orbitAngle,
+                        sweepAngle = 115f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = strokeW,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        ),
+                    )
+                    drawArc(
+                        color = GlobeColors.ElectricCyan.copy(alpha = 0.45f),
+                        startAngle = orbitAngle + 180f,
+                        sweepAngle = 75f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 2.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        ),
+                    )
+                }
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.globe_splash_logo),
+                    contentDescription = "Globe IPTV",
+                    modifier = Modifier
+                        .size(164.dp)
+                        .graphicsLayer {
+                            scaleX = logoScale
+                            scaleY = logoScale
+                        }
+                        .clip(RoundedCornerShape(38.dp)),
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.graphicsLayer {
+                    alpha = titleAlpha
+                    translationY = titleOffsetY
+                },
+            ) {
+                Text(
+                    text = "GLOBE IPTV",
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 4.sp,
+                )
+                Text(
+                    text = "LIVE TV  •  MOVIES  •  SERIES",
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.2.sp,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .width(150.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.White.copy(alpha = 0.12f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(barProgress)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(GlobeColors.ElectricCyan.copy(alpha = 0.5f), GlobeColors.ElectricCyan, Color.White),
+                            ),
+                        ),
+                )
             }
         }
     }
@@ -296,7 +506,7 @@ private fun GlobeMobileRoot(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "account", "settings", "adult"),
+        gesturesEnabled = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "account", "settings"),
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = GlobeColors.SurfaceContainerLow,
@@ -324,6 +534,8 @@ private fun GlobeMobileRoot(
                     Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
                     Triple(HomeTab.ARABIC, stringResource(R.string.tab_arabic), Icons.Default.Language),
                     Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
+                    Triple(HomeTab.INDIAN, stringResource(R.string.tab_indian), Icons.Default.Movie),
+                    Triple(HomeTab.TURKISH, stringResource(R.string.tab_turkish), Icons.Default.Tv),
                     Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
                     Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
                 )
@@ -356,7 +568,6 @@ private fun GlobeMobileRoot(
                     Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
                     Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
                     Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
-                    Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
                 )
                 utilityItems.forEach { (route, label, icon) ->
                     val selected = currentRoute == route
@@ -427,11 +638,7 @@ private fun GlobeMobileRoot(
                 composable("settings") {
                     MobileSettingsScreen(
                         updateViewModel = updateViewModel,
-                        onOpenAdultPin = { navController.navigate("adult") },
                     )
-                }
-                composable("adult") {
-                    MobileAdultPinScreen()
                 }
                 composable(
                     route = "detail/{entryId}",
@@ -529,6 +736,8 @@ private fun MobileHomeScreen(
         HomeTab.TV_SERIES to stringResource(R.string.tab_series),
         HomeTab.ARABIC to stringResource(R.string.tab_arabic),
         HomeTab.KOREAN_DRAMA to stringResource(R.string.tab_kdrama),
+        HomeTab.INDIAN to stringResource(R.string.tab_indian),
+        HomeTab.TURKISH to stringResource(R.string.tab_turkish),
         HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
         HomeTab.LIVE_TV to stringResource(R.string.tab_live),
     )
@@ -714,6 +923,28 @@ private fun MobileHomeScreen(
                             }
                         }
                     }
+                    if (state.discovery.indian.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_indian),
+                                    itemsList = state.discovery.indian,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (state.discovery.turkish.isNotEmpty()) {
+                        item {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = stringResource(R.string.tab_turkish),
+                                    itemsList = state.discovery.turkish,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
                     if (state.discovery.kidsAnimation.isNotEmpty()) {
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
@@ -738,9 +969,13 @@ private fun MobileHomeScreen(
                 HomeTab.TV_SERIES,
                 HomeTab.ARABIC,
                 HomeTab.KOREAN_DRAMA,
+                HomeTab.INDIAN,
+                HomeTab.TURKISH,
                 HomeTab.KIDS_ANIMATION -> {
                     if (state.selectedTab == HomeTab.ARABIC ||
                         state.selectedTab == HomeTab.KOREAN_DRAMA ||
+                        state.selectedTab == HomeTab.INDIAN ||
+                        state.selectedTab == HomeTab.TURKISH ||
                         state.selectedTab == HomeTab.KIDS_ANIMATION
                     ) {
                         item {
@@ -792,6 +1027,8 @@ private fun MobileHomeScreen(
                                 HomeTab.TV_SERIES -> state.discovery.series
                                 HomeTab.ARABIC -> state.discovery.arabic
                                 HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+                                HomeTab.INDIAN -> state.discovery.indian
+                                HomeTab.TURKISH -> state.discovery.turkish
                                 HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
                                 else -> emptyList()
                             }
@@ -1566,7 +1803,7 @@ private fun MobileDetailScreen(
     val title = state.metadata?.displayTitle ?: state.entry?.title ?: state.discoveryItem?.title.orEmpty()
     val posterUrl = state.metadata?.posterUrl ?: state.discoveryItem?.posterUrl ?: state.entry?.logoUrl
     val backdropUrl = state.metadata?.backdropUrl ?: posterUrl
-    var showSourcesScreen by remember(entryId, discoveryId) { mutableStateOf(false) }
+    var showSourcesScreen by rememberSaveable(entryId, discoveryId) { mutableStateOf(false) }
 
     BackHandler(enabled = showSourcesScreen) {
         showSourcesScreen = false
@@ -1704,6 +1941,8 @@ private fun MobileDetailScreen(
             state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
         if (isSeries) {
             item {
+                val maxSeason = state.metadata?.totalSeasons?.takeIf { it > 0 }
+                val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Row(
                         modifier = Modifier
@@ -1716,11 +1955,17 @@ private fun MobileDetailScreen(
                             Text("Season", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                             OutlinedButton(
                                 onClick = { viewModel.selectSeason(state.selectedSeason - 1) },
+                                enabled = state.selectedSeason > 1,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) { Text("-", color = GlobeColors.OnSurface) }
-                            Text("S${state.selectedSeason}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (maxSeason != null) "S${state.selectedSeason}/$maxSeason" else "S${state.selectedSeason}",
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Black,
+                            )
                             OutlinedButton(
                                 onClick = { viewModel.selectSeason(state.selectedSeason + 1) },
+                                enabled = maxSeason == null || state.selectedSeason < maxSeason,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) { Text("+", color = GlobeColors.OnSurface) }
                         }
@@ -1728,11 +1973,17 @@ private fun MobileDetailScreen(
                             Text("Ep", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                             OutlinedButton(
                                 onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) },
+                                enabled = state.selectedEpisode > 1,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) { Text("-", color = GlobeColors.OnSurface) }
-                            Text("E${state.selectedEpisode}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (maxEp != null) "E${state.selectedEpisode}/$maxEp" else "E${state.selectedEpisode}",
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Black,
+                            )
                             OutlinedButton(
                                 onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) },
+                                enabled = maxEp == null || state.selectedEpisode < maxEp,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             ) { Text("+", color = GlobeColors.OnSurface) }
                         }
@@ -1750,7 +2001,7 @@ private fun MobileDetailScreen(
                                 onPlayEntry(entry.id)
                             } else {
                                 showSourcesScreen = true
-                                viewModel.resolveScraperSources(clearExistingScrapers = true)
+                                viewModel.resolveScraperSourcesIfNeeded()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -2120,6 +2371,8 @@ private fun MobilePlayerScreen(
     }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableStateOf(0L) }
+    var controlsTouchSeq by remember { mutableStateOf(0) }
+    val seekStepMs = (appSettings.seekStepSeconds.coerceIn(5, 60)) * 1000L
     val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "External Subtitle.srt"
@@ -2130,13 +2383,14 @@ private fun MobilePlayerScreen(
     LaunchedEffect(Unit) {
         while (true) {
             viewModel.refreshPosition()
-            delay(1000L)
+            delay(500L)
         }
     }
 
-    LaunchedEffect(showControls, state.isPlaying, isLocked, isScrubbing) {
-        if (showControls && state.isPlaying && !isLocked && !isScrubbing) {
-            delay(4500L)
+    val isEffectivelyPlaying = state.isPlaying || state.playWhenReady
+    LaunchedEffect(showControls, isEffectivelyPlaying, isLocked, isScrubbing, controlsTouchSeq) {
+        if (showControls && isEffectivelyPlaying && !isLocked && !isScrubbing) {
+            delay(3500L)
             showControls = false
         }
     }
@@ -2502,42 +2756,53 @@ private fun MobilePlayerScreen(
                 }
 
                 // Center Playback Controls (-10s / Play-Pause / +10s)
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { viewModel.seekBy(-10_000L) },
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f)),
+                if (!state.isBuffering && state.failoverStatus == null) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(30.dp))
-                    }
-                    IconButton(
-                        onClick = viewModel::togglePlayPause,
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(GlobeColors.ElectricCyan),
-                    ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = GlobeColors.OnPrimary,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.seekBy(10_000L) },
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f)),
-                    ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        IconButton(
+                            onClick = {
+                                controlsTouchSeq++
+                                viewModel.seekBy(-seekStepMs)
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                controlsTouchSeq++
+                                viewModel.togglePlayPause()
+                            },
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(GlobeColors.ElectricCyan),
+                        ) {
+                            Icon(
+                                imageVector = if (isEffectivelyPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = GlobeColors.OnPrimary,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                controlsTouchSeq++
+                                viewModel.seekBy(seekStepMs)
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
                     }
                 }
 
@@ -2562,6 +2827,7 @@ private fun MobilePlayerScreen(
                                     scrubPositionMs = it.toLong()
                                 },
                                 onValueChangeFinished = {
+                                    controlsTouchSeq++
                                     viewModel.seekTo(scrubPositionMs)
                                     isScrubbing = false
                                 },
@@ -2919,11 +3185,9 @@ private fun MobileFavoriteCard(
 @Composable
 private fun MobileSettingsScreen(
     updateViewModel: UpdateViewModel,
-    onOpenAdultPin: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
@@ -3114,24 +3378,6 @@ private fun MobileSettingsScreen(
                 title = "Subtitle Encoding",
                 subtitle = settings.subtitleEncoding,
                 onClick = viewModel::cycleSubtitleEncoding,
-            )
-        }
-
-        // ── ADULT ZONE ──
-        item { SettingsSectionHeader("ADULT ZONE") }
-        item {
-            SettingsCheckTile(
-                title = "Show Adult Zone in Menu",
-                subtitle = "Display Adult PIN lock shortcut in navigation menu",
-                checked = settings.showAdultZoneInMenu,
-                onCheckedChange = viewModel::setShowAdultZoneInMenu,
-            )
-        }
-        item {
-            SettingsClickTile(
-                title = "Adult Zone PIN Lock",
-                subtitle = if (isAdultUnlocked) "Currently Unlocked — Tap to Lock" else "Protected (Fail-Closed) — Tap to Configure / Unlock",
-                onClick = onOpenAdultPin,
             )
         }
 
@@ -4081,6 +4327,36 @@ private fun ProviderLabDialog(
                             selected = draft.extract.mode.equals(m, ignoreCase = true),
                             onClick = { viewModel.updateLabDraft { it.copy(extract = it.extract.copy(mode = m)) } },
                             label = { Text(m, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Text(
+                    "Categories (first selected = primary priority)",
+                    color = GlobeColors.OnSurfaceVariant,
+                    fontSize = 11.sp,
+                )
+                val categoryOptions = listOf("all", "global", "arabic", "korean", "indian", "turkish", "anime", "kids")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(categoryOptions) { cat ->
+                        val selected = draft.categories.any { it.equals(cat, ignoreCase = true) }
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                viewModel.updateLabDraft { current ->
+                                    val next = if (cat == "all") {
+                                        listOf("all")
+                                    } else {
+                                        val withoutAll = current.categories.filterNot { it.equals("all", ignoreCase = true) }
+                                        if (withoutAll.any { it.equals(cat, ignoreCase = true) }) {
+                                            withoutAll.filterNot { it.equals(cat, ignoreCase = true) }.ifEmpty { listOf("all") }
+                                        } else {
+                                            withoutAll + cat
+                                        }
+                                    }
+                                    current.copy(categories = next)
+                                }
+                            },
+                            label = { Text(cat, fontSize = 11.sp) },
                         )
                     }
                 }

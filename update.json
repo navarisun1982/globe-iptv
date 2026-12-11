@@ -1,10 +1,10 @@
 {
-  "versionCode": 23,
-  "versionName": "1.3.4.5",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.5/app-mobile-universal-debug.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.5/app-tv-universal-debug.apk",
-  "changelogEn": "v1.3.4.5: Split Fast HTTP/Stremio/CSS lane (6 concurrent) from WebView Sniffer lane (2 concurrent) so fast sources return streams in 1-2s without being starved by 20+ WebView mirrors, and optimized providers.json (23 fast primary providers enabled + 28 optional backups).",
-  "changelogAr": "الإصدار 1.3.4.5: فصل مسار المصادر السريعة (Stremio / HTTP / CSS) عن مسار الـ WebView عشان الروابط تظهر في 1-2 ثانية بدون ما تتعطل ورا 20 متصفح خفي، وترتيب providers.json (23 مصدراً أساسياً مفعّلاً + 28 مصدراً احتياطياً).",
+  "versionCode": 24,
+  "versionName": "1.3.4.6",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.6/app-mobile-universal-debug.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.4.6/app-tv-universal-debug.apk",
+  "changelogEn": "v1.3.4.6: New Neon Cyan Globe IPTV app icon, Android TV banner & animated Splash Screen with subtle intro chime; major Media3 ExoPlayer upgrade (fixed Range-header seeking/scrubbing, 15s back-buffer, silent auto-reconnect, Play/Pause sync, fixed local/auto Arabic subtitles via DefaultDataSource); newest-first sorting across all tabs; real TMDB season & episode caps; removed Adult section and added Indian & Turkish tabs; 2-hop multi-server scraper + 25 verified providers.",
+  "changelogAr": "الإصدار 1.3.4.6: لوجو وأيقونة Globe IPTV الجديدة + بانر Android TV + شاشة Splash متحركة بصوت افتتاحي خفيف؛ تطوير شامل لمشغل الفيديو (إصلاح التقديم والسحب على الشريط + إعادة اتصال تلقائية بدون أخطاء مؤقتة + إصلاح الترجمة العربية التلقائية والمحلية)؛ ترتيب كل التبويبات بالأحدث دائماً؛ عدد المواسم والحلقات الحقيقي من TMDB؛ إزالة قسم Adult وإضافة أقسام الهندي والتركي؛ استخراج متعدد السيرفرات بالتوازي مع 25 مصدراً مفعّلاً.",
   "forceUpdate": false,
   "sha256Mobile": "",
   "sha256Tv": ""

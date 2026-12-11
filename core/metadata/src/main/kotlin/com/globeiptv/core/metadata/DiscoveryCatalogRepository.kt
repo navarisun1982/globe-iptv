@@ -178,6 +178,8 @@ class FreeDiscoveryClient @Inject constructor(
         DiscoveryCategory.TV_SERIES -> fetchTvSeriesPage(page)
         DiscoveryCategory.ARABIC -> fetchArabicPage(page, subFilter)
         DiscoveryCategory.KOREAN_DRAMA -> fetchKoreanDramasPage(page, subFilter)
+        DiscoveryCategory.INDIAN -> tmdbProxyClient.fetchIndianPage(page, subFilter)
+        DiscoveryCategory.TURKISH -> tmdbProxyClient.fetchTurkishPage(page, subFilter)
         DiscoveryCategory.KIDS_ANIMATION -> fetchKidsAndAnimationPage(page, subFilter)
     }
 
@@ -259,7 +261,7 @@ class FreeDiscoveryClient @Inject constructor(
         buildList {
             searchDefs.awaitAll().filterNotNull().forEach { add(it) }
             addAll(webSchedDef.await())
-        }.distinctBy { it.id }.take(36)
+        }.distinctBy { it.id }.sortedByDescending { it.year ?: 0 }.take(36)
     }
 
     /**
@@ -332,6 +334,9 @@ class FreeDiscoveryClient @Inject constructor(
     }
 
     private suspend fun fetchMoviesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        val tmdbMovies = tmdbProxyClient.fetchGlobalMoviesPage(page)
+        if (tmdbMovies.isNotEmpty()) return@withContext tmdbMovies
+
         val skip = page.coerceAtLeast(0) * 40
         val url = if (skip == 0) "$cinemetaBaseUrl/catalog/movie/top.json"
         else "$cinemetaBaseUrl/catalog/movie/top/skip=$skip.json"
@@ -339,14 +344,17 @@ class FreeDiscoveryClient @Inject constructor(
         val cinemetaMovies = cinemetaBody?.let {
             parseCinemetaCatalog(it, ContentType.MOVIE, DiscoveryCategory.MOVIES)
         }.orEmpty()
-        if (cinemetaMovies.isNotEmpty()) return@withContext cinemetaMovies
+        if (cinemetaMovies.isNotEmpty()) return@withContext cinemetaMovies.sortedByDescending { it.year ?: 0 }
 
         if (page > 0) return@withContext emptyList()
         val body = getString("$itunesBaseUrl/us/rss/topmovies/limit=36/json") ?: return@withContext emptyList()
-        parseItunesRssMovies(body, DiscoveryCategory.MOVIES)
+        parseItunesRssMovies(body, DiscoveryCategory.MOVIES).sortedByDescending { it.year ?: 0 }
     }
 
     private suspend fun fetchTvSeriesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        val tmdbSeries = tmdbProxyClient.fetchGlobalSeriesPage(page)
+        if (tmdbSeries.isNotEmpty()) return@withContext tmdbSeries
+
         val skip = page.coerceAtLeast(0) * 40
         val url = if (skip == 0) "$cinemetaBaseUrl/catalog/series/top.json"
         else "$cinemetaBaseUrl/catalog/series/top/skip=$skip.json"
@@ -354,14 +362,14 @@ class FreeDiscoveryClient @Inject constructor(
         val cinemetaSeries = cinemetaBody?.let {
             parseCinemetaCatalog(it, ContentType.SERIES_EPISODE, DiscoveryCategory.TV_SERIES)
         }.orEmpty()
-        if (cinemetaSeries.isNotEmpty()) return@withContext cinemetaSeries
+        if (cinemetaSeries.isNotEmpty()) return@withContext cinemetaSeries.sortedByDescending { it.year ?: 0 }
 
         val body = getString("$tvMazeBaseUrl/shows?page=${page.coerceAtLeast(0)}") ?: return@withContext emptyList()
         parseTvMazeShowsArray(body, DiscoveryCategory.TV_SERIES) { showObj ->
             val type = showObj["type"]?.jsonPrimitive?.content.orEmpty()
             val lang = showObj["language"]?.jsonPrimitive?.content.orEmpty()
             type.equals("Scripted", ignoreCase = true) && !lang.equals("Korean", ignoreCase = true)
-        }
+        }.sortedByDescending { it.year ?: 0 }
     }
 
     internal fun parseCinemetaCatalog(
@@ -447,7 +455,7 @@ class FreeDiscoveryClient @Inject constructor(
             addAll(scheduleDeferred.await())
             searchDeferreds.awaitAll().forEach { addAll(it) }
         }
-        combined.distinctBy { it.id }
+        combined.distinctBy { it.id }.sortedByDescending { it.year ?: 0 }
     }
 
     private suspend fun fetchKidsAndAnimationPage(

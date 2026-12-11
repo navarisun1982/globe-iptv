@@ -56,8 +56,8 @@ class AndroidWebViewStreamSniffer @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : StreamSniffer {
 
-    // Limit concurrent Chromium WebView instances so Android UI thread & RAM never starve
-    private val webViewGate = Semaphore(2)
+    // Allow up to 3 concurrent headless Chromium WebViews so multi-server extraction stays fast
+    private val webViewGate = Semaphore(3)
 
     @SuppressLint("SetJavaScriptEnabled")
     override suspend fun sniff(
@@ -68,8 +68,10 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         withContext(Dispatchers.Main) {
         val captured = Collections.synchronizedList(mutableListOf<SniffedStream>())
         val trace = Collections.synchronizedList(mutableListOf<String>())
+        val seenUrls = Collections.synchronizedList(mutableListOf<String>())
         val doneSignal = CompletableDeferred<Unit>()
         val blockedReason = AtomicReference<String?>(null)
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         var webView: WebView? = null
 
         try {
@@ -103,12 +105,19 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                         if (isLikelyAdOrAsset(reqUrl)) {
                             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         }
+                        synchronized(seenUrls) {
+                            if (seenUrls.size < 15 && seenUrls.none { it == reqUrl }) {
+                                seenUrls.add(reqUrl)
+                            }
+                        }
 
                         if (isSniffableMediaUrl(reqUrl)) {
                             val reqHeaders = buildMap {
                                 putAll(headers)
                                 request?.requestHeaders?.forEach { (k, v) ->
-                                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                                    if (k.isNotBlank() && v.isNotBlank() && !isUnsafePlaybackHeader(k)) {
+                                        put(k, v)
+                                    }
                                 }
                                 if (keys.none { it.equals("Referer", ignoreCase = true) }) {
                                     put("Referer", pageUrl)
@@ -119,9 +128,12 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                                     captured.add(SniffedStream(url = reqUrl, headers = reqHeaders))
                                     trace.add("Sniffed media: ${reqUrl.take(110)}")
                                 }
-                                // Finish early as soon as we capture a master HLS playlist or 2 direct streams
+                                // Finish immediately on master HLS or 2+ streams; for a single MP4/MPD stream,
+                                // wait at most 1.5s for any extra quality/HLS link instead of burning the full timeout!
                                 if (reqUrl.contains("m3u8", ignoreCase = true) || captured.size >= 2) {
                                     doneSignal.complete(Unit)
+                                } else if (captured.size == 1) {
+                                    mainHandler.postDelayed({ doneSignal.complete(Unit) }, 1_500L)
                                 }
                             }
                         }
@@ -148,11 +160,11 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                         }
                         // 2. Auto-trigger video play buttons / server tabs so lazy JS players start fetching HLS/MP4
                         view?.evaluateJavascript(AUTO_TRIGGER_PLAYER_JS, null)
-                        view?.postDelayed({
-                            runCatching { view.evaluateJavascript(AUTO_TRIGGER_PLAYER_JS, null) }
+                        mainHandler.postDelayed({
+                            runCatching { webView?.evaluateJavascript(AUTO_TRIGGER_PLAYER_JS, null) }
                         }, 1800L)
-                        view?.postDelayed({
-                            runCatching { view.evaluateJavascript(AUTO_TRIGGER_PLAYER_JS, null) }
+                        mainHandler.postDelayed({
+                            runCatching { webView?.evaluateJavascript(AUTO_TRIGGER_PLAYER_JS, null) }
                         }, 4000L)
                     }
                 }
@@ -171,12 +183,14 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         } catch (t: Throwable) {
             trace.add("WebView error: ${t.message ?: t::class.simpleName}")
         } finally {
+            mainHandler.removeCallbacksAndMessages(null)
             runCatching {
                 webView?.stopLoading()
                 webView?.loadUrl("about:blank")
                 webView?.clearHistory()
                 webView?.removeAllViews()
                 webView?.destroy()
+                webView = null
             }
         }
 
@@ -184,6 +198,15 @@ class AndroidWebViewStreamSniffer @Inject constructor(
             captured
                 .distinctBy { it.url }
                 .sortedByDescending { if (it.url.contains("m3u8", ignoreCase = true)) 1 else 0 }
+        }
+        runCatching {
+            val blocked = blockedReason.get()
+            if (unique.isNotEmpty()) {
+                android.util.Log.i("GlobeScraper", "SNIFF OK page=${pageUrl.take(80)} -> ${unique.size} streams (${unique.first().url.take(100)})")
+            } else {
+                val sampleSeen = synchronized(seenUrls) { seenUrls.take(6).joinToString(" | ") { it.take(75) } }
+                android.util.Log.w("GlobeScraper", "SNIFF 0 page=${pageUrl.take(80)} blocked=$blocked seen=[$sampleSeen]")
+            }
         }
         SniffResult(
             streams = unique,
@@ -200,7 +223,8 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                 var sels = [
                   'video', '.vjs-big-play-button', '.jw-icon-display', '.jw-display-icon-container',
                   '.plyr__control--overlaid', 'button[class*="play"]', '[aria-label*="Play"]',
-                  '#play', '.play-btn', '.play-button', '[data-embed-url]', '.WatchList li', '.servers li'
+                  '#play', '#pl_but', '.play-btn', '.play-button', '.play_btn',
+                  '[data-embed-url]', '[data-url]', '.WatchList li', '.servers li', '.servers a', '.watch-servers li'
                 ];
                 for (var i = 0; i < sels.length; i++) {
                   var el = document.querySelector(sels[i]);
@@ -224,6 +248,14 @@ class AndroidWebViewStreamSniffer @Inject constructor(
             "trailer", "teaser", "sample", "promo", "preroll", "ad_", "/ads/",
             ".js", ".json", ".vtt", ".srt", ".ass", ".ts?",
         )
+
+        private val UNSAFE_PLAYBACK_HEADERS = setOf(
+            "range", "if-range", "host", "content-length", "connection",
+            "accept-encoding", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+        )
+
+        internal fun isUnsafePlaybackHeader(name: String): Boolean =
+            name.trim().lowercase() in UNSAFE_PLAYBACK_HEADERS
 
         internal fun isLikelyAdOrAsset(url: String): Boolean {
             val lower = url.lowercase()

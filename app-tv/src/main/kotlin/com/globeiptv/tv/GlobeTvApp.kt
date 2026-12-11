@@ -117,6 +117,8 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -216,7 +218,13 @@ class TvMainActivity : ComponentActivity() {
         castReceiver.start()
         setContent {
             MaterialTheme(colorScheme = GlobeTvColorScheme) {
-                GlobeTvRoot(castReceiver = castReceiver)
+                var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    GlobeTvRoot(castReceiver = castReceiver)
+                    if (showSplash) {
+                        GlobeTvSplashOverlay(onFinished = { showSplash = false })
+                    }
+                }
             }
         }
     }
@@ -224,6 +232,205 @@ class TvMainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         castReceiver.stop()
+    }
+}
+
+@Composable
+private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    var started by remember { mutableStateOf(false) }
+    var textVisible by remember { mutableStateOf(false) }
+    var fadingOut by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val mp = runCatching {
+            android.media.MediaPlayer.create(context, R.raw.globe_splash_chime)?.apply {
+                setVolume(0.45f, 0.45f)
+                setOnCompletionListener { runCatching { it.release() } }
+                start()
+            }
+        }.getOrNull()
+        onDispose {
+            runCatching {
+                if (mp?.isPlaying == true) mp.stop()
+                mp?.release()
+            }
+        }
+    }
+
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "tvSplashOrbit")
+    val orbitAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 2200, easing = androidx.compose.animation.core.LinearEasing),
+        ),
+        label = "tvOrbitAngle",
+    )
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1.08f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 950),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "tvGlowPulse",
+    )
+    val logoScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (started) 1f else 0.65f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessLow,
+        ),
+        label = "tvSplashScale",
+    )
+    val titleAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (textVisible) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 550),
+        label = "tvSplashTitleAlpha",
+    )
+    val titleOffsetY by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (textVisible) 0f else 32f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 550),
+        label = "tvSplashTitleOffset",
+    )
+    val barProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1650),
+        label = "tvSplashBar",
+    )
+    val overlayAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (fadingOut) 0f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 420),
+        label = "tvSplashOverlayAlpha",
+    )
+
+    LaunchedEffect(Unit) {
+        started = true
+        delay(320L)
+        textVisible = true
+        delay(1450L)
+        fadingOut = true
+        delay(440L)
+        onFinished()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha }
+            .background(Color(0xFF0B1013)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(252.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = size.minDimension / 2f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                GlobeColors.ElectricCyan.copy(alpha = 0.28f),
+                                GlobeColors.ElectricCyan.copy(alpha = 0.06f),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = radius * glowPulse,
+                        ),
+                        radius = radius * glowPulse,
+                    )
+                    val strokeW = 4.dp.toPx()
+                    val inset = 10.dp.toPx()
+                    val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+                    val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(Color.Transparent, GlobeColors.ElectricCyan, Color.White, Color.Transparent),
+                        ),
+                        startAngle = orbitAngle,
+                        sweepAngle = 115f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = strokeW,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        ),
+                    )
+                    drawArc(
+                        color = GlobeColors.ElectricCyan.copy(alpha = 0.45f),
+                        startAngle = orbitAngle + 180f,
+                        sweepAngle = 75f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 2.5.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        ),
+                    )
+                }
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.globe_splash_logo),
+                    contentDescription = "Globe IPTV",
+                    modifier = Modifier
+                        .size(192.dp)
+                        .graphicsLayer {
+                            scaleX = logoScale
+                            scaleY = logoScale
+                        }
+                        .clip(RoundedCornerShape(44.dp)),
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.graphicsLayer {
+                    alpha = titleAlpha
+                    translationY = titleOffsetY
+                },
+            ) {
+                Text(
+                    text = "GLOBE IPTV",
+                    color = Color.White,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 5.sp,
+                )
+                Text(
+                    text = "LIVE TV  •  MOVIES  •  SERIES",
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.8.sp,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .width(200.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.White.copy(alpha = 0.12f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(barProgress)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(GlobeColors.ElectricCyan.copy(alpha = 0.5f), GlobeColors.ElectricCyan, Color.White),
+                            ),
+                        ),
+                )
+            }
+        }
     }
 }
 
@@ -237,7 +444,7 @@ private fun GlobeTvRoot(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
-    val showRail = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "settings", "adult")
+    val showRail = currentRoute in setOf("home", "discover", "favorites", "search", "playlists", "settings")
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var activeCastRequest by remember { mutableStateOf<CastPlayRequest?>(null) }
@@ -324,12 +531,8 @@ private fun GlobeTvRoot(
                     TvSettingsScreen(
                         updateViewModel = updateViewModel,
                         castIpAddress = castReceiver.getLocalIpAddress(),
-                        onOpenAdultPin = { navController.navigate("adult") },
                         onOpenPlaylists = { navController.navigate("playlists") },
                     )
-                }
-                composable("adult") {
-                    TvAdultPinScreen()
                 }
                 composable(
                     route = "detail/{entryId}",
@@ -430,6 +633,8 @@ private fun TvNavRail(
         Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
         Triple(HomeTab.ARABIC, stringResource(R.string.tab_arabic), Icons.Default.Language),
         Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
+        Triple(HomeTab.INDIAN, stringResource(R.string.tab_indian), Icons.Default.Movie),
+        Triple(HomeTab.TURKISH, stringResource(R.string.tab_turkish), Icons.Default.Tv),
         Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
         Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
     )
@@ -440,7 +645,6 @@ private fun TvNavRail(
         Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
         Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
         Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
-        Triple("adult", stringResource(R.string.nav_adult), Icons.Default.Lock),
     )
 
     LazyColumn(
@@ -513,6 +717,8 @@ private fun TvHomeScreen(
         HomeTab.TV_SERIES to stringResource(R.string.tab_series),
         HomeTab.ARABIC to stringResource(R.string.tab_arabic),
         HomeTab.KOREAN_DRAMA to stringResource(R.string.tab_kdrama),
+        HomeTab.INDIAN to stringResource(R.string.tab_indian),
+        HomeTab.TURKISH to stringResource(R.string.tab_turkish),
         HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
         HomeTab.LIVE_TV to stringResource(R.string.tab_live),
     )
@@ -687,6 +893,12 @@ private fun TvHomeScreen(
                 if (state.discovery.koreanDrama.isNotEmpty()) {
                     item { TvDiscoveryRow(stringResource(R.string.tab_kdrama), state.discovery.koreanDrama, onClick = { onOpenDiscoveryDetail(it.id) }) }
                 }
+                if (state.discovery.indian.isNotEmpty()) {
+                    item { TvDiscoveryRow(stringResource(R.string.tab_indian), state.discovery.indian, onClick = { onOpenDiscoveryDetail(it.id) }) }
+                }
+                if (state.discovery.turkish.isNotEmpty()) {
+                    item { TvDiscoveryRow(stringResource(R.string.tab_turkish), state.discovery.turkish, onClick = { onOpenDiscoveryDetail(it.id) }) }
+                }
                 if (state.discovery.kidsAnimation.isNotEmpty()) {
                     item { TvDiscoveryRow(stringResource(R.string.tab_kids), state.discovery.kidsAnimation, onClick = { onOpenDiscoveryDetail(it.id) }) }
                 }
@@ -699,9 +911,13 @@ private fun TvHomeScreen(
             HomeTab.TV_SERIES,
             HomeTab.ARABIC,
             HomeTab.KOREAN_DRAMA,
+            HomeTab.INDIAN,
+            HomeTab.TURKISH,
             HomeTab.KIDS_ANIMATION -> {
                 if (state.selectedTab == HomeTab.ARABIC ||
                     state.selectedTab == HomeTab.KOREAN_DRAMA ||
+                    state.selectedTab == HomeTab.INDIAN ||
+                    state.selectedTab == HomeTab.TURKISH ||
                     state.selectedTab == HomeTab.KIDS_ANIMATION
                 ) {
                     item {
@@ -745,6 +961,8 @@ private fun TvHomeScreen(
                             HomeTab.TV_SERIES -> state.discovery.series
                             HomeTab.ARABIC -> state.discovery.arabic
                             HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+                            HomeTab.INDIAN -> state.discovery.indian
+                            HomeTab.TURKISH -> state.discovery.turkish
                             HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
                             else -> emptyList()
                         }
@@ -1446,16 +1664,38 @@ private fun TvDetailScreen(
                     val isSeries = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
                         state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
                     if (isSeries) {
+                        val maxSeason = state.metadata?.totalSeasons?.takeIf { it > 0 }
+                        val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Season:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                            Button(onClick = { viewModel.selectSeason(state.selectedSeason - 1) }) { Text("-") }
-                            Text("S${state.selectedSeason}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
-                            Button(onClick = { viewModel.selectSeason(state.selectedSeason + 1) }) { Text("+") }
+                            Button(
+                                onClick = { viewModel.selectSeason(state.selectedSeason - 1) },
+                                enabled = state.selectedSeason > 1,
+                            ) { Text("-") }
+                            Text(
+                                text = if (maxSeason != null) "S${state.selectedSeason}/$maxSeason" else "S${state.selectedSeason}",
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Black,
+                            )
+                            Button(
+                                onClick = { viewModel.selectSeason(state.selectedSeason + 1) },
+                                enabled = maxSeason == null || state.selectedSeason < maxSeason,
+                            ) { Text("+") }
                             Spacer(Modifier.width(10.dp))
                             Text("Ep:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                            Button(onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) }) { Text("-") }
-                            Text("E${state.selectedEpisode}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
-                            Button(onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) }) { Text("+") }
+                            Button(
+                                onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) },
+                                enabled = state.selectedEpisode > 1,
+                            ) { Text("-") }
+                            Text(
+                                text = if (maxEp != null) "E${state.selectedEpisode}/$maxEp" else "E${state.selectedEpisode}",
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Black,
+                            )
+                            Button(
+                                onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) },
+                                enabled = maxEp == null || state.selectedEpisode < maxEp,
+                            ) { Text("+") }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
@@ -2620,12 +2860,10 @@ private fun TvAccountScreen(
 private fun TvSettingsScreen(
     updateViewModel: UpdateViewModel,
     castIpAddress: String,
-    onOpenAdultPin: () -> Unit,
     onOpenPlaylists: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val isAdultUnlocked by viewModel.isAdultUnlocked.collectAsStateWithLifecycle()
     val providers by viewModel.scraperProviders.collectAsStateWithLifecycle()
     val testResults by viewModel.providerTestResults.collectAsStateWithLifecycle()
     val providerHealth by viewModel.providerHealth.collectAsStateWithLifecycle()
@@ -2710,9 +2948,7 @@ private fun TvSettingsScreen(
                     Button(onClick = viewModel::clearMetadataCache) {
                         Text("Clear IMDb & Metadata Cache")
                     }
-                    Button(onClick = onOpenAdultPin) {
-                        Text("Adult PIN: ${if (isAdultUnlocked) "Unlocked" else "Locked"}")
-                    }
+                    // Adult PIN removed per user request
                     Button(onClick = onOpenPlaylists) {
                         Text("JSON Scrapers (${providers.size}) / QR")
                     }

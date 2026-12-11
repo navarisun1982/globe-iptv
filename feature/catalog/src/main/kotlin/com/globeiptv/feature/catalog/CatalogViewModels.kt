@@ -59,6 +59,8 @@ enum class HomeTab {
     TV_SERIES,
     ARABIC,
     KOREAN_DRAMA,
+    INDIAN,
+    TURKISH,
     KIDS_ANIMATION,
     LIVE_TV,
 }
@@ -68,6 +70,8 @@ data class DiscoveryState(
     val series: List<DiscoveryItem> = emptyList(),
     val arabic: List<DiscoveryItem> = emptyList(),
     val koreanDrama: List<DiscoveryItem> = emptyList(),
+    val indian: List<DiscoveryItem> = emptyList(),
+    val turkish: List<DiscoveryItem> = emptyList(),
     val kidsAnimation: List<DiscoveryItem> = emptyList(),
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
@@ -158,6 +162,8 @@ class HomeViewModel @Inject constructor(
         HomeTab.TV_SERIES -> DiscoveryCategory.TV_SERIES
         HomeTab.ARABIC -> DiscoveryCategory.ARABIC
         HomeTab.KOREAN_DRAMA -> DiscoveryCategory.KOREAN_DRAMA
+        HomeTab.INDIAN -> DiscoveryCategory.INDIAN
+        HomeTab.TURKISH -> DiscoveryCategory.TURKISH
         HomeTab.KIDS_ANIMATION -> DiscoveryCategory.KIDS_ANIMATION
         else -> null
     }
@@ -216,6 +222,8 @@ class HomeViewModel @Inject constructor(
                     DiscoveryCategory.TV_SERIES -> latest.copy(series = latest.series.appendUnique(newItems), isLoadingMore = false)
                     DiscoveryCategory.ARABIC -> latest.copy(arabic = latest.arabic.appendUnique(newItems), isLoadingMore = false)
                     DiscoveryCategory.KOREAN_DRAMA -> latest.copy(koreanDrama = latest.koreanDrama.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.INDIAN -> latest.copy(indian = latest.indian.appendUnique(newItems), isLoadingMore = false)
+                    DiscoveryCategory.TURKISH -> latest.copy(turkish = latest.turkish.appendUnique(newItems), isLoadingMore = false)
                     DiscoveryCategory.KIDS_ANIMATION -> latest.copy(kidsAnimation = latest.kidsAnimation.appendUnique(newItems), isLoadingMore = false)
                 }
             }
@@ -231,6 +239,8 @@ class HomeViewModel @Inject constructor(
                     val seriesDef = async { discoveryRepository.getCategory(DiscoveryCategory.TV_SERIES, forceRefresh) }
                     val arabicDef = async { discoveryRepository.getCategory(DiscoveryCategory.ARABIC, forceRefresh) }
                     val kdramaDef = async { discoveryRepository.getCategory(DiscoveryCategory.KOREAN_DRAMA, forceRefresh) }
+                    val indianDef = async { discoveryRepository.getCategory(DiscoveryCategory.INDIAN, forceRefresh) }
+                    val turkishDef = async { discoveryRepository.getCategory(DiscoveryCategory.TURKISH, forceRefresh) }
                     val kidsDef = async { discoveryRepository.getCategory(DiscoveryCategory.KIDS_ANIMATION, forceRefresh) }
 
                     DiscoveryState(
@@ -238,6 +248,8 @@ class HomeViewModel @Inject constructor(
                         series = seriesDef.await(),
                         arabic = arabicDef.await(),
                         koreanDrama = kdramaDef.await(),
+                        indian = indianDef.await(),
+                        turkish = turkishDef.await(),
                         kidsAnimation = kidsDef.await(),
                         isLoading = false,
                         error = null,
@@ -310,6 +322,8 @@ class HomeViewModel @Inject constructor(
                 series = disc.series.filterWatched(),
                 arabic = disc.arabic.filterWatched(),
                 koreanDrama = disc.koreanDrama.filterWatched(),
+                indian = disc.indian.filterWatched(),
+                turkish = disc.turkish.filterWatched(),
                 kidsAnimation = disc.kidsAnimation.filterWatched(),
             ),
             isAdultUnlocked = local.isAdultUnlocked,
@@ -550,8 +564,21 @@ class DetailViewModel @Inject constructor(
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
     private var scraperJob: Job? = null
+    private var lastResolvedScraperKey: String? = null
 
     fun loadEntry(entryId: Long) {
+        if (_uiState.value.entry?.id == entryId) {
+            viewModelScope.launch {
+                val entry = _uiState.value.entry ?: return@launch
+                val favKey = "m3u_${entry.contentKey}"
+                _uiState.value = _uiState.value.copy(
+                    isFavorite = favoriteDao.getByKey(favKey) != null,
+                    isWatched = watchedDao.isWatched(favKey),
+                )
+            }
+            return
+        }
+        lastResolvedScraperKey = null
         viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
             val entry = catalogDao.getById(entryId, flag) ?: return@launch
@@ -616,6 +643,17 @@ class DetailViewModel @Inject constructor(
     }
 
     fun loadDiscoveryItem(discoveryId: String) {
+        if (_uiState.value.discoveryItem?.id == discoveryId) {
+            viewModelScope.launch {
+                val favKey = "disc_$discoveryId"
+                _uiState.value = _uiState.value.copy(
+                    isFavorite = favoriteDao.getByKey(favKey) != null,
+                    isWatched = watchedDao.isWatched(favKey),
+                )
+            }
+            return
+        }
+        lastResolvedScraperKey = null
         viewModelScope.launch {
             val item = discoveryRepository.getItemById(discoveryId)
                 ?: favoriteDao.getByKey("disc_$discoveryId")?.let { fav ->
@@ -699,7 +737,7 @@ class DetailViewModel @Inject constructor(
                     synopsisEn = enriched.synopsisEn ?: initialMeta.synopsisEn,
                     imdbId = enriched.imdbId ?: initialMeta.imdbId,
                     wikidataId = enriched.wikidataId,
-                    tmdbId = enriched.tmdbId,
+                    tmdbId = enriched.tmdbId ?: initialMeta.tmdbId,
                     attribution = enriched.attribution.ifBlank { initialMeta.attribution },
                 )
             } else {
@@ -808,11 +846,34 @@ class DetailViewModel @Inject constructor(
     }
 
     fun selectSeason(season: Int) {
-        _uiState.value = _uiState.value.copy(selectedSeason = season.coerceAtLeast(1))
+        val current = _uiState.value
+        val maxSeason = current.metadata?.totalSeasons?.takeIf { it > 0 }
+        val clampedSeason = if (maxSeason != null) season.coerceIn(1, maxSeason) else season.coerceAtLeast(1)
+        val maxEpForSeason = current.metadata?.seasonEpisodeCounts?.get(clampedSeason)?.takeIf { it > 0 }
+        val clampedEp = if (maxEpForSeason != null) {
+            current.selectedEpisode.coerceIn(1, maxEpForSeason)
+        } else {
+            current.selectedEpisode.coerceAtLeast(1)
+        }
+        _uiState.value = current.copy(selectedSeason = clampedSeason, selectedEpisode = clampedEp)
     }
 
     fun selectEpisode(episode: Int) {
-        _uiState.value = _uiState.value.copy(selectedEpisode = episode.coerceAtLeast(1))
+        val current = _uiState.value
+        val maxEp = current.metadata?.seasonEpisodeCounts?.get(current.selectedSeason)?.takeIf { it > 0 }
+        val clampedEp = if (maxEp != null) episode.coerceIn(1, maxEp) else episode.coerceAtLeast(1)
+        _uiState.value = current.copy(selectedEpisode = clampedEp)
+    }
+
+    fun resolveScraperSourcesIfNeeded() {
+        val current = _uiState.value
+        val itemId = current.discoveryItem?.id ?: current.entry?.id?.toString() ?: return
+        val key = "$itemId|S${current.selectedSeason}E${current.selectedEpisode}"
+        val hasScraperLinks = current.streamCandidates.any { !it.isDirectM3u }
+        if (lastResolvedScraperKey == key && (hasScraperLinks || current.isResolvingScrapers)) {
+            return
+        }
+        resolveScraperSources(clearExistingScrapers = true)
     }
 
     fun resolveScraperSources(
@@ -827,6 +888,8 @@ class DetailViewModel @Inject constructor(
 
         val effectiveSeason = season ?: entry?.season ?: current.selectedSeason
         val effectiveEpisode = episode ?: entry?.episode ?: current.selectedEpisode
+        val itemId = disc?.id ?: entry?.id?.toString().orEmpty()
+        lastResolvedScraperKey = "$itemId|S${effectiveSeason}E${effectiveEpisode}"
 
         val meta = current.metadata ?: run {
             val title = entry?.title ?: disc?.title.orEmpty()
@@ -887,6 +950,12 @@ class DetailViewModel @Inject constructor(
             }
 
             try {
+                runCatching {
+                    android.util.Log.i(
+                        "GlobeScraper",
+                        "START title='${resolvedMeta.displayTitle}' type=${resolvedMeta.contentType} cat=${disc?.category} year=${resolvedMeta.year} imdb=${resolvedMeta.imdbId} tmdb=${resolvedMeta.tmdbId} S${effectiveSeason}E${effectiveEpisode}",
+                    )
+                }
                 scraperRepository.resolveForMetadataFlow(
                     metadata = resolvedMeta,
                     season = effectiveSeason,
@@ -897,21 +966,27 @@ class DetailViewModel @Inject constructor(
                     val curState = _uiState.value
                     when (res) {
                         is ProviderResult.Success -> {
+                            runCatching {
+                                android.util.Log.i("GlobeScraper", "OK ${res.providerId}: ${res.candidates.size} links -> ${res.candidates.firstOrNull()?.streamUrl?.take(100)}")
+                            }
                             val merged = (curState.streamCandidates + res.candidates)
                                 .distinctBy { it.streamUrl }
                             _uiState.value = curState.copy(streamCandidates = merged)
                         }
                         is ProviderResult.Blocked -> {
+                            runCatching { android.util.Log.w("GlobeScraper", "BLOCKED ${res.providerId}: ${res.reason}") }
                             _uiState.value = curState.copy(
                                 providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: Blocked (${res.reason})").distinct(),
                             )
                         }
                         is ProviderResult.Error -> {
+                            runCatching { android.util.Log.w("GlobeScraper", "ERROR ${res.providerId}: ${res.message}") }
                             _uiState.value = curState.copy(
                                 providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: ${res.message}").distinct(),
                             )
                         }
                         is ProviderResult.Empty -> {
+                            runCatching { android.util.Log.d("GlobeScraper", "EMPTY ${res.providerId}") }
                             _uiState.value = curState.copy(
                                 providerStatusNotes = (curState.providerStatusNotes + "${res.providerId}: No match").distinct(),
                             )
@@ -919,6 +994,7 @@ class DetailViewModel @Inject constructor(
                     }
                 }
             } finally {
+                runCatching { android.util.Log.i("GlobeScraper", "DONE totalCandidates=${_uiState.value.streamCandidates.size}") }
                 _uiState.value = _uiState.value.copy(isResolvingScrapers = false)
             }
         }

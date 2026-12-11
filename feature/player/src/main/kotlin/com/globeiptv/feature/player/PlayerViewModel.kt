@@ -164,6 +164,7 @@ class PlayerViewModel @Inject constructor(
             }
 
             if (imdbId == null) {
+                runCatching { android.util.Log.w("GlobeSub", "NO_IMDB title='$title'") }
                 controller.setOnlineSubtitles(emptyList(), "No IMDb match for auto-subtitles")
                 return@launch
             }
@@ -175,6 +176,7 @@ class PlayerViewModel @Inject constructor(
                 episode = episode,
                 preferredLanguage = s.subtitleLanguage,
             )
+            runCatching { android.util.Log.i("GlobeSub", "FETCH imdb=$imdbId lang=${s.subtitleLanguage} auto=${s.autoEnableSubtitles} total=${rawSubs.size} pref=${rawSubs.count { it.matchesPreferredLang }}") }
             if (rawSubs.isEmpty()) {
                 controller.setOnlineSubtitles(emptyList(), "No online subtitles found for $imdbId")
                 return@launch

@@ -60,6 +60,49 @@ class TmdbProxyClient @Inject constructor(
         return httpUrlBuilder.build().toString()
     }
 
+    private fun todayIsoDate(): String = java.time.LocalDate.now().toString()
+
+    /**
+     * Fetches a paginated Global Movies catalog sorted strictly by newest release date first.
+     */
+    suspend fun fetchGlobalMoviesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext emptyList()
+        val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
+        fetchDiscoverMovies(
+            params = mapOf(
+                "language" to "en-US",
+                "sort_by" to "primary_release_date.desc",
+                "primary_release_date.lte" to today,
+                "vote_count.gte" to "20",
+                "include_adult" to "false",
+                "page" to tmdbPage,
+            ),
+            category = DiscoveryCategory.MOVIES,
+        )
+    }
+
+    /**
+     * Fetches a paginated Global TV Series catalog sorted strictly by newest air date first.
+     */
+    suspend fun fetchGlobalSeriesPage(page: Int): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext emptyList()
+        val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
+        fetchDiscoverTv(
+            params = mapOf(
+                "without_genres" to NON_SCRIPTED_TV_GENRES,
+                "language" to "en-US",
+                "sort_by" to "first_air_date.desc",
+                "first_air_date.lte" to today,
+                "vote_count.gte" to "15",
+                "include_adult" to "false",
+                "page" to tmdbPage,
+            ),
+            category = DiscoveryCategory.TV_SERIES,
+        )
+    }
+
     /**
      * Fetches a paginated Arabic catalog supporting:
      * - ALL: Arabic Movies + Arabic Scripted Series + Arabic TV Programs (Talk, Reality, Documentary, News)
@@ -73,6 +116,7 @@ class TmdbProxyClient @Inject constructor(
     ): List<DiscoveryItem> = coroutineScope {
         if (!isConfigured) return@coroutineScope emptyList()
         val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
 
         val moviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
             async(Dispatchers.IO) {
@@ -80,7 +124,9 @@ class TmdbProxyClient @Inject constructor(
                     params = mapOf(
                         "with_original_language" to "ar",
                         "language" to "ar-SA",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "primary_release_date.desc",
+                        "primary_release_date.lte" to today,
+                        "vote_count.gte" to "1",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -96,7 +142,9 @@ class TmdbProxyClient @Inject constructor(
                         "with_original_language" to "ar",
                         "without_genres" to NON_SCRIPTED_TV_GENRES,
                         "language" to "ar-SA",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
+                        "vote_count.gte" to "1",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -112,7 +160,8 @@ class TmdbProxyClient @Inject constructor(
                         "with_original_language" to "ar",
                         "with_genres" to ARABIC_PROGRAM_GENRES,
                         "language" to "ar-SA",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -137,6 +186,7 @@ class TmdbProxyClient @Inject constructor(
     ): List<DiscoveryItem> = coroutineScope {
         if (!isConfigured) return@coroutineScope emptyList()
         val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
 
         val moviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
             async(Dispatchers.IO) {
@@ -144,7 +194,9 @@ class TmdbProxyClient @Inject constructor(
                     params = mapOf(
                         "with_original_language" to "ko",
                         "language" to "en-US",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "primary_release_date.desc",
+                        "primary_release_date.lte" to today,
+                        "vote_count.gte" to "5",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -160,7 +212,9 @@ class TmdbProxyClient @Inject constructor(
                         "with_original_language" to "ko",
                         "without_genres" to NON_SCRIPTED_TV_GENRES,
                         "language" to "en-US",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
+                        "vote_count.gte" to "5",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -184,6 +238,7 @@ class TmdbProxyClient @Inject constructor(
     ): List<DiscoveryItem> = coroutineScope {
         if (!isConfigured) return@coroutineScope emptyList()
         val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
 
         val moviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
             async(Dispatchers.IO) {
@@ -191,7 +246,9 @@ class TmdbProxyClient @Inject constructor(
                     params = mapOf(
                         "with_genres" to ANIMATION_GENRE_ID,
                         "language" to "en-US",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "primary_release_date.desc",
+                        "primary_release_date.lte" to today,
+                        "vote_count.gte" to "10",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -207,7 +264,9 @@ class TmdbProxyClient @Inject constructor(
                         "with_genres" to ANIMATION_GENRE_ID,
                         "without_genres" to NON_SCRIPTED_TV_GENRES,
                         "language" to "en-US",
-                        "sort_by" to "popularity.desc",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
+                        "vote_count.gte" to "5",
                         "include_adult" to "false",
                         "page" to tmdbPage,
                     ),
@@ -219,6 +278,110 @@ class TmdbProxyClient @Inject constructor(
         interleaveLists(
             moviesDef?.await().orEmpty(),
             seriesDef?.await().orEmpty(),
+        )
+    }
+
+    /**
+     * Fetches a paginated Indian (Bollywood/Hindi) catalog sorted strictly by newest release date first.
+     */
+    suspend fun fetchIndianPage(
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = coroutineScope {
+        if (!isConfigured) return@coroutineScope emptyList()
+        val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
+
+        val moviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
+            async(Dispatchers.IO) {
+                fetchDiscoverMovies(
+                    params = mapOf(
+                        "with_original_language" to "hi",
+                        "language" to "en-US",
+                        "sort_by" to "primary_release_date.desc",
+                        "primary_release_date.lte" to today,
+                        "vote_count.gte" to "5",
+                        "include_adult" to "false",
+                        "page" to tmdbPage,
+                    ),
+                    category = DiscoveryCategory.INDIAN,
+                )
+            }
+        } else null
+
+        val seriesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.SERIES) {
+            async(Dispatchers.IO) {
+                fetchDiscoverTv(
+                    params = mapOf(
+                        "with_original_language" to "hi",
+                        "without_genres" to NON_SCRIPTED_TV_GENRES,
+                        "language" to "en-US",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
+                        "vote_count.gte" to "3",
+                        "include_adult" to "false",
+                        "page" to tmdbPage,
+                    ),
+                    category = DiscoveryCategory.INDIAN,
+                )
+            }
+        } else null
+
+        interleaveLists(
+            moviesDef?.await().orEmpty(),
+            seriesDef?.await().orEmpty(),
+        )
+    }
+
+    /**
+     * Fetches a paginated Turkish catalog (Turkish Dramas & Movies) sorted strictly by newest release date first.
+     */
+    suspend fun fetchTurkishPage(
+        page: Int,
+        subFilter: CategorySubFilter = CategorySubFilter.ALL,
+    ): List<DiscoveryItem> = coroutineScope {
+        if (!isConfigured) return@coroutineScope emptyList()
+        val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+        val today = todayIsoDate()
+
+        val seriesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.SERIES) {
+            async(Dispatchers.IO) {
+                fetchDiscoverTv(
+                    params = mapOf(
+                        "with_original_language" to "tr",
+                        "without_genres" to NON_SCRIPTED_TV_GENRES,
+                        "language" to "en-US",
+                        "sort_by" to "first_air_date.desc",
+                        "first_air_date.lte" to today,
+                        "vote_count.gte" to "3",
+                        "include_adult" to "false",
+                        "page" to tmdbPage,
+                    ),
+                    category = DiscoveryCategory.TURKISH,
+                )
+            }
+        } else null
+
+        val moviesDef = if (subFilter == CategorySubFilter.ALL || subFilter == CategorySubFilter.MOVIES) {
+            async(Dispatchers.IO) {
+                fetchDiscoverMovies(
+                    params = mapOf(
+                        "with_original_language" to "tr",
+                        "language" to "en-US",
+                        "sort_by" to "primary_release_date.desc",
+                        "primary_release_date.lte" to today,
+                        "vote_count.gte" to "5",
+                        "include_adult" to "false",
+                        "page" to tmdbPage,
+                    ),
+                    category = DiscoveryCategory.TURKISH,
+                )
+            }
+        } else null
+
+        interleaveLists(
+            seriesDef?.await().orEmpty(),
+            moviesDef?.await().orEmpty(),
         )
     }
 
@@ -248,7 +411,7 @@ class TmdbProxyClient @Inject constructor(
                     if (i < list.size) add(list[i])
                 }
             }
-        }.distinctBy { it.id }
+        }.distinctBy { it.id }.sortedByDescending { it.year ?: 0 }
     }
 
     /**
@@ -386,7 +549,7 @@ class TmdbProxyClient @Inject constructor(
         val backdropUrl = backdropPath?.let { "$TMDB_IMAGE_W780$it" } ?: posterUrl
         val dateStr = (obj["release_date"] ?: obj["first_air_date"])?.jsonPrimitive?.content
         val year = dateStr?.take(4)?.toIntOrNull()
-        val rating = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }
+        val rating = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }?.let { kotlin.math.round(it * 10.0) / 10.0 }
         val overview = obj["overview"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
         val genres = obj["genre_ids"]?.jsonArray
             ?.mapNotNull { it.jsonPrimitive.intOrNull }
@@ -428,7 +591,7 @@ class TmdbProxyClient @Inject constructor(
             val backdropPath = obj["backdrop_path"]?.jsonPrimitive?.content?.takeIf { it.startsWith("/") }
             val posterUrl = posterPath?.let { "$TMDB_IMAGE_W500$it" }
             val backdropUrl = backdropPath?.let { "$TMDB_IMAGE_W780$it" } ?: posterUrl
-            val rating = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }
+            val rating = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }?.let { kotlin.math.round(it * 10.0) / 10.0 }
             val dateStr = (obj["release_date"] ?: obj["first_air_date"])?.jsonPrimitive?.content
             val year = dateStr?.take(4)?.toIntOrNull() ?: fallbackYear
             val overview = obj["overview"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
@@ -476,6 +639,18 @@ class TmdbProxyClient @Inject constructor(
                         vid["type"]?.jsonPrimitive?.content.equals("Trailer", ignoreCase = true)
                 }?.get("key")?.jsonPrimitive?.content
 
+            val seasonEpisodeCounts = obj["seasons"]?.jsonArray
+                ?.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                ?.mapNotNull { sObj ->
+                    val sNum = sObj["season_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                    val epCount = sObj["episode_count"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                    if (sNum >= 1 && epCount > 0) sNum to epCount else null
+                }
+                ?.toMap()
+                .orEmpty()
+            val totalSeasons = obj["number_of_seasons"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+                ?: seasonEpisodeCounts.keys.maxOrNull()
+
             MetadataRecord(
                 cacheKey = cacheKey,
                 normalizedTitle = normalizedTitle,
@@ -495,6 +670,8 @@ class TmdbProxyClient @Inject constructor(
                 synopsisEn = if (!isArabicLanguage) overview else null,
                 imdbId = imdbId,
                 tmdbId = tmdbId,
+                totalSeasons = totalSeasons,
+                seasonEpisodeCounts = seasonEpisodeCounts,
                 attribution = "Metadata via TMDB",
                 fetchedAt = System.currentTimeMillis(),
             )
