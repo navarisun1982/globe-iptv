@@ -1,0 +1,3 @@
+# Globe IPTV Project Rules
+
+- Follow `.agents/rules/github-release.md` strictly: whenever the user asks to push or publish an update to GitHub ("ارفع" / "اعمل تحديث على github"), always bump `versionCode`/`versionName`, build signed release APKs (`app-mobile` + `app-tv`) and the Samsung Tizen `.wgt` package (`app-tizen/build.py`), update `update.json` with SHA-256 hashes and changelogs, push to `main`, and publish the GitHub Release with all 5 assets (`Globe_IPTV_Mobile_Universal.apk`, `Globe_IPTV_Mobile_ARM64.apk`, `Globe_IPTV_Android_TV_Universal.apk`, `Globe_IPTV_Android_TV_ARM64.apk`, `Globe_IPTV_Samsung_Tizen.wgt`).
