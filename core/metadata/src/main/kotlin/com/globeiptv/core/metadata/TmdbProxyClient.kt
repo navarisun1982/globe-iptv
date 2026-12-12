@@ -7,6 +7,7 @@ import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.SeasonEpisodeInfo
+import com.globeiptv.core.model.StreamingService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -62,6 +63,61 @@ class TmdbProxyClient @Inject constructor(
     }
 
     private fun todayIsoDate(): String = java.time.LocalDate.now().toString()
+
+    /**
+     * Fetches popular Movies & TV Series available on a specific streaming service
+     * (Netflix, Disney+, Prime Video, Apple TV+, Max, Hulu, Paramount+) via TMDB Watch Providers.
+     */
+    suspend fun fetchByStreamingService(
+        service: StreamingService,
+        page: Int = 0,
+    ): List<DiscoveryItem> = coroutineScope {
+        if (!isConfigured) return@coroutineScope emptyList()
+        val providerIds = when (service) {
+            StreamingService.NETFLIX -> "8"
+            StreamingService.DISNEY_PLUS -> "337"
+            StreamingService.PRIME_VIDEO -> "9|119"
+            StreamingService.APPLE_TV -> "350"
+            StreamingService.MAX -> "1899|384"
+            StreamingService.HULU -> "15"
+            StreamingService.PARAMOUNT -> "531|582"
+        }
+        val tmdbPage = (page.coerceAtLeast(0) + 1).toString()
+
+        val moviesDef = async(Dispatchers.IO) {
+            fetchDiscoverMovies(
+                params = mapOf(
+                    "with_watch_providers" to providerIds,
+                    "watch_region" to "US",
+                    "language" to "en-US",
+                    "sort_by" to "popularity.desc",
+                    "include_adult" to "false",
+                    "page" to tmdbPage,
+                ),
+                category = DiscoveryCategory.MOVIES,
+            )
+        }
+
+        val tvDef = async(Dispatchers.IO) {
+            fetchDiscoverTv(
+                params = mapOf(
+                    "with_watch_providers" to providerIds,
+                    "watch_region" to "US",
+                    "without_genres" to NON_SCRIPTED_TV_GENRES,
+                    "language" to "en-US",
+                    "sort_by" to "popularity.desc",
+                    "include_adult" to "false",
+                    "page" to tmdbPage,
+                ),
+                category = DiscoveryCategory.TV_SERIES,
+            )
+        }
+
+        interleaveLists(
+            tvDef.await(),
+            moviesDef.await(),
+        )
+    }
 
     /**
      * Fetches a paginated Global Movies catalog sorted strictly by newest release date first.

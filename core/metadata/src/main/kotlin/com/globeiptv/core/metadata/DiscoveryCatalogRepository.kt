@@ -200,9 +200,17 @@ class FreeDiscoveryClient @Inject constructor(
 
     /**
      * Fetches real titles belonging to a specific streaming service (Netflix, Disney+, Prime Video,
-     * Apple TV+, Max, Hulu, Paramount+) via TVmaze live web schedule + parallel flagship catalog search.
+     * Apple TV+, Max, Hulu, Paramount+) via TMDB Watch Providers first, with a throttled TVmaze fallback.
      */
     suspend fun fetchByService(service: StreamingService): List<DiscoveryItem> = coroutineScope {
+        if (tmdbProxyClient.isConfigured) {
+            val tmdbItems = runCatching { tmdbProxyClient.fetchByStreamingService(service, page = 0) }
+                .getOrDefault(emptyList())
+            if (tmdbItems.isNotEmpty()) {
+                return@coroutineScope tmdbItems.distinctBy { it.id }.take(36)
+            }
+        }
+
         val webSchedDef = async(Dispatchers.IO) {
             val body = getString("$tvMazeBaseUrl/schedule/web") ?: return@async emptyList()
             val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return@async emptyList()
@@ -247,19 +255,24 @@ class FreeDiscoveryClient @Inject constructor(
             )
         }
 
-        val searchDefs = flagshipQueries.map { title ->
-            async(Dispatchers.IO) {
-                val url = "$tvMazeBaseUrl/singlesearch/shows".toHttpUrl().newBuilder()
-                    .addQueryParameter("q", title)
-                    .build()
-                val body = getString(url.toString()) ?: return@async null
-                val showObj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@async null
-                parseShowObjects(listOf(showObj), DiscoveryCategory.TV_SERIES) { true }.firstOrNull()
-            }
+        // Throttle fallback queries in small chunks of 3 to avoid TVmaze HTTP 429 burst rate-limiting
+        val searchResults = mutableListOf<DiscoveryItem>()
+        for (chunk in flagshipQueries.chunked(3)) {
+            val batch = chunk.map { title ->
+                async(Dispatchers.IO) {
+                    val url = "$tvMazeBaseUrl/singlesearch/shows".toHttpUrl().newBuilder()
+                        .addQueryParameter("q", title)
+                        .build()
+                    val body = getString(url.toString()) ?: return@async null
+                    val showObj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return@async null
+                    parseShowObjects(listOf(showObj), DiscoveryCategory.TV_SERIES) { true }.firstOrNull()
+                }
+            }.awaitAll().filterNotNull()
+            searchResults.addAll(batch)
         }
 
         buildList {
-            searchDefs.awaitAll().filterNotNull().forEach { add(it) }
+            addAll(searchResults)
             addAll(webSchedDef.await())
         }.distinctBy { it.id }.sortedByDescending { it.year ?: 0 }.take(36)
     }

@@ -82,6 +82,9 @@ class PlayerViewModel @Inject constructor(
     private val _nextEpisodeError = MutableStateFlow<String?>(null)
     val nextEpisodeError: StateFlow<String?> = _nextEpisodeError.asStateFlow()
 
+    private val _artworkUrl = MutableStateFlow<String?>(null)
+    val artworkUrl: StateFlow<String?> = _artworkUrl.asStateFlow()
+
     private var currentEntry: MediaEntryEntity? = null
     private var autoSubtitleJob: Job? = null
     private var nextEpisodeJob: Job? = null
@@ -91,6 +94,7 @@ class PlayerViewModel @Inject constructor(
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
             val entry = catalogDao.getById(entryId, flag) ?: return@launch
             currentEntry = entry
+            _artworkUrl.value = entry.logoUrl?.takeIf { it.isNotBlank() }
             val savedState = userStateDao.getByKey(entry.contentKey)
             val headers = buildMap {
                 entry.httpUserAgent?.let { put("User-Agent", it) }
@@ -128,6 +132,7 @@ class PlayerViewModel @Inject constructor(
         val s = settingsRepository.settings.value
         controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
         val knownImdbId = StreamFailoverQueue.peekImdbId()
+        _artworkUrl.value = StreamFailoverQueue.peekArtworkUrl()
         _nextEpisodeContext.value = StreamFailoverQueue.consumeNextEpisode()
         _nextEpisodeError.value = null
         val queued = StreamFailoverQueue.consumeMatching(streamUrl)
@@ -190,6 +195,10 @@ class PlayerViewModel @Inject constructor(
                         contentType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
                     )
                 }.getOrNull()
+                if (_artworkUrl.value.isNullOrBlank()) {
+                    _artworkUrl.value = meta?.backdropUrl?.takeIf { it.isNotBlank() }
+                        ?: meta?.posterUrl?.takeIf { it.isNotBlank() }
+                }
                 meta?.imdbId?.takeIf { it.startsWith("tt") }
             }
 
@@ -304,11 +313,59 @@ class PlayerViewModel @Inject constructor(
                 headers = activeHeaders,
                 isLive = cur.isLive,
                 startPositionMs = startPos,
+                subtitleUrl = cur.externalSubtitleUrl,
+                subtitleLabel = cur.externalSubtitleLabel,
+                artworkUrl = _artworkUrl.value,
             ).onSuccess { devName ->
                 if (cur.isPlaying) controller.togglePlayPause()
                 _castStatus.value = "✓ Casting to $devName"
             }.onFailure { err ->
                 _castStatus.value = "DLNA Cast failed: ${err.message}"
+            }
+        }
+    }
+
+    private fun syncActiveDlnaSession(
+        overrideSubtitleUrl: String? = null,
+        overrideSubtitleLabel: String? = null,
+        clearSubtitle: Boolean = false,
+        overrideSourceIndex: Int? = null,
+    ) {
+        val activeDlna = dlnaCastManager.playbackState.value
+        val device = activeDlna.device
+        if (!activeDlna.isActive || device == null) return
+
+        val cur = controller.state.value
+        val candidate = overrideSourceIndex?.let { cur.availableSources.getOrNull(it) }
+            ?: cur.availableSources.getOrNull(cur.activeSourceIndex)
+        val streamUrl = candidate?.streamUrl?.takeIf { it.isNotBlank() } ?: cur.streamUrl
+        if (streamUrl.isBlank()) return
+        val headers = candidate?.headers.orEmpty()
+        val subUrl = when {
+            clearSubtitle -> null
+            overrideSubtitleUrl != null -> overrideSubtitleUrl
+            else -> cur.externalSubtitleUrl ?: activeDlna.subtitleUrl
+        }
+        val subLabel = when {
+            clearSubtitle -> null
+            overrideSubtitleLabel != null -> overrideSubtitleLabel
+            else -> cur.externalSubtitleLabel ?: activeDlna.subtitleLabel
+        }
+        val resumeMs = activeDlna.positionMs.coerceAtLeast(0L)
+        viewModelScope.launch {
+            dlnaCastManager.castToDevice(
+                device = device,
+                title = cur.title.ifBlank { activeDlna.title.ifBlank { "Globe IPTV" } },
+                streamUrl = streamUrl,
+                headers = headers,
+                isLive = cur.isLive,
+                startPositionMs = resumeMs,
+                subtitleUrl = subUrl,
+                subtitleLabel = subLabel,
+                artworkUrl = _artworkUrl.value ?: activeDlna.artworkUrl,
+            )
+            if (controller.state.value.isPlaying) {
+                controller.togglePlayPause()
             }
         }
     }
@@ -456,13 +513,20 @@ class PlayerViewModel @Inject constructor(
 
     fun selectTrack(option: TrackOption) = controller.selectTrack(option)
 
-    fun switchSource(index: Int) = controller.switchSource(index)
+    fun switchSource(index: Int) {
+        controller.switchSource(index)
+        syncActiveDlnaSession(overrideSourceIndex = index)
+    }
 
     fun selectVideoQuality(maxHeight: Int?) = controller.selectVideoQuality(maxHeight)
 
     fun selectOnlineSubtitle(sub: OnlineSubtitle) {
         viewModelScope.launch {
             controller.selectOnlineSubtitleSmart(sub)
+            syncActiveDlnaSession(
+                overrideSubtitleUrl = controller.state.value.externalSubtitleUrl ?: sub.url,
+                overrideSubtitleLabel = controller.state.value.externalSubtitleLabel ?: sub.label,
+            )
         }
     }
 
@@ -484,7 +548,10 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun loadExternalSubtitle(uri: Uri, label: String) = controller.loadExternalSubtitle(uri, label)
+    fun loadExternalSubtitle(uri: Uri, label: String) {
+        controller.loadExternalSubtitle(uri, label)
+        syncActiveDlnaSession(overrideSubtitleUrl = uri.toString(), overrideSubtitleLabel = label)
+    }
 
     fun setSubtitleSize(size: SubtitleSizeOption) {
         settingsRepository.update { it.copy(subtitleSize = size) }
@@ -506,7 +573,10 @@ class PlayerViewModel @Inject constructor(
         setSubtitleColor(next)
     }
 
-    fun disableSubtitles() = controller.disableSubtitles()
+    fun disableSubtitles() {
+        controller.disableSubtitles()
+        syncActiveDlnaSession(clearSubtitle = true)
+    }
 
     fun refreshPosition() = controller.refreshPosition()
 

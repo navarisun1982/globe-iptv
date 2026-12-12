@@ -169,21 +169,29 @@ object StreamFailoverQueue {
     @Volatile
     private var nextEpisode: NextEpisodeContext? = null
 
+    @Volatile
+    private var lastArtworkUrl: String? = null
+
     @Synchronized
     fun prepare(
         list: List<StreamCandidate>,
         selectedIndex: Int = 0,
         imdbId: String? = null,
         nextEpisode: NextEpisodeContext? = null,
+        artworkUrl: String? = null,
     ) {
         candidates = list
         startIndex = selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
         lastImdbId = imdbId?.takeIf { it.startsWith("tt") }
         this.nextEpisode = nextEpisode
+        lastArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() }
     }
 
     @Synchronized
     fun peekImdbId(): String? = lastImdbId
+
+    @Synchronized
+    fun peekArtworkUrl(): String? = lastArtworkUrl
 
     @Synchronized
     fun consumeNextEpisode(): NextEpisodeContext? {
@@ -212,6 +220,7 @@ object StreamFailoverQueue {
         startIndex = 0
         lastImdbId = null
         nextEpisode = null
+        lastArtworkUrl = null
     }
 }
 

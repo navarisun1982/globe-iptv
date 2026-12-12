@@ -57,6 +57,9 @@ data class DlnaPlaybackState(
     val isActive: Boolean = false,
     val device: DlnaDevice? = null,
     val title: String = "",
+    val artworkUrl: String? = null,
+    val subtitleUrl: String? = null,
+    val subtitleLabel: String? = null,
     val isPlaying: Boolean = false,
     val isLive: Boolean = false,
     val positionMs: Long = 0L,
@@ -91,6 +94,7 @@ class DlnaCastManager @Inject constructor(
     @Volatile private var proxyToken: String = ""
     @Volatile private var proxyTargetUrl: String = ""
     @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
+    @Volatile private var proxySubtitleUrl: String? = null
 
     fun getLocalIpAddress(): String {
         return runCatching {
@@ -218,15 +222,51 @@ class DlnaCastManager @Inject constructor(
         }.getOrNull()
     }
 
-    private fun ensureLocalProxy(targetUrl: String, headers: Map<String, String>): String {
+    private fun ensureLocalProxy(
+        targetUrl: String,
+        headers: Map<String, String>,
+        subtitleUrl: String? = null,
+    ): Pair<String, String?> {
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
         proxyToken = token
         proxyTargetUrl = targetUrl
         proxyHeaders = headers
+        proxySubtitleUrl = subtitleUrl?.takeIf { it.isNotBlank() }
 
         if (proxyServer == null) {
             val srv = embeddedServer(CIO, port = proxyPort, host = "0.0.0.0") {
                 routing {
+                    head("/subtitle.srt") {
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        if (reqToken != proxyToken || proxySubtitleUrl.isNullOrBlank()) {
+                            call.respondText("Not found", status = HttpStatusCode.NotFound)
+                            return@head
+                        }
+                        call.response.header("transferMode.dlna.org", "Background")
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.ContentType, "text/srt; charset=utf-8")
+                        call.respondText("", status = HttpStatusCode.OK)
+                    }
+                    get("/subtitle.srt") {
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        val subSrc = proxySubtitleUrl
+                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
+                            call.respondText("Not found", status = HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        val srtText = loadSubtitleAsSrt(subSrc)
+                        if (srtText.isNullOrBlank()) {
+                            call.respondText("Subtitle unavailable", status = HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        call.response.header("transferMode.dlna.org", "Background")
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.respondText(
+                            srtText,
+                            ContentType.parse("text/srt; charset=utf-8"),
+                            HttpStatusCode.OK,
+                        )
+                    }
                     head("/stream") {
                         val reqToken = call.request.queryParameters["t"].orEmpty()
                         if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
@@ -240,6 +280,10 @@ class DlnaCastManager @Inject constructor(
                         val isHls = target.contains(".m3u8", ignoreCase = true)
                         call.response.header(HttpHeaders.AcceptRanges, "bytes")
                         call.response.header("transferMode.dlna.org", "Streaming")
+                        if (!proxySubtitleUrl.isNullOrBlank()) {
+                            val subProxy = "http://${getLocalIpAddress()}:$proxyPort/subtitle.srt?t=$reqToken"
+                            call.response.header("CaptionInfo.sec", subProxy)
+                        }
                         call.response.header(
                             HttpHeaders.ContentType,
                             if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
@@ -270,6 +314,11 @@ class DlnaCastManager @Inject constructor(
                                 val ct = upstream.header("Content-Type").orEmpty()
                                 val isPlaylist = target.contains(".m3u8", ignoreCase = true) ||
                                     ct.contains("mpegurl", ignoreCase = true)
+
+                                if (!proxySubtitleUrl.isNullOrBlank()) {
+                                    val subProxy = "http://${getLocalIpAddress()}:$proxyPort/subtitle.srt?t=$reqToken"
+                                    call.response.header("CaptionInfo.sec", subProxy)
+                                }
 
                                 if (isPlaylist) {
                                     val rawText = upstream.body?.string().orEmpty()
@@ -313,7 +362,72 @@ class DlnaCastManager @Inject constructor(
 
         val ip = getLocalIpAddress()
         val extHint = if (targetUrl.contains(".m3u8", ignoreCase = true)) "&ext=.m3u8" else "&ext=.mp4"
-        return "http://$ip:$proxyPort/stream?t=$token$extHint"
+        val streamProxyUrl = "http://$ip:$proxyPort/stream?t=$token$extHint"
+        val subProxyUrl = if (!proxySubtitleUrl.isNullOrBlank()) {
+            "http://$ip:$proxyPort/subtitle.srt?t=$token"
+        } else null
+        return streamProxyUrl to subProxyUrl
+    }
+
+    private fun loadSubtitleAsSrt(source: String): String? = runCatching {
+        val raw = when {
+            source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) -> {
+                val req = Request.Builder().url(source).get().build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    resp.body?.string()
+                }
+            }
+            source.startsWith("content://", ignoreCase = true) || source.startsWith("file://", ignoreCase = true) -> {
+                val uri = android.net.Uri.parse(source)
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }
+            else -> java.io.File(source).takeIf { it.exists() }?.readText(Charsets.UTF_8)
+        }?.trimStart('\uFEFF')?.trim() ?: return@runCatching null
+
+        if (raw.startsWith("WEBVTT", ignoreCase = true)) {
+            convertVttToSrt(raw)
+        } else {
+            raw
+        }
+    }.getOrNull()
+
+    private fun convertVttToSrt(vtt: String): String {
+        val lines = vtt.replace("\r\n", "\n").lines()
+        val out = StringBuilder()
+        var cueIndex = 1
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.startsWith("WEBVTT", ignoreCase = true) || line.startsWith("NOTE", ignoreCase = true) || line.isEmpty()) {
+                i++
+                continue
+            }
+            if (line.contains("-->")) {
+                val timing = line
+                    .replace(Regex("""(\d{2}:\d{2}:\d{2})\.(\d{3})"""), "$1,$2")
+                    .replace(Regex("""(?<!\d:)(\d{2}:\d{2})\.(\d{3})"""), "00:$1,$2")
+                    .substringBefore(" align:")
+                    .substringBefore(" position:")
+                    .substringBefore(" line:")
+                    .trim()
+                val textLines = mutableListOf<String>()
+                i++
+                while (i < lines.size && lines[i].isNotBlank()) {
+                    textLines.add(lines[i].replace(Regex("<[^>]+>"), ""))
+                    i++
+                }
+                if (textLines.isNotEmpty()) {
+                    out.append(cueIndex++).append("\r\n")
+                    out.append(timing).append("\r\n")
+                    textLines.forEach { out.append(it).append("\r\n") }
+                    out.append("\r\n")
+                }
+            } else {
+                i++
+            }
+        }
+        return out.toString()
     }
 
     private fun rewriteHlsPlaylist(raw: String, baseUrl: String, token: String): String {
@@ -345,17 +459,29 @@ class DlnaCastManager @Inject constructor(
         headers: Map<String, String> = emptyMap(),
         isLive: Boolean = false,
         startPositionMs: Long = 0L,
+        subtitleUrl: String? = null,
+        subtitleLabel: String? = null,
+        artworkUrl: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val playableUrl = if (headers.isNotEmpty()) {
-                ensureLocalProxy(streamUrl, headers)
+            val cleanSubUrl = subtitleUrl?.takeIf { it.isNotBlank() }
+            val (playableUrl, localSubUrl) = if (headers.isNotEmpty() || cleanSubUrl != null) {
+                ensureLocalProxy(streamUrl, headers, cleanSubUrl)
             } else {
-                streamUrl
+                proxySubtitleUrl = null
+                streamUrl to null
             }
             val isHls = streamUrl.contains(".m3u8", ignoreCase = true)
             val mime = if (isHls) "application/vnd.apple.mpegurl" else "video/mp4"
             val protocolInfo = "http-get:*:$mime:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-            val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="$protocolInfo">${escapeXml(playableUrl)}</res></item></DIDL-Lite>"""
+            val artTag = artworkUrl?.takeIf { it.startsWith("http", ignoreCase = true) }?.let {
+                "<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>"
+            }.orEmpty()
+            val subTags = localSubUrl?.let { sub ->
+                val escSub = escapeXml(sub)
+                """<sec:CaptionInfo sec:type="srt">$escSub</sec:CaptionInfo><sec:CaptionInfoEx sec:type="srt">$escSub</sec:CaptionInfoEx><pv:subtitleFileUri>$escSub</pv:subtitleFileUri><pv:subtitleFileType>SRT</pv:subtitleFileType><res protocolInfo="http-get:*:text/srt:*">$escSub</res>"""
+            }.orEmpty()
+            val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns:pv="http://www.pv.com/pvns/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.item.videoItem</upnp:class>$artTag<res protocolInfo="$protocolInfo">${escapeXml(playableUrl)}</res>$subTags</item></DIDL-Lite>"""
 
             // Best-effort stop previous item before loading new URI
             runCatching {
@@ -385,6 +511,9 @@ class DlnaCastManager @Inject constructor(
                 isActive = true,
                 device = device,
                 title = title,
+                artworkUrl = artworkUrl,
+                subtitleUrl = cleanSubUrl,
+                subtitleLabel = if (cleanSubUrl != null) subtitleLabel else null,
                 isPlaying = true,
                 isLive = isLive,
                 positionMs = startPositionMs,

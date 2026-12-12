@@ -2164,10 +2164,6 @@ private fun TvSourcesScreen(
                 }
             }
 
-            if (isLoading) {
-                Text("Searching sources...", color = GlobeColors.ElectricCyan, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2236,6 +2232,50 @@ private fun TvSourcesScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+
+                if (isLoading) {
+                    item {
+                        val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "sourcesLoading")
+                        val sweepAngle by infiniteTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                animation = androidx.compose.animation.core.tween(
+                                    durationMillis = 900,
+                                    easing = androidx.compose.animation.core.LinearEasing,
+                                ),
+                            ),
+                            label = "sourcesSpinner",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.size(30.dp)) {
+                                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 3.dp.toPx(),
+                                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                )
+                                drawArc(
+                                    color = GlobeColors.SurfaceContainerHigh,
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = stroke,
+                                )
+                                drawArc(
+                                    color = GlobeColors.ElectricCyan,
+                                    startAngle = sweepAngle,
+                                    sweepAngle = 250f,
+                                    useCenter = false,
+                                    style = stroke,
+                                )
+                            }
                         }
                     }
                 }
