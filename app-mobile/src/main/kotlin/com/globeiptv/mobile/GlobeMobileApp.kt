@@ -54,6 +54,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.PersonPin
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SpaceDashboard
+import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -558,24 +569,51 @@ private fun GlobeMobileRoot(
                 HorizontalDivider(color = GlobeColors.OutlineVariant)
                 Spacer(Modifier.height(8.dp))
 
-                val categoryItems = listOf(
-                    Triple(HomeTab.ALL, stringResource(R.string.nav_home), Icons.Default.Home),
-                    Triple(HomeTab.MOVIES, stringResource(R.string.tab_movies), Icons.Default.Movie),
-                    Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
-                    Triple(HomeTab.ARABIC, stringResource(R.string.tab_arabic), Icons.Default.Language),
-                    Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
-                    Triple(HomeTab.INDIAN, stringResource(R.string.tab_indian), Icons.Default.Movie),
-                    Triple(HomeTab.TURKISH, stringResource(R.string.tab_turkish), Icons.Default.Tv),
-                    Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
-                    Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
+                data class DrawerNavEntry(
+                    val tab: HomeTab,
+                    val label: String,
+                    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+                    val badgeText: String? = null,
+                    val badgeAccent: Color = GlobeColors.ElectricCyan,
                 )
-                categoryItems.forEach { (tab, label, icon) ->
-                    val selected = currentRoute == "home" && homeState.selectedTab == tab
+                val categoryItems = listOf(
+                    DrawerNavEntry(HomeTab.ALL, stringResource(R.string.nav_home), icon = Icons.Rounded.SpaceDashboard),
+                    DrawerNavEntry(HomeTab.MOVIES, stringResource(R.string.tab_movies), icon = Icons.Rounded.LocalMovies),
+                    DrawerNavEntry(HomeTab.TV_SERIES, stringResource(R.string.tab_series), icon = Icons.Rounded.VideoLibrary),
+                    DrawerNavEntry(HomeTab.ARABIC, stringResource(R.string.tab_arabic), badgeText = "ع", badgeAccent = Color(0xFF00E676)),
+                    DrawerNavEntry(HomeTab.TURKISH, stringResource(R.string.tab_turkish), badgeText = "☪", badgeAccent = Color(0xFFFF5252)),
+                    DrawerNavEntry(HomeTab.INDIAN, stringResource(R.string.tab_indian), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
+                    DrawerNavEntry(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), badgeText = "☯", badgeAccent = Color(0xFF40C4FF)),
+                    DrawerNavEntry(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), icon = Icons.Rounded.AutoAwesome),
+                    DrawerNavEntry(HomeTab.LIVE_TV, stringResource(R.string.tab_live), icon = Icons.Rounded.Sensors),
+                )
+                categoryItems.forEach { entry ->
+                    val selected = currentRoute == "home" && homeState.selectedTab == entry.tab
                     NavigationDrawerItem(
-                        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                        label = { Text(entry.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
                         selected = selected,
-                        onClick = { selectCategoryFromDrawer(tab) },
-                        icon = { Icon(icon, contentDescription = label) },
+                        onClick = { selectCategoryFromDrawer(entry.tab) },
+                        icon = {
+                            if (entry.badgeText != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (selected) entry.badgeAccent else entry.badgeAccent.copy(alpha = 0.18f))
+                                        .border(1.dp, entry.badgeAccent.copy(alpha = if (selected) 1f else 0.7f), RoundedCornerShape(7.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = entry.badgeText,
+                                        color = if (selected) Color(0xFF080A0F) else entry.badgeAccent,
+                                        fontSize = if (entry.badgeText.length == 1) 13.sp else 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                    )
+                                }
+                            } else if (entry.icon != null) {
+                                Icon(entry.icon, contentDescription = entry.label)
+                            }
+                        },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = GlobeColors.PrimaryContainer,
                             selectedIconColor = GlobeColors.ElectricCyan,
@@ -593,12 +631,12 @@ private fun GlobeMobileRoot(
                 Spacer(Modifier.height(8.dp))
 
                 val utilityItems = listOf(
-                    Triple("discover", "Discover", Icons.Default.Explore),
-                    Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
-                    Triple("downloads", "Downloads", Icons.Default.Download),
-                    Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
-                    Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
-                    Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
+                    Triple("discover", "Discover", Icons.Rounded.TravelExplore),
+                    Triple("favorites", stringResource(R.string.nav_favorites), Icons.Rounded.Bookmark),
+                    Triple("downloads", "Downloads", Icons.Rounded.CloudDownload),
+                    Triple("playlists", stringResource(R.string.nav_playlists), Icons.Rounded.Subscriptions),
+                    Triple("account", stringResource(R.string.nav_account), Icons.Rounded.PersonPin),
+                    Triple("settings", stringResource(R.string.nav_settings), Icons.Rounded.Tune),
                 )
                 utilityItems.forEach { (route, label, icon) ->
                     val selected = currentRoute == route

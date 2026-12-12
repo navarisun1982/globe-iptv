@@ -61,6 +61,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.PersonPin
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SpaceDashboard
+import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -678,23 +689,23 @@ private fun TvNavRail(
     )
 
     val categoryItems = listOf(
-        HomeTab.ALL to TvNavItem("ALL", stringResource(R.string.nav_home), icon = Icons.Default.Home),
-        HomeTab.MOVIES to TvNavItem("MOVIES", stringResource(R.string.tab_movies), icon = Icons.Default.Movie),
-        HomeTab.TV_SERIES to TvNavItem("TV_SERIES", stringResource(R.string.tab_series), icon = Icons.Default.Tv),
+        HomeTab.ALL to TvNavItem("ALL", stringResource(R.string.nav_home), icon = Icons.Rounded.SpaceDashboard),
+        HomeTab.MOVIES to TvNavItem("MOVIES", stringResource(R.string.tab_movies), icon = Icons.Rounded.LocalMovies),
+        HomeTab.TV_SERIES to TvNavItem("TV_SERIES", stringResource(R.string.tab_series), icon = Icons.Rounded.VideoLibrary),
         HomeTab.ARABIC to TvNavItem("ARABIC", stringResource(R.string.tab_arabic), badgeText = "ع", badgeAccent = Color(0xFF00E676)),
-        HomeTab.TURKISH to TvNavItem("TURKISH", stringResource(R.string.tab_turkish), badgeText = "TR", badgeAccent = Color(0xFFFF5252)),
+        HomeTab.TURKISH to TvNavItem("TURKISH", stringResource(R.string.tab_turkish), badgeText = "☪", badgeAccent = Color(0xFFFF5252)),
         HomeTab.INDIAN to TvNavItem("INDIAN", stringResource(R.string.tab_indian), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
-        HomeTab.KOREAN_DRAMA to TvNavItem("KOREAN_DRAMA", stringResource(R.string.tab_kdrama), badgeText = "KR", badgeAccent = Color(0xFF40C4FF)),
-        HomeTab.KIDS_ANIMATION to TvNavItem("KIDS_ANIMATION", stringResource(R.string.tab_kids), icon = Icons.Default.ChildCare),
-        HomeTab.LIVE_TV to TvNavItem("LIVE_TV", stringResource(R.string.tab_live), icon = Icons.Default.LiveTv),
+        HomeTab.KOREAN_DRAMA to TvNavItem("KOREAN_DRAMA", stringResource(R.string.tab_kdrama), badgeText = "☯", badgeAccent = Color(0xFF40C4FF)),
+        HomeTab.KIDS_ANIMATION to TvNavItem("KIDS_ANIMATION", stringResource(R.string.tab_kids), icon = Icons.Rounded.AutoAwesome),
+        HomeTab.LIVE_TV to TvNavItem("LIVE_TV", stringResource(R.string.tab_live), icon = Icons.Rounded.Sensors),
     )
     val utilityItems = listOf(
-        TvNavItem("discover", "Discover", icon = Icons.Default.Explore),
-        TvNavItem("favorites", stringResource(R.string.nav_favorites), icon = Icons.Default.Favorite),
-        TvNavItem("search", stringResource(R.string.nav_search), icon = Icons.Default.Search),
-        TvNavItem("playlists", stringResource(R.string.nav_playlists), icon = Icons.AutoMirrored.Filled.PlaylistPlay),
-        TvNavItem("account", stringResource(R.string.nav_account), icon = Icons.Default.AccountCircle),
-        TvNavItem("settings", stringResource(R.string.nav_settings), icon = Icons.Default.Settings),
+        TvNavItem("discover", "Discover", icon = Icons.Rounded.TravelExplore),
+        TvNavItem("favorites", stringResource(R.string.nav_favorites), icon = Icons.Rounded.Bookmark),
+        TvNavItem("search", stringResource(R.string.nav_search), icon = Icons.Rounded.ManageSearch),
+        TvNavItem("playlists", stringResource(R.string.nav_playlists), icon = Icons.Rounded.Subscriptions),
+        TvNavItem("account", stringResource(R.string.nav_account), icon = Icons.Rounded.PersonPin),
+        TvNavItem("settings", stringResource(R.string.nav_settings), icon = Icons.Rounded.Tune),
     )
 
     LazyColumn(
