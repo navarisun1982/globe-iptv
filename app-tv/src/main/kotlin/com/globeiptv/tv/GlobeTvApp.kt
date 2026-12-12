@@ -812,24 +812,13 @@ private fun TvNavRailRowButton(
             if (item.badgeText != null) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(
-                            if (focused) Color.Black.copy(alpha = 0.22f)
-                            else item.badgeAccent.copy(alpha = 0.20f),
-                        )
-                        .border(
-                            1.dp,
-                            if (focused) GlobeColors.OnPrimary else item.badgeAccent.copy(alpha = 0.75f),
-                            RoundedCornerShape(7.dp),
-                        ),
+                    modifier = Modifier.size(21.dp),
                 ) {
                     Text(
                         text = item.badgeText,
-                        fontSize = if (item.badgeText.length == 1) 14.sp else 11.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (focused) GlobeColors.OnPrimary else item.badgeAccent,
+                        fontSize = if (item.badgeText.length == 1) 17.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = fgColor,
                         maxLines = 1,
                     )
                 }

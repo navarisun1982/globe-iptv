@@ -1,11 +1,11 @@
 {
-  "versionCode": 30,
-  "versionName": "1.3.5.5",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.5/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.5/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.5.5: Fresh unified navigation menu icons across Mobile, Android TV, and Samsung Tizen — featuring distinct rounded icons for every section plus color-coded regional symbols (Arabic ع, Turkish ☪, Indian IN, Korean ☯).",
-  "changelogAr": "الإصدار 1.3.5.5: تحديث شامل لأيقونات القوائم الجانبية على الموبايل وAndroid TV وSamsung Tizen بأيقونات جديدة ومميزة لكل قسم مع رموز إقليمية ملونة (عربي ع، تركي ☪، هندي IN، كوري ☯).",
+  "versionCode": 31,
+  "versionName": "1.3.5.6",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.6/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.6/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.5.6: Clean frameless menu icons across Mobile, Android TV, and Samsung Tizen — Arabic (ع), Turkish (☪), Indian (IN), and Korean (☯) now match the exact monochrome/selected tint style of all other navigation icons without borders or custom colors.",
+  "changelogAr": "الإصدار 1.3.5.6: توحيد ستايل أيقونات القوائم على الموبايل وAndroid TV وSamsung Tizen — إزالة الإطار والألوان المخصصة من رموز ع و☪ و☯ وIN لتظهر بنفس ستايل ولون بقية الأيقونات تماماً.",
   "forceUpdate": false,
-  "sha256Mobile": "15e8d9a38727e05b4cacebd4bedc966d96d344e7df5fcf22f83f79670d00efd2",
-  "sha256Tv": "fd2e42eb661f4858f870af551ceded722382068f8580088c7e405ce80336fe49"
+  "sha256Mobile": "048b2c166b58ee1595156019c70286eb99d5509a0c3f62965f3c53dc5804712e",
+  "sha256Tv": "2f249668ef2accfa3e4c7aa16f031d11e25e6887af14e515b431234f80417345"
 }

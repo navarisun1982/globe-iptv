@@ -596,18 +596,13 @@ private fun GlobeMobileRoot(
                         icon = {
                             if (entry.badgeText != null) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(if (selected) entry.badgeAccent else entry.badgeAccent.copy(alpha = 0.18f))
-                                        .border(1.dp, entry.badgeAccent.copy(alpha = if (selected) 1f else 0.7f), RoundedCornerShape(7.dp)),
+                                    modifier = Modifier.size(24.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = entry.badgeText,
-                                        color = if (selected) Color(0xFF080A0F) else entry.badgeAccent,
-                                        fontSize = if (entry.badgeText.length == 1) 13.sp else 10.sp,
-                                        fontWeight = FontWeight.Black,
+                                        fontSize = if (entry.badgeText.length == 1) 18.sp else 13.sp,
+                                        fontWeight = FontWeight.Bold,
                                     )
                                 }
                             } else if (entry.icon != null) {
