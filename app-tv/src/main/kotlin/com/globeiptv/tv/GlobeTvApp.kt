@@ -21,6 +21,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -653,6 +654,14 @@ private fun GlobeTvRoot(
     }
 }
 
+private data class TvNavItem(
+    val key: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    val badgeText: String? = null,
+    val badgeAccent: Color = GlobeColors.ElectricCyan,
+)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvNavRail(
@@ -661,72 +670,173 @@ private fun TvNavRail(
     onSelectCategory: (HomeTab) -> Unit,
     onSelectRoute: (String) -> Unit,
 ) {
-    val categoryIcons = listOf(
-        Triple(HomeTab.ALL, stringResource(R.string.nav_home), Icons.Default.Home),
-        Triple(HomeTab.MOVIES, stringResource(R.string.tab_movies), Icons.Default.Movie),
-        Triple(HomeTab.TV_SERIES, stringResource(R.string.tab_series), Icons.Default.Tv),
-        Triple(HomeTab.ARABIC, stringResource(R.string.tab_arabic), Icons.Default.Language),
-        Triple(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), Icons.Default.Theaters),
-        Triple(HomeTab.INDIAN, stringResource(R.string.tab_indian), Icons.Default.Movie),
-        Triple(HomeTab.TURKISH, stringResource(R.string.tab_turkish), Icons.Default.Tv),
-        Triple(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), Icons.Default.ChildCare),
-        Triple(HomeTab.LIVE_TV, stringResource(R.string.tab_live), Icons.Default.LiveTv),
+    var railFocused by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        targetValue = if (railFocused) 212.dp else 76.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "tvRailWidth",
     )
-    val utilityIcons = listOf(
-        Triple("discover", "Discover", Icons.Default.Explore),
-        Triple("favorites", stringResource(R.string.nav_favorites), Icons.Default.Favorite),
-        Triple("search", stringResource(R.string.nav_search), Icons.Default.Search),
-        Triple("playlists", stringResource(R.string.nav_playlists), Icons.AutoMirrored.Filled.PlaylistPlay),
-        Triple("account", stringResource(R.string.nav_account), Icons.Default.AccountCircle),
-        Triple("settings", stringResource(R.string.nav_settings), Icons.Default.Settings),
+
+    val categoryItems = listOf(
+        HomeTab.ALL to TvNavItem("ALL", stringResource(R.string.nav_home), icon = Icons.Default.Home),
+        HomeTab.MOVIES to TvNavItem("MOVIES", stringResource(R.string.tab_movies), icon = Icons.Default.Movie),
+        HomeTab.TV_SERIES to TvNavItem("TV_SERIES", stringResource(R.string.tab_series), icon = Icons.Default.Tv),
+        HomeTab.ARABIC to TvNavItem("ARABIC", stringResource(R.string.tab_arabic), badgeText = "ع", badgeAccent = Color(0xFF00E676)),
+        HomeTab.TURKISH to TvNavItem("TURKISH", stringResource(R.string.tab_turkish), badgeText = "TR", badgeAccent = Color(0xFFFF5252)),
+        HomeTab.INDIAN to TvNavItem("INDIAN", stringResource(R.string.tab_indian), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
+        HomeTab.KOREAN_DRAMA to TvNavItem("KOREAN_DRAMA", stringResource(R.string.tab_kdrama), badgeText = "KR", badgeAccent = Color(0xFF40C4FF)),
+        HomeTab.KIDS_ANIMATION to TvNavItem("KIDS_ANIMATION", stringResource(R.string.tab_kids), icon = Icons.Default.ChildCare),
+        HomeTab.LIVE_TV to TvNavItem("LIVE_TV", stringResource(R.string.tab_live), icon = Icons.Default.LiveTv),
+    )
+    val utilityItems = listOf(
+        TvNavItem("discover", "Discover", icon = Icons.Default.Explore),
+        TvNavItem("favorites", stringResource(R.string.nav_favorites), icon = Icons.Default.Favorite),
+        TvNavItem("search", stringResource(R.string.nav_search), icon = Icons.Default.Search),
+        TvNavItem("playlists", stringResource(R.string.nav_playlists), icon = Icons.AutoMirrored.Filled.PlaylistPlay),
+        TvNavItem("account", stringResource(R.string.nav_account), icon = Icons.Default.AccountCircle),
+        TvNavItem("settings", stringResource(R.string.nav_settings), icon = Icons.Default.Settings),
     )
 
     LazyColumn(
         modifier = Modifier
-            .width(72.dp)
+            .width(railWidth)
             .fillMaxHeight()
             .background(GlobeColors.SurfaceContainerLow)
-            .padding(vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .onFocusChanged { railFocused = it.hasFocus }
+            .padding(horizontal = 12.dp, vertical = 18.dp),
+        horizontalAlignment = if (railFocused) Alignment.Start else Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text(
-                text = "G",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Black,
-                color = GlobeColors.ElectricCyan,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "G",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    color = GlobeColors.ElectricCyan,
+                )
+                if (railFocused) {
+                    Text(
+                        text = "Globe IPTV",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        color = GlobeColors.OnSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
             Spacer(Modifier.height(6.dp))
         }
-        items(categoryIcons, key = { it.first.name }) { (tab, label, icon) ->
+        items(categoryItems, key = { it.first.name }) { (tab, item) ->
             val selected = currentRoute == "home" && selectedHomeTab == tab
-            IconButton(
+            TvNavRailRowButton(
+                item = item,
+                selected = selected,
+                expanded = railFocused,
                 onClick = { onSelectCategory(tab) },
-                colors = IconButtonDefaults.colors(
-                    containerColor = if (selected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
-                    contentColor = if (selected) GlobeColors.OnPrimary else GlobeColors.OnSurfaceVariant,
-                    focusedContainerColor = GlobeColors.ElectricCyan,
-                    focusedContentColor = GlobeColors.OnPrimary,
-                ),
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(22.dp))
-            }
+            )
         }
-        items(utilityIcons, key = { it.first }) { (route, label, icon) ->
-            val selected = currentRoute == route
-            IconButton(
-                onClick = { onSelectRoute(route) },
-                colors = IconButtonDefaults.colors(
-                    containerColor = if (selected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainer,
-                    contentColor = if (selected) GlobeColors.OnPrimary else GlobeColors.OnSurfaceVariant,
-                    focusedContainerColor = GlobeColors.ElectricCyan,
-                    focusedContentColor = GlobeColors.OnPrimary,
-                ),
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(22.dp))
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(1.dp)
+                    .background(GlobeColors.SurfaceContainerHigh),
+            )
+        }
+        items(utilityItems, key = { it.key }) { item ->
+            val selected = currentRoute == item.key
+            TvNavRailRowButton(
+                item = item,
+                selected = selected,
+                expanded = railFocused,
+                onClick = { onSelectRoute(item.key) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvNavRailRowButton(
+    item: TvNavItem,
+    selected: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        focused -> GlobeColors.ElectricCyan
+        selected -> GlobeColors.PrimaryContainer
+        else -> GlobeColors.SurfaceContainer
+    }
+    val fgColor = when {
+        focused -> GlobeColors.OnPrimary
+        selected -> GlobeColors.ElectricCyan
+        else -> GlobeColors.OnSurfaceVariant
+    }
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.colors(
+            containerColor = bgColor,
+            contentColor = fgColor,
+            focusedContainerColor = GlobeColors.ElectricCyan,
+            focusedContentColor = GlobeColors.OnPrimary,
+        ),
+        modifier = Modifier
+            .then(if (expanded) Modifier.fillMaxWidth() else Modifier.size(48.dp))
+            .height(46.dp)
+            .onFocusChanged { focused = it.isFocused },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.spacedBy(12.dp) else Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (item.badgeText != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            if (focused) Color.Black.copy(alpha = 0.22f)
+                            else item.badgeAccent.copy(alpha = 0.20f),
+                        )
+                        .border(
+                            1.dp,
+                            if (focused) GlobeColors.OnPrimary else item.badgeAccent.copy(alpha = 0.75f),
+                            RoundedCornerShape(7.dp),
+                        ),
+                ) {
+                    Text(
+                        text = item.badgeText,
+                        fontSize = if (item.badgeText.length == 1) 14.sp else 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (focused) GlobeColors.OnPrimary else item.badgeAccent,
+                        maxLines = 1,
+                    )
+                }
+            } else if (item.icon != null) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.label,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            if (expanded) {
+                Text(
+                    text = item.label,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

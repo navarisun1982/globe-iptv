@@ -1,0 +1,603 @@
+package com.globeiptv.core.pairing
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.header
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.head
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class DlnaDevice(
+    val id: String,
+    val name: String,
+    val manufacturer: String,
+    val host: String,
+    val avTransportControlUrl: String,
+    val renderingControlUrl: String? = null,
+)
+
+data class DlnaPlaybackState(
+    val isActive: Boolean = false,
+    val device: DlnaDevice? = null,
+    val title: String = "",
+    val isPlaying: Boolean = false,
+    val isLive: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Int = 50,
+    val isMuted: Boolean = false,
+    val transportState: String = "STOPPED",
+    val statusMessage: String? = null,
+)
+
+@Singleton
+class DlnaCastManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val okHttpClient: OkHttpClient,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _devices = MutableStateFlow<List<DlnaDevice>>(emptyList())
+    val devices: StateFlow<List<DlnaDevice>> = _devices.asStateFlow()
+
+    private val _isDiscovering = MutableStateFlow(false)
+    val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
+
+    private val _playbackState = MutableStateFlow(DlnaPlaybackState())
+    val playbackState: StateFlow<DlnaPlaybackState> = _playbackState.asStateFlow()
+
+    private var discoveryJob: Job? = null
+    private var pollJob: Job? = null
+
+    private var proxyServer: EmbeddedServer<*, *>? = null
+    private var proxyPort: Int = 8797
+    @Volatile private var proxyToken: String = ""
+    @Volatile private var proxyTargetUrl: String = ""
+    @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
+
+    fun getLocalIpAddress(): String {
+        return runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                ?.hostAddress
+        }.getOrNull() ?: "127.0.0.1"
+    }
+
+    fun startDiscovery() {
+        discoveryJob?.cancel()
+        discoveryJob = scope.launch {
+            _isDiscovering.value = true
+            val foundLocations = LinkedHashSet<String>()
+            val lock = runCatching {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                wm?.createMulticastLock("globe_dlna_ssdp")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.getOrNull()
+
+            try {
+                val targets = listOf(
+                    "urn:schemas-upnp-org:service:AVTransport:1",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1",
+                )
+                DatagramSocket().use { socket ->
+                    socket.soTimeout = 700
+                    val group = InetAddress.getByName("239.255.255.250")
+                    for (st in targets) {
+                        val payload = buildString {
+                            append("M-SEARCH * HTTP/1.1\r\n")
+                            append("HOST: 239.255.255.250:1900\r\n")
+                            append("MAN: \"ssdp:discover\"\r\n")
+                            append("MX: 2\r\n")
+                            append("ST: $st\r\n\r\n")
+                        }.toByteArray(Charsets.UTF_8)
+                        val packet = DatagramPacket(payload, payload.size, group, 1900)
+                        runCatching { socket.send(packet) }
+                    }
+
+                    val deadline = System.currentTimeMillis() + 2600L
+                    val buf = ByteArray(4096)
+                    while (isActive && System.currentTimeMillis() < deadline) {
+                        val resp = DatagramPacket(buf, buf.size)
+                        val received = runCatching {
+                            socket.receive(resp)
+                            true
+                        }.getOrDefault(false)
+                        if (!received) continue
+                        val text = String(resp.data, 0, resp.length, Charsets.UTF_8)
+                        val loc = text.lines()
+                            .firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
+                            ?.substringAfter(":")
+                            ?.trim()
+                        if (!loc.isNullOrBlank() && foundLocations.add(loc)) {
+                            launch {
+                                parseDeviceDescription(loc)?.let { dev ->
+                                    _devices.update { list ->
+                                        if (list.any { it.avTransportControlUrl == dev.avTransportControlUrl }) list
+                                        else list + dev
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                runCatching { lock?.release() }
+                _isDiscovering.value = false
+            }
+        }
+    }
+
+    fun stopDiscovery() {
+        discoveryJob?.cancel()
+        discoveryJob = null
+        _isDiscovering.value = false
+    }
+
+    private fun parseDeviceDescription(locationUrl: String): DlnaDevice? {
+        return runCatching {
+            val req = Request.Builder().url(locationUrl).get().build()
+            val xml = okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body?.string().orEmpty()
+            }
+            if (xml.isBlank()) return null
+
+            val friendlyName = extractXmlTag(xml, "friendlyName")?.trim().orEmpty()
+                .ifBlank { extractXmlTag(xml, "modelName")?.trim().orEmpty() }
+                .ifBlank { "Smart TV" }
+            val manufacturer = extractXmlTag(xml, "manufacturer")?.trim().orEmpty()
+
+            val services = Regex("<service>(.*?)</service>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .findAll(xml)
+                .map { it.groupValues[1] }
+                .toList()
+
+            val avService = services.firstOrNull {
+                extractXmlTag(it, "serviceType")?.contains("AVTransport", ignoreCase = true) == true
+            } ?: return null
+            val avControlPath = extractXmlTag(avService, "controlURL")?.trim() ?: return null
+
+            val rcService = services.firstOrNull {
+                extractXmlTag(it, "serviceType")?.contains("RenderingControl", ignoreCase = true) == true
+            }
+            val rcControlPath = rcService?.let { extractXmlTag(it, "controlURL")?.trim() }
+
+            val baseUri = URI(locationUrl)
+            val avUrl = baseUri.resolve(avControlPath).toString()
+            val rcUrl = rcControlPath?.let { baseUri.resolve(it).toString() }
+
+            DlnaDevice(
+                id = avUrl,
+                name = friendlyName,
+                manufacturer = manufacturer,
+                host = baseUri.host.orEmpty(),
+                avTransportControlUrl = avUrl,
+                renderingControlUrl = rcUrl,
+            )
+        }.getOrNull()
+    }
+
+    private fun ensureLocalProxy(targetUrl: String, headers: Map<String, String>): String {
+        val token = UUID.randomUUID().toString().replace("-", "").take(12)
+        proxyToken = token
+        proxyTargetUrl = targetUrl
+        proxyHeaders = headers
+
+        if (proxyServer == null) {
+            val srv = embeddedServer(CIO, port = proxyPort, host = "0.0.0.0") {
+                routing {
+                    head("/stream") {
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
+                            call.respondText("Invalid token", status = HttpStatusCode.Forbidden)
+                            return@head
+                        }
+                        val target = call.request.queryParameters["u"]
+                            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                            ?: proxyTargetUrl
+                        val isHls = target.contains(".m3u8", ignoreCase = true)
+                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                        call.response.header("transferMode.dlna.org", "Streaming")
+                        call.response.header(
+                            HttpHeaders.ContentType,
+                            if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+                        )
+                        call.respondText("", status = HttpStatusCode.OK)
+                    }
+                    get("/stream") {
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
+                            call.respondText("Invalid token", status = HttpStatusCode.Forbidden)
+                            return@get
+                        }
+                        val target = call.request.queryParameters["u"]
+                            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                            ?: proxyTargetUrl
+
+                        val reqBuilder = Request.Builder().url(target).get()
+                        proxyHeaders.forEach { (k, v) ->
+                            if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                        }
+                        call.request.headers[HttpHeaders.Range]?.let { range ->
+                            reqBuilder.header("Range", range)
+                        }
+
+                        runCatching {
+                            okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                val ct = upstream.header("Content-Type").orEmpty()
+                                val isPlaylist = target.contains(".m3u8", ignoreCase = true) ||
+                                    ct.contains("mpegurl", ignoreCase = true)
+
+                                if (isPlaylist) {
+                                    val rawText = upstream.body?.string().orEmpty()
+                                    val rewritten = rewriteHlsPlaylist(rawText, target, reqToken)
+                                    call.response.header("transferMode.dlna.org", "Streaming")
+                                    call.respondText(
+                                        rewritten,
+                                        ContentType.parse("application/vnd.apple.mpegurl"),
+                                        HttpStatusCode.fromValue(upstream.code),
+                                    )
+                                } else {
+                                    val body = upstream.body ?: return@use
+                                    call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                                    call.response.header("transferMode.dlna.org", "Streaming")
+                                    upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
+                                    upstream.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
+                                    val outCt = if (ct.isNotBlank()) ContentType.parse(ct.substringBefore(";").trim())
+                                    else ContentType.Video.MP4
+                                    call.respondBytesWriter(
+                                        contentType = outCt,
+                                        status = HttpStatusCode.fromValue(upstream.code),
+                                    ) {
+                                        val buf = ByteArray(32 * 1024)
+                                        body.byteStream().use { input ->
+                                            while (true) {
+                                                val read = input.read(buf)
+                                                if (read <= 0) break
+                                                writeFully(buf, 0, read)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            srv.start(wait = false)
+            proxyServer = srv
+        }
+
+        val ip = getLocalIpAddress()
+        val extHint = if (targetUrl.contains(".m3u8", ignoreCase = true)) "&ext=.m3u8" else "&ext=.mp4"
+        return "http://$ip:$proxyPort/stream?t=$token$extHint"
+    }
+
+    private fun rewriteHlsPlaylist(raw: String, baseUrl: String, token: String): String {
+        val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return raw
+        val ip = getLocalIpAddress()
+        return raw.lines().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) {
+                line
+            } else if (trimmed.startsWith("#")) {
+                // Rewrite URI="..." inside #EXT-X-KEY or #EXT-X-MEDIA
+                Regex("""URI="([^"]+)"""").replace(line) { m ->
+                    val resolved = runCatching { baseUri.resolve(m.groupValues[1]).toString() }.getOrDefault(m.groupValues[1])
+                    val enc = URLEncoder.encode(resolved, "UTF-8")
+                    """URI="http://$ip:$proxyPort/stream?t=$token&u=$enc""""
+                }
+            } else {
+                val resolved = runCatching { baseUri.resolve(trimmed).toString() }.getOrDefault(trimmed)
+                val enc = URLEncoder.encode(resolved, "UTF-8")
+                "http://$ip:$proxyPort/stream?t=$token&u=$enc"
+            }
+        }
+    }
+
+    suspend fun castToDevice(
+        device: DlnaDevice,
+        title: String,
+        streamUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        isLive: Boolean = false,
+        startPositionMs: Long = 0L,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val playableUrl = if (headers.isNotEmpty()) {
+                ensureLocalProxy(streamUrl, headers)
+            } else {
+                streamUrl
+            }
+            val isHls = streamUrl.contains(".m3u8", ignoreCase = true)
+            val mime = if (isHls) "application/vnd.apple.mpegurl" else "video/mp4"
+            val protocolInfo = "http-get:*:$mime:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+            val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="$protocolInfo">${escapeXml(playableUrl)}</res></item></DIDL-Lite>"""
+
+            // Best-effort stop previous item before loading new URI
+            runCatching {
+                sendSoap(
+                    url = device.avTransportControlUrl,
+                    serviceType = AV_TRANSPORT_SERVICE,
+                    action = "Stop",
+                    bodyXml = "<InstanceID>0</InstanceID>",
+                )
+            }
+
+            sendSoap(
+                url = device.avTransportControlUrl,
+                serviceType = AV_TRANSPORT_SERVICE,
+                action = "SetAVTransportURI",
+                bodyXml = "<InstanceID>0</InstanceID><CurrentURI>${escapeXml(playableUrl)}</CurrentURI><CurrentURIMetaData>${escapeXml(didl)}</CurrentURIMetaData>",
+            )
+
+            sendSoap(
+                url = device.avTransportControlUrl,
+                serviceType = AV_TRANSPORT_SERVICE,
+                action = "Play",
+                bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>",
+            )
+
+            _playbackState.value = DlnaPlaybackState(
+                isActive = true,
+                device = device,
+                title = title,
+                isPlaying = true,
+                isLive = isLive,
+                positionMs = startPositionMs,
+                transportState = "PLAYING",
+                statusMessage = "✓ Casting to ${device.name}",
+            )
+
+            if (!isLive && startPositionMs > 5_000L) {
+                scope.launch {
+                    delay(1400L)
+                    seekTo(startPositionMs)
+                }
+            }
+
+            startPositionPolling(device)
+            device.name
+        }
+    }
+
+    private fun startPositionPolling(device: DlnaDevice) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            // Initial volume check
+            device.renderingControlUrl?.let { rcUrl ->
+                runCatching {
+                    val volXml = sendSoap(
+                        url = rcUrl,
+                        serviceType = RENDERING_CONTROL_SERVICE,
+                        action = "GetVolume",
+                        bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel>",
+                    )
+                    val vol = extractXmlTag(volXml, "CurrentVolume")?.toIntOrNull()
+                    if (vol != null) _playbackState.update { it.copy(volume = vol.coerceIn(0, 100)) }
+                }
+            }
+
+            while (isActive && _playbackState.value.isActive) {
+                runCatching {
+                    val posXml = sendSoap(
+                        url = device.avTransportControlUrl,
+                        serviceType = AV_TRANSPORT_SERVICE,
+                        action = "GetPositionInfo",
+                        bodyXml = "<InstanceID>0</InstanceID>",
+                    )
+                    val relTime = extractXmlTag(posXml, "RelTime")
+                    val durTime = extractXmlTag(posXml, "TrackDuration")
+
+                    val infoXml = sendSoap(
+                        url = device.avTransportControlUrl,
+                        serviceType = AV_TRANSPORT_SERVICE,
+                        action = "GetTransportInfo",
+                        bodyXml = "<InstanceID>0</InstanceID>",
+                    )
+                    val tState = extractXmlTag(infoXml, "CurrentTransportState")?.uppercase().orEmpty()
+
+                    val posMs = parseUpnpTimeMs(relTime)
+                    val durMs = parseUpnpTimeMs(durTime)
+
+                    _playbackState.update { cur ->
+                        cur.copy(
+                            positionMs = if (posMs >= 0L) posMs else cur.positionMs,
+                            durationMs = if (durMs > 0L) durMs else cur.durationMs,
+                            transportState = tState.ifBlank { cur.transportState },
+                            isPlaying = tState == "PLAYING" || tState == "TRANSITIONING",
+                        )
+                    }
+                }
+                delay(2000L)
+            }
+        }
+    }
+
+    suspend fun togglePlayPause() = withContext(Dispatchers.IO) {
+        val st = _playbackState.value
+        val dev = st.device ?: return@withContext
+        runCatching {
+            if (st.isPlaying) {
+                sendSoap(
+                    url = dev.avTransportControlUrl,
+                    serviceType = AV_TRANSPORT_SERVICE,
+                    action = "Pause",
+                    bodyXml = "<InstanceID>0</InstanceID>",
+                )
+                _playbackState.update { it.copy(isPlaying = false, transportState = "PAUSED_PLAYBACK") }
+            } else {
+                sendSoap(
+                    url = dev.avTransportControlUrl,
+                    serviceType = AV_TRANSPORT_SERVICE,
+                    action = "Play",
+                    bodyXml = "<InstanceID>0</InstanceID><Speed>1</Speed>",
+                )
+                _playbackState.update { it.copy(isPlaying = true, transportState = "PLAYING") }
+            }
+        }
+    }
+
+    suspend fun seekTo(positionMs: Long) = withContext(Dispatchers.IO) {
+        val st = _playbackState.value
+        val dev = st.device ?: return@withContext
+        val clamped = if (st.durationMs > 0L) positionMs.coerceIn(0L, st.durationMs) else positionMs.coerceAtLeast(0L)
+        val target = formatUpnpTime(clamped)
+        runCatching {
+            sendSoap(
+                url = dev.avTransportControlUrl,
+                serviceType = AV_TRANSPORT_SERVICE,
+                action = "Seek",
+                bodyXml = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>",
+            )
+            _playbackState.update { it.copy(positionMs = clamped) }
+        }
+    }
+
+    suspend fun seekBy(deltaMs: Long) {
+        val st = _playbackState.value
+        seekTo(st.positionMs + deltaMs)
+    }
+
+    suspend fun adjustVolume(delta: Int) = withContext(Dispatchers.IO) {
+        val st = _playbackState.value
+        val rcUrl = st.device?.renderingControlUrl ?: return@withContext
+        val nextVol = (st.volume + delta).coerceIn(0, 100)
+        runCatching {
+            sendSoap(
+                url = rcUrl,
+                serviceType = RENDERING_CONTROL_SERVICE,
+                action = "SetVolume",
+                bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>$nextVol</DesiredVolume>",
+            )
+            _playbackState.update { it.copy(volume = nextVol, isMuted = false) }
+        }
+    }
+
+    suspend fun toggleMute() = withContext(Dispatchers.IO) {
+        val st = _playbackState.value
+        val rcUrl = st.device?.renderingControlUrl ?: return@withContext
+        val nextMute = !st.isMuted
+        runCatching {
+            sendSoap(
+                url = rcUrl,
+                serviceType = RENDERING_CONTROL_SERVICE,
+                action = "SetMute",
+                bodyXml = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>${if (nextMute) 1 else 0}</DesiredMute>",
+            )
+            _playbackState.update { it.copy(isMuted = nextMute) }
+        }
+    }
+
+    suspend fun stopCasting() = withContext(Dispatchers.IO) {
+        val dev = _playbackState.value.device
+        pollJob?.cancel()
+        pollJob = null
+        if (dev != null) {
+            runCatching {
+                sendSoap(
+                    url = dev.avTransportControlUrl,
+                    serviceType = AV_TRANSPORT_SERVICE,
+                    action = "Stop",
+                    bodyXml = "<InstanceID>0</InstanceID>",
+                )
+            }
+        }
+        _playbackState.value = DlnaPlaybackState()
+    }
+
+    private fun sendSoap(url: String, serviceType: String, action: String, bodyXml: String): String {
+        val envelope = """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:$action xmlns:u="$serviceType">$bodyXml</u:$action></s:Body></s:Envelope>"""
+        val req = Request.Builder()
+            .url(url)
+            .header("SOAPACTION", "\"$serviceType#$action\"")
+            .header("Content-Type", "text/xml; charset=\"utf-8\"")
+            .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
+            .build()
+        return okHttpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("TV returned HTTP ${resp.code} for $action")
+            }
+            body
+        }
+    }
+
+    private fun extractXmlTag(xml: String, tag: String): String? {
+        val regex = Regex("<(?:[a-zA-Z0-9_]+:)?$tag(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[a-zA-Z0-9_]+:)?$tag>", RegexOption.IGNORE_CASE)
+        return regex.find(xml)?.groupValues?.getOrNull(1)
+    }
+
+    private fun escapeXml(raw: String): String = raw
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+    private fun formatUpnpTime(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d", h, m, s)
+    }
+
+    private fun parseUpnpTimeMs(raw: String?): Long {
+        if (raw.isNullOrBlank() || raw.equals("NOT_IMPLEMENTED", ignoreCase = true)) return -1L
+        val parts = raw.trim().substringBefore(".").split(":")
+        if (parts.size != 3) return -1L
+        val h = parts[0].toLongOrNull() ?: return -1L
+        val m = parts[1].toLongOrNull() ?: return -1L
+        val s = parts[2].toLongOrNull() ?: return -1L
+        return ((h * 3600L) + (m * 60L) + s) * 1000L
+    }
+
+    companion object {
+        private const val AV_TRANSPORT_SERVICE = "urn:schemas-upnp-org:service:AVTransport:1"
+        private const val RENDERING_CONTROL_SERVICE = "urn:schemas-upnp-org:service:RenderingControl:1"
+    }
+}

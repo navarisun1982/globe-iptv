@@ -2671,6 +2671,9 @@ private fun MobilePlayerScreen(
     }
     val subColorArgb = appSettings.subtitleColor.argb
     val castDevices by viewModel.castDevices.collectAsStateWithLifecycle()
+    val dlnaDevices by viewModel.dlnaDevices.collectAsStateWithLifecycle()
+    val isDlnaDiscovering by viewModel.isDlnaDiscovering.collectAsStateWithLifecycle()
+    val dlnaState by viewModel.dlnaPlaybackState.collectAsStateWithLifecycle()
     val castStatus by viewModel.castStatus.collectAsStateWithLifecycle()
     val nextEpisodeContext by viewModel.nextEpisodeContext.collectAsStateWithLifecycle()
     val isLoadingNextEpisode by viewModel.isLoadingNextEpisode.collectAsStateWithLifecycle()
@@ -3016,34 +3019,85 @@ private fun MobilePlayerScreen(
         AlertDialog(
             onDismissRequest = { showCastDialog = false },
             containerColor = GlobeColors.SurfaceContainer,
-            title = { Text("Cast to Globe TV (with Subtitles)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            title = { Text("Cast to TV", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        "Make sure Globe IPTV is open on your Android TV on the same Wi-Fi. Active subtitles & position are transferred automatically.",
+                        "Stream directly to any Smart TV (Samsung, LG, Sony, Android TV) on the same Wi-Fi — no TV app needed, with full Phone Remote Control!",
                         color = GlobeColors.OnSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (castDevices.isEmpty()) {
+                    // 1. Universal Smart TVs (DLNA / UPnP — No TV App Needed)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Smart TVs (DLNA · No App)", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        TextButton(onClick = { viewModel.startCastDiscovery() }) {
+                            Text(if (isDlnaDiscovering) "Scanning..." else "Rescan", color = GlobeColors.ElectricCyan)
+                        }
+                    }
+                    if (dlnaDevices.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
-                            Text("Searching Wi-Fi for Globe TV...", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                            if (isDlnaDiscovering) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
+                            }
+                            Text(
+                                if (isDlnaDiscovering) "Searching Wi-Fi for Smart TVs..." else "No Smart TV found yet — make sure TV is ON & on same Wi-Fi.",
+                                color = GlobeColors.OnSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     } else {
-                        castDevices.forEach { dev ->
+                        dlnaDevices.forEach { dev ->
                             Button(
-                                onClick = { viewModel.castCurrentStreamTo(dev.host, dev.port) },
+                                onClick = {
+                                    viewModel.castCurrentStreamToDlna(dev)
+                                    showCastDialog = false
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("${dev.name} (${dev.host})", fontWeight = FontWeight.Bold)
+                                Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+                                    Text(dev.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${dev.manufacturer.ifBlank { "Smart TV" }} • ${dev.host}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GlobeColors.OnPrimary.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = GlobeColors.SurfaceContainerHigh)
+
+                    // 2. Globe IPTV App on Android TV (with Subtitles)
+                    Text("Globe TV App (with Subtitles)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                    if (castDevices.isEmpty()) {
+                        Text(
+                            "Open Globe IPTV on Android TV to appear here, or enter its IP below.",
+                            color = GlobeColors.OnSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        castDevices.forEach { dev ->
+                            OutlinedButton(
+                                onClick = { viewModel.castCurrentStreamTo(dev.host, dev.port) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("${dev.name} (${dev.host})", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                     OutlinedTextField(
                         value = manualTvIp,
                         onValueChange = { manualTvIp = it },
-                        label = { Text("Or enter TV IP (shown in TV Settings)") },
+                        label = { Text("Or enter Globe TV IP") },
                         placeholder = { Text("192.168.1.50") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -3067,6 +3121,148 @@ private fun MobilePlayerScreen(
             confirmButton = {
                 TextButton(onClick = { showCastDialog = false }) {
                     Text("Close", color = GlobeColors.ElectricCyan)
+                }
+            },
+        )
+    }
+
+    // Full Phone TV Remote Control Overlay while casting via DLNA/UPnP
+    if (dlnaState.isActive) {
+        var dlnaScrubbing by remember { mutableStateOf(false) }
+        var dlnaScrubPosMs by remember { mutableStateOf(0L) }
+        val displayedPos = if (dlnaScrubbing) dlnaScrubPosMs else dlnaState.positionMs
+        val totalDur = dlnaState.durationMs.coerceAtLeast(1L)
+
+        AlertDialog(
+            onDismissRequest = { /* Keep remote active until user clicks Minimize or Stop */ },
+            containerColor = Color(0xFF12161F),
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "📺 TV Remote • ${dlnaState.device?.name ?: "Smart TV"}",
+                        color = GlobeColors.ElectricCyan,
+                        fontWeight = FontWeight.Black,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        dlnaState.title.ifBlank { state.title },
+                        color = GlobeColors.OnSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (!dlnaState.isLive && dlnaState.durationMs > 0L) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Slider(
+                                value = (displayedPos.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { frac ->
+                                    dlnaScrubbing = true
+                                    dlnaScrubPosMs = (frac * totalDur).toLong()
+                                },
+                                onValueChangeFinished = {
+                                    viewModel.dlnaSeekTo(dlnaScrubPosMs)
+                                    dlnaScrubbing = false
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = GlobeColors.ElectricCyan,
+                                    activeTrackColor = GlobeColors.ElectricCyan,
+                                    inactiveTrackColor = GlobeColors.SurfaceContainerHigh,
+                                ),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(formatMs(displayedPos), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                Text(formatMs(dlnaState.durationMs), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    } else {
+                        Text(
+                            if (dlnaState.isLive) "● LIVE on TV" else "Playing on TV (${dlnaState.transportState})",
+                            color = GlobeColors.ElectricCyan,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    // Seek & Play/Pause Remote Controls
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.dlnaSeekBy(-30_000L) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) { Text("-30s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+
+                        OutlinedButton(
+                            onClick = { viewModel.dlnaSeekBy(-seekStepMs) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) { Text("-${appSettings.seekStepSeconds}s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+
+                        Button(
+                            onClick = { viewModel.dlnaTogglePlayPause() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GlobeColors.ElectricCyan,
+                                contentColor = GlobeColors.OnPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text(if (dlnaState.isPlaying) "Pause" else "Play", fontWeight = FontWeight.Black)
+                        }
+
+                        OutlinedButton(
+                            onClick = { viewModel.dlnaSeekBy(seekStepMs) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) { Text("+${appSettings.seekStepSeconds}s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+
+                        OutlinedButton(
+                            onClick = { viewModel.dlnaSeekBy(30_000L) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) { Text("+30s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+                    }
+
+                    // TV Volume Controls (when supported by TV)
+                    if (dlnaState.device?.renderingControlUrl != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { viewModel.dlnaAdjustVolume(-5) }) {
+                                Text("Vol -", color = Color.White)
+                            }
+                            OutlinedButton(onClick = { viewModel.dlnaToggleMute() }) {
+                                Text(
+                                    if (dlnaState.isMuted) "Unmute" else "Vol ${dlnaState.volume}%",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            OutlinedButton(onClick = { viewModel.dlnaAdjustVolume(+5) }) {
+                                Text("Vol +", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.dlnaStopCasting() },
+                    colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.Error, contentColor = Color.White),
+                ) {
+                    Text("Stop TV", fontWeight = FontWeight.Bold)
                 }
             },
         )

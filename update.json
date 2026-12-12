@@ -1,11 +1,11 @@
 {
-  "versionCode": 27,
-  "versionName": "1.3.5.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.2/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.2/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.5.2: Android TV Player overhaul — smooth 5-second auto-hide HUD during playback, instant D-Pad Left/Right quick-seek with on-screen seek HUD, D-Pad focusable Seek Bar, fixed focus jumping to top bar during buffering, high-contrast TV focus highlights on all buttons, and always-accessible Sources button. Signed with the same release key for seamless in-place updates.",
-  "changelogAr": "الإصدار 1.3.5.2: تطوير شامل لمشغّل Android TV — إخفاء تلقائي لأزرار المشغّل بعد 5 ثواني لمشاهدة أوضح، التقديم والتأخير المباشر بأسهم الريموت يمين ويسار مع شريط وقت سريع، شريط تقدم قابل للتحديد بالريموت، حل مشكلة قفز الـ Focus لأعلى أثناء الـ Buffering، توضيح علامة التحديد على كل الأزرار وإظهار زر Sources. موقّع بنفس الشهادة للتحديث المباشر بدون حذف النسخة القديمة.",
+  "versionCode": 28,
+  "versionName": "1.3.5.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.3/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.3/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.5.3: Android TV Netflix-style auto-expanding sidebar with distinct color-coded regional badges (Arabic ع, Turkish TR, Indian IN, Korean KR); Mobile Universal Smart TV Casting (DLNA/UPnP) with built-in local stream proxy for header-protected sources — stream to any Samsung/LG/Sony/Android TV without installing a TV app, complete with a full Phone TV Remote Control (live seekbar, -30s/-10s/Play-Pause/+10s/+30s, TV Volume & Mute, Stop).",
+  "changelogAr": "الإصدار 1.3.5.3: قائمة جانبية قابلة للتوسيع التلقائي في Android TV (بستايل Netflix) مع شارات ملونة ومميزة للأقسام الإقليمية (عربي ع، تركي TR، هندي IN، كوري KR)؛ وميزة البث المباشر من الموبايل لأي تليفزيون سمارت (سامسونج، LG، سوني، أندرويد TV) عبر DLNA/UPnP بدون الحاجة لأي تطبيق على التلفزيون، مع Proxy محلي للروابط المحمية وريموت كنترول كامل على الموبايل (شريط تقديم وتأخير، -30/+30، Play/Pause، الصوت، وإيقاف).",
   "forceUpdate": false,
-  "sha256Mobile": "d4efd16622ac4c5093240cc74bf35b153c4db55fcf6d4b94939fbca0deec6f8e",
-  "sha256Tv": "f84101c8766107f24526a7d12542ef640be5faf1eb1e47b592a3acaa7cbd7d1b"
+  "sha256Mobile": "3f201a75d8a860cc602d37f1739372edbcbb1cf9116163249366cf490ea3aeff",
+  "sha256Tv": "8332407082733ceb7f5b146b358a07007207461ec4bc6a81ee0033a3264ed239"
 }

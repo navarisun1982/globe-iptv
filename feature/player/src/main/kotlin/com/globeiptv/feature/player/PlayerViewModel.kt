@@ -19,6 +19,9 @@ import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.pairing.CastDevice
 import com.globeiptv.core.pairing.CastPlayRequest
+import com.globeiptv.core.pairing.DlnaCastManager
+import com.globeiptv.core.pairing.DlnaDevice
+import com.globeiptv.core.pairing.DlnaPlaybackState
 import com.globeiptv.core.pairing.GlobeCastConstants
 import com.globeiptv.core.pairing.GlobeCastSender
 import com.globeiptv.core.player.GlobePlayerController
@@ -54,6 +57,7 @@ class PlayerViewModel @Inject constructor(
     private val settingsRepository: AppSettingsRepository,
     private val cloudSyncManager: CloudSyncManager,
     private val castSender: GlobeCastSender,
+    private val dlnaCastManager: DlnaCastManager,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = controller.state
@@ -62,6 +66,9 @@ class PlayerViewModel @Inject constructor(
     val appSettings: StateFlow<AppSettings> = settingsRepository.settings
 
     val castDevices: StateFlow<List<CastDevice>> = castSender.devices
+    val dlnaDevices: StateFlow<List<DlnaDevice>> = dlnaCastManager.devices
+    val isDlnaDiscovering: StateFlow<Boolean> = dlnaCastManager.isDiscovering
+    val dlnaPlaybackState: StateFlow<DlnaPlaybackState> = dlnaCastManager.playbackState
 
     private val _castStatus = MutableStateFlow<String?>(null)
     val castStatus: StateFlow<String?> = _castStatus.asStateFlow()
@@ -272,10 +279,62 @@ class PlayerViewModel @Inject constructor(
     fun startCastDiscovery() {
         _castStatus.value = null
         castSender.startDiscovery()
+        dlnaCastManager.startDiscovery()
     }
 
     fun stopCastDiscovery() {
         castSender.stopDiscovery()
+        dlnaCastManager.stopDiscovery()
+    }
+
+    fun castCurrentStreamToDlna(device: DlnaDevice) {
+        val cur = controller.state.value
+        if (cur.streamUrl.isBlank()) {
+            _castStatus.value = "No active video to cast"
+            return
+        }
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
+        val startPos = controller.currentPositionMs()
+        viewModelScope.launch {
+            _castStatus.value = "Connecting to ${device.name}..."
+            dlnaCastManager.castToDevice(
+                device = device,
+                title = cur.title.ifBlank { "Globe IPTV" },
+                streamUrl = cur.streamUrl,
+                headers = activeHeaders,
+                isLive = cur.isLive,
+                startPositionMs = startPos,
+            ).onSuccess { devName ->
+                if (cur.isPlaying) controller.togglePlayPause()
+                _castStatus.value = "✓ Casting to $devName"
+            }.onFailure { err ->
+                _castStatus.value = "DLNA Cast failed: ${err.message}"
+            }
+        }
+    }
+
+    fun dlnaTogglePlayPause() {
+        viewModelScope.launch { dlnaCastManager.togglePlayPause() }
+    }
+
+    fun dlnaSeekBy(deltaMs: Long) {
+        viewModelScope.launch { dlnaCastManager.seekBy(deltaMs) }
+    }
+
+    fun dlnaSeekTo(positionMs: Long) {
+        viewModelScope.launch { dlnaCastManager.seekTo(positionMs) }
+    }
+
+    fun dlnaAdjustVolume(delta: Int) {
+        viewModelScope.launch { dlnaCastManager.adjustVolume(delta) }
+    }
+
+    fun dlnaToggleMute() {
+        viewModelScope.launch { dlnaCastManager.toggleMute() }
+    }
+
+    fun dlnaStopCasting() {
+        viewModelScope.launch { dlnaCastManager.stopCasting() }
     }
 
     fun castCurrentStreamTo(host: String, port: Int = GlobeCastConstants.CAST_PORT) {
