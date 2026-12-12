@@ -778,8 +778,25 @@ class DetailViewModel @Inject constructor(
                 excludeIds = franchise.map { it.id }.toSet(),
             )
 
-            _uiState.value = _uiState.value.copy(
+            val current = _uiState.value
+            val maxSeason = merged.totalSeasons?.takeIf { it > 0 }
+                ?: merged.seasonEpisodeCounts.keys.maxOrNull()
+            val clampedSeason = if (maxSeason != null) {
+                current.selectedSeason.coerceIn(1, maxSeason)
+            } else {
+                current.selectedSeason.coerceAtLeast(1)
+            }
+            val maxEp = merged.seasonEpisodeCounts[clampedSeason]?.takeIf { it > 0 }
+            val clampedEp = if (maxEp != null) {
+                current.selectedEpisode.coerceIn(1, maxEp)
+            } else {
+                current.selectedEpisode.coerceAtLeast(1)
+            }
+
+            _uiState.value = current.copy(
                 metadata = merged,
+                selectedSeason = clampedSeason,
+                selectedEpisode = clampedEp,
                 franchiseItems = franchise,
                 similarItems = similar,
                 isLoadingMetadata = false,
@@ -943,7 +960,33 @@ class DetailViewModel @Inject constructor(
             if (eps.isEmpty() && primaryLang != "en-US") {
                 eps = metadataRepository.fetchSeasonEpisodes(cleanTmdb, season, "en-US")
             }
-            _uiState.value = _uiState.value.copy(
+            val cur = _uiState.value
+            val maxEpFromList = eps.maxOfOrNull { it.episodeNumber }?.takeIf { it > 0 }
+            val updatedMeta = cur.metadata?.let { meta ->
+                if (maxEpFromList != null) {
+                    val updatedCounts = meta.seasonEpisodeCounts.toMutableMap().apply {
+                        if ((this[season] ?: 0) < maxEpFromList) put(season, maxEpFromList)
+                    }
+                    val updatedTotal = maxOf(meta.totalSeasons ?: 0, season, updatedCounts.keys.maxOrNull() ?: 0)
+                        .takeIf { it > 0 }
+                    meta.copy(
+                        totalSeasons = updatedTotal,
+                        seasonEpisodeCounts = updatedCounts,
+                    )
+                } else {
+                    meta
+                }
+            }
+            val effectiveMaxEp = updatedMeta?.seasonEpisodeCounts?.get(cur.selectedSeason)?.takeIf { it > 0 }
+                ?: maxEpFromList
+            val clampedEp = if (cur.selectedSeason == season && effectiveMaxEp != null) {
+                cur.selectedEpisode.coerceIn(1, effectiveMaxEp)
+            } else {
+                cur.selectedEpisode
+            }
+            _uiState.value = cur.copy(
+                metadata = updatedMeta ?: cur.metadata,
+                selectedEpisode = clampedEp,
                 seasonEpisodes = eps,
                 isLoadingSeasonEpisodes = false,
             )

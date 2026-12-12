@@ -109,6 +109,8 @@ data class MetadataCacheEntity(
     @ColumnInfo(name = "wikidata_id") val wikidataId: String? = null,
     @ColumnInfo(name = "imdb_id") val imdbId: String? = null,
     @ColumnInfo(name = "tmdb_id") val tmdbId: String? = null,
+    @ColumnInfo(name = "total_seasons") val totalSeasons: Int? = null,
+    @ColumnInfo(name = "season_episodes_csv") val seasonEpisodesCsv: String = "",
     val attribution: String = "",
     @ColumnInfo(name = "fetched_at") val fetchedAt: Long = 0L,
 )

@@ -43,10 +43,14 @@ class MetadataRepository @Inject constructor(
     ): MetadataRecord? = coroutineScope {
         val cacheKey = "$normalizedTitle|${year ?: 0}|${contentType.name}"
 
-        // 1. Check local Room cache (only return cached if it already has IMDb info or is fresh)
+        // 1. Check local Room cache (only return cached if it already has IMDb info or is fresh,
+        //    and for series also has persisted real season counts)
         cacheDao.getByKey(cacheKey)?.let { cached ->
+            val hasSeriesStructure = contentType != ContentType.SERIES_EPISODE ||
+                (cached.totalSeasons ?: 0) > 0
             if (System.currentTimeMillis() - cached.fetchedAt < CACHE_TTL_MS &&
-                (!cached.imdbId.isNullOrBlank() || cached.rating != null)
+                (!cached.imdbId.isNullOrBlank() || cached.rating != null) &&
+                hasSeriesStructure
             ) {
                 return@coroutineScope cached.toDomain()
             }
@@ -173,8 +177,10 @@ class MetadataRepository @Inject constructor(
                     tvmazeId = tvmaze?.tvmazeId,
                     wikidataId = wiki?.wikidataId,
                     tmdbId = tmdb?.tmdbId ?: cleanKnownTmdbId ?: imdb?.tmdbId,
-                    totalSeasons = tmdb?.totalSeasons ?: base.totalSeasons,
-                    seasonEpisodeCounts = tmdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts }
+                    totalSeasons = tmdb?.totalSeasons ?: imdb?.totalSeasons ?: base.totalSeasons,
+                    seasonEpisodeCounts = tmdb?.seasonEpisodeCounts?.ifEmpty {
+                        imdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts } ?: base.seasonEpisodeCounts
+                    } ?: imdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts }
                         ?: base.seasonEpisodeCounts,
                     attribution = listOfNotNull(
                         imdb?.attribution?.takeIf { it.isNotBlank() },
@@ -257,6 +263,8 @@ class MetadataRepository @Inject constructor(
             wikidataId = wikidataId,
             imdbId = imdbId,
             tmdbId = tmdbId,
+            totalSeasons = totalSeasons,
+            seasonEpisodeCounts = parseSeasonEpisodesCsv(seasonEpisodesCsv),
             attribution = attribution,
             fetchedAt = fetchedAt,
         )
@@ -283,9 +291,33 @@ class MetadataRepository @Inject constructor(
         wikidataId = wikidataId,
         imdbId = imdbId,
         tmdbId = tmdbId,
+        totalSeasons = totalSeasons,
+        seasonEpisodesCsv = encodeSeasonEpisodesCsv(seasonEpisodeCounts),
         attribution = attribution,
         fetchedAt = fetchedAt,
     )
+
+    private fun encodeSeasonEpisodesCsv(counts: Map<Int, Int>): String =
+        counts.entries
+            .filter { it.key > 0 && it.value > 0 }
+            .sortedBy { it.key }
+            .joinToString(",") { "${it.key}:${it.value}" }
+
+    private fun parseSeasonEpisodesCsv(csv: String): Map<Int, Int> {
+        if (csv.isBlank()) return emptyMap()
+        return buildMap {
+            csv.split(",").forEach { pair ->
+                val parts = pair.split(":")
+                if (parts.size == 2) {
+                    val s = parts[0].trim().toIntOrNull()
+                    val e = parts[1].trim().toIntOrNull()
+                    if (s != null && s > 0 && e != null && e > 0) {
+                        put(s, e)
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         private const val CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L

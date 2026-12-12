@@ -2009,11 +2009,11 @@ private fun MobileDetailScreen(
                         color = GlobeColors.OnSurface,
                     )
                     val ratingVal = state.metadata?.imdbRating ?: state.metadata?.rating
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (ratingVal != null) {
+                    if (ratingVal != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = "IMDb ★ $ratingVal",
                                 color = Color(0xFF0A0A0F),
@@ -2024,9 +2024,6 @@ private fun MobileDetailScreen(
                                     .background(Color(0xFFF5C518))
                                     .padding(horizontal = 7.dp, vertical = 3.dp),
                             )
-                        }
-                        state.metadata?.imdbId?.takeIf { it.isNotBlank() }?.let { imdb ->
-                            Text(imdb, color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     val metaSummary = listOfNotNull(
@@ -2042,9 +2039,6 @@ private fun MobileDetailScreen(
                             color = GlobeColors.ElectricCyan,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                    }
-                    state.metadata?.attribution?.takeIf { it.isNotBlank() }?.let { attr ->
-                        Text(attr, style = MaterialTheme.typography.labelSmall, color = GlobeColors.OnSurfaceVariant)
                     }
                 }
             }
@@ -2067,58 +2061,53 @@ private fun MobileDetailScreen(
                 Text("Awards: $awards", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
-        // Season / Episode Picker for Series & K-Drama before scraping
+        // Real Season Tabs & Episodes Picker for Series & K-Drama
         val isSeries = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
             state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
         if (isSeries) {
-            item {
-                val maxSeason = state.metadata?.totalSeasons?.takeIf { it > 0 }
-                val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
-                    ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
-                Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+            val realSeasons = when {
+                !state.metadata?.seasonEpisodeCounts.isNullOrEmpty() ->
+                    state.metadata!!.seasonEpisodeCounts.keys.filter { it > 0 }.sorted()
+                (state.metadata?.totalSeasons ?: 0) > 0 ->
+                    (1..state.metadata!!.totalSeasons!!).toList()
+                else -> emptyList()
+            }
+            val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
+                ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
+            if (realSeasons.isNotEmpty()) {
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Season", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
-                            OutlinedButton(
-                                onClick = { viewModel.selectSeason(state.selectedSeason - 1) },
-                                enabled = state.selectedSeason > 1,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            ) { Text("-", color = GlobeColors.OnSurface) }
-                            Text(
-                                text = if (maxSeason != null) "S${state.selectedSeason}/$maxSeason" else "S${state.selectedSeason}",
-                                color = GlobeColors.ElectricCyan,
-                                fontWeight = FontWeight.Black,
-                            )
-                            OutlinedButton(
-                                onClick = { viewModel.selectSeason(state.selectedSeason + 1) },
-                                enabled = maxSeason == null || state.selectedSeason < maxSeason,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            ) { Text("+", color = GlobeColors.OnSurface) }
+                        items(realSeasons, key = { "season_tab_$it" }) { seasonNum ->
+                            val isSelected = seasonNum == state.selectedSeason
+                            Button(
+                                onClick = { viewModel.selectSeason(seasonNum) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                                    contentColor = if (isSelected) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "Season $seasonNum",
+                                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
+                            }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Ep", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
-                            OutlinedButton(
-                                onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) },
-                                enabled = state.selectedEpisode > 1,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            ) { Text("-", color = GlobeColors.OnSurface) }
-                            Text(
-                                text = if (maxEp != null) "E${state.selectedEpisode}/$maxEp" else "E${state.selectedEpisode}",
-                                color = GlobeColors.ElectricCyan,
-                                fontWeight = FontWeight.Black,
-                            )
-                            OutlinedButton(
-                                onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) },
-                                enabled = maxEp == null || state.selectedEpisode < maxEp,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            ) { Text("+", color = GlobeColors.OnSurface) }
-                        }
+                    }
+                }
+            } else if (state.isLoadingMetadata) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
+                        Text("Loading seasons...", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }
@@ -2277,6 +2266,47 @@ private fun MobileDetailScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            } else if (maxEp != null && maxEp > 0) {
+                item {
+                    Text(
+                        text = "Episodes — Season ${state.selectedSeason} ($maxEp)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = GlobeColors.OnSurface,
+                    )
+                }
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items((1..maxEp).toList(), key = { "ep_chip_s${state.selectedSeason}_e$it" }) { epNum ->
+                            val isSelectedEp = epNum == state.selectedEpisode
+                            Button(
+                                onClick = {
+                                    viewModel.selectEpisode(epNum)
+                                    showSourcesScreen = true
+                                    viewModel.resolveScraperSources(
+                                        season = state.selectedSeason,
+                                        episode = epNum,
+                                        clearExistingScrapers = true,
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelectedEp) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                                    contentColor = if (isSelectedEp) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "E$epNum",
+                                    fontWeight = if (isSelectedEp) FontWeight.Black else FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
                             }
                         }
                     }
@@ -4153,7 +4183,7 @@ private fun MobileTrailerScreen(
                                 .rel(0)
                                 .ivLoadPolicy(3)
                                 .autoplay(1)
-                                .origin("https://www.youtube.com")
+                                .origin("https://${ctx.packageName}")
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {
@@ -4582,14 +4612,6 @@ private fun MobileSettingsScreen(
                                 enabled = !scraperImportState.isLoading,
                             ) {
                                 Text("Sync GitHub", color = GlobeColors.ElectricCyan)
-                            }
-                        }
-                        item {
-                            OutlinedButton(
-                                onClick = viewModel::installPublicDomainDemo,
-                                enabled = !scraperImportState.isLoading,
-                            ) {
-                                Text("Add Free Demo", color = GlobeColors.ElectricCyan)
                             }
                         }
                     }

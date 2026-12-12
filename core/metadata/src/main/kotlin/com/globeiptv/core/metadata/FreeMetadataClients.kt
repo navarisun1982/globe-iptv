@@ -187,6 +187,20 @@ class ImdbCinemetaClient @Inject constructor(
                 cast.forEach { add(CastMember(name = it, role = "Actor")) }
             }
 
+            val seasonEpisodeCounts = buildMap {
+                meta["videos"]?.jsonArray?.forEach { el ->
+                    val vObj = runCatching { el.jsonObject }.getOrNull() ?: return@forEach
+                    val seasonNum = vObj["season"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@forEach
+                    val episodeNum = (vObj["episode"] ?: vObj["number"])?.jsonPrimitive?.content?.toIntOrNull()
+                        ?: return@forEach
+                    if (seasonNum > 0 && episodeNum > 0) {
+                        val existing = this[seasonNum] ?: 0
+                        if (episodeNum > existing) put(seasonNum, episodeNum)
+                    }
+                }
+            }
+            val totalSeasons = seasonEpisodeCounts.keys.maxOrNull()
+
             MetadataRecord(
                 cacheKey = cacheKey,
                 normalizedTitle = normalizedTitle,
@@ -208,6 +222,8 @@ class ImdbCinemetaClient @Inject constructor(
                 synopsisEn = description,
                 imdbId = imdbId,
                 tmdbId = tmdbId,
+                totalSeasons = totalSeasons,
+                seasonEpisodeCounts = seasonEpisodeCounts,
                 attribution = "IMDb Info via Cinemeta",
                 fetchedAt = System.currentTimeMillis(),
             )

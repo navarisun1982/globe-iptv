@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
@@ -27,7 +28,7 @@ import javax.inject.Singleton
         WatchedItemEntity::class,
         ScraperProviderEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class GlobeDatabase : RoomDatabase() {
@@ -41,6 +42,13 @@ abstract class GlobeDatabase : RoomDatabase() {
     abstract fun scraperProviderDao(): ScraperProviderDao
 
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE metadata_cache ADD COLUMN total_seasons INTEGER")
+                connection.execSQL("ALTER TABLE metadata_cache ADD COLUMN season_episodes_csv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val FTS5_CALLBACK = object : Callback() {
             override fun onCreate(connection: SQLiteConnection) {
                 super.onCreate(connection)
@@ -99,6 +107,7 @@ object DatabaseModule {
         )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
+            .addMigrations(GlobeDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .addCallback(GlobeDatabase.FTS5_CALLBACK)
             .build()

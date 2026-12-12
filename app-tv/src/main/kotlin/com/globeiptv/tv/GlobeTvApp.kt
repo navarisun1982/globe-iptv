@@ -1815,9 +1815,6 @@ private fun TvDetailScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
-                        state.metadata?.imdbId?.takeIf { it.isNotBlank() }?.let { imdb ->
-                            Text(imdb, color = GlobeColors.ElectricCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
                         val metaLine = listOfNotNull(
                             state.metadata?.year?.toString(),
                             state.metadata?.runtime,
@@ -1840,47 +1837,42 @@ private fun TvDetailScreen(
                     state.metadata?.awards?.takeIf { it.isNotBlank() }?.let { awards ->
                         Text("Awards: $awards", color = GlobeColors.ElectricCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    state.metadata?.attribution?.takeIf { it.isNotBlank() }?.let { attr ->
-                        Text(attr, color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
-                    }
                     Spacer(Modifier.height(8.dp))
                     val isSeries = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
                         state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
                     if (isSeries) {
-                        val maxSeason = state.metadata?.totalSeasons?.takeIf { it > 0 }
-                        val maxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Season:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                            Button(
-                                onClick = { viewModel.selectSeason(state.selectedSeason - 1) },
-                                enabled = state.selectedSeason > 1,
-                            ) { Text("-") }
-                            Text(
-                                text = if (maxSeason != null) "S${state.selectedSeason}/$maxSeason" else "S${state.selectedSeason}",
-                                color = GlobeColors.ElectricCyan,
-                                fontWeight = FontWeight.Black,
-                            )
-                            Button(
-                                onClick = { viewModel.selectSeason(state.selectedSeason + 1) },
-                                enabled = maxSeason == null || state.selectedSeason < maxSeason,
-                            ) { Text("+") }
-                            Spacer(Modifier.width(10.dp))
-                            Text("Ep:", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
-                            Button(
-                                onClick = { viewModel.selectEpisode(state.selectedEpisode - 1) },
-                                enabled = state.selectedEpisode > 1,
-                            ) { Text("-") }
-                            Text(
-                                text = if (maxEp != null) "E${state.selectedEpisode}/$maxEp" else "E${state.selectedEpisode}",
-                                color = GlobeColors.ElectricCyan,
-                                fontWeight = FontWeight.Black,
-                            )
-                            Button(
-                                onClick = { viewModel.selectEpisode(state.selectedEpisode + 1) },
-                                enabled = maxEp == null || state.selectedEpisode < maxEp,
-                            ) { Text("+") }
+                        val realSeasons = when {
+                            !state.metadata?.seasonEpisodeCounts.isNullOrEmpty() ->
+                                state.metadata!!.seasonEpisodeCounts.keys.filter { it > 0 }.sorted()
+                            (state.metadata?.totalSeasons ?: 0) > 0 ->
+                                (1..state.metadata!!.totalSeasons!!).toList()
+                            else -> emptyList()
                         }
-                        Spacer(Modifier.height(8.dp))
+                        if (realSeasons.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                items(realSeasons, key = { "tv_season_tab_$it" }) { seasonNum ->
+                                    val isSelected = seasonNum == state.selectedSeason
+                                    Button(
+                                        onClick = { viewModel.selectSeason(seasonNum) },
+                                        colors = ButtonDefaults.colors(
+                                            containerColor = if (isSelected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                                            contentColor = if (isSelected) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                            focusedContainerColor = GlobeColors.ElectricCyan,
+                                            focusedContentColor = GlobeColors.OnPrimary,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = "Season $seasonNum",
+                                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val entry = state.entry
@@ -1950,14 +1942,17 @@ private fun TvDetailScreen(
         // Visual Episode Picker Row for Series (Android TV)
         val isSeriesDetail = state.metadata?.contentType == ContentType.SERIES_EPISODE ||
             state.discoveryItem?.contentType == ContentType.SERIES_EPISODE
-        if (isSeriesDetail && (state.isLoadingSeasonEpisodes || state.seasonEpisodes.isNotEmpty())) {
+        val tvMaxEp = state.metadata?.seasonEpisodeCounts?.get(state.selectedSeason)?.takeIf { it > 0 }
+            ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
+        if (isSeriesDetail && (state.isLoadingSeasonEpisodes || state.seasonEpisodes.isNotEmpty() || (tvMaxEp != null && tvMaxEp > 0))) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (state.isLoadingSeasonEpisodes) {
                             "Loading Season ${state.selectedSeason} Episodes..."
                         } else {
-                            "Episodes — Season ${state.selectedSeason} (${state.seasonEpisodes.size})"
+                            val epCount = if (state.seasonEpisodes.isNotEmpty()) state.seasonEpisodes.size else (tvMaxEp ?: 0)
+                            "Episodes — Season ${state.selectedSeason} ($epCount)"
                         },
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
@@ -2056,6 +2051,34 @@ private fun TvDetailScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    } else if (!state.isLoadingSeasonEpisodes && tvMaxEp != null && tvMaxEp > 0) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items((1..tvMaxEp).toList(), key = { "tv_ep_chip_s${state.selectedSeason}_e$it" }) { epNum ->
+                                val isSelectedEp = epNum == state.selectedEpisode
+                                Button(
+                                    onClick = {
+                                        viewModel.selectEpisode(epNum)
+                                        showSourcesScreen = true
+                                        viewModel.resolveScraperSources(
+                                            season = state.selectedSeason,
+                                            episode = epNum,
+                                            clearExistingScrapers = true,
+                                        )
+                                    },
+                                    colors = ButtonDefaults.colors(
+                                        containerColor = if (isSelectedEp) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
+                                        contentColor = if (isSelectedEp) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                        focusedContainerColor = GlobeColors.ElectricCyan,
+                                        focusedContentColor = GlobeColors.OnPrimary,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "E$epNum",
+                                        fontWeight = if (isSelectedEp) FontWeight.Black else FontWeight.SemiBold,
+                                    )
                                 }
                             }
                         }
@@ -2466,7 +2489,7 @@ private fun TvTrailerScreen(
                                 .rel(0)
                                 .ivLoadPolicy(3)
                                 .autoplay(1)
-                                .origin("https://www.youtube.com")
+                                .origin("https://${ctx.packageName}")
                                 .build()
                             initialize(
                                 object : AbstractYouTubePlayerListener() {
@@ -4103,12 +4126,6 @@ private fun TvSettingsScreen(
                         enabled = !scraperImportState.isLoading,
                     ) {
                         Text("Sync GitHub")
-                    }
-                    Button(
-                        onClick = viewModel::installPublicDomainDemo,
-                        enabled = !scraperImportState.isLoading,
-                    ) {
-                        Text("Add Free Demo")
                     }
                 }
                 if (scraperImportState.isLoading || scraperImportState.message != null) {
