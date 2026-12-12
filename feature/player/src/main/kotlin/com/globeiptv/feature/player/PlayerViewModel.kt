@@ -89,6 +89,18 @@ class PlayerViewModel @Inject constructor(
     private var autoSubtitleJob: Job? = null
     private var nextEpisodeJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            dlnaCastManager.devices.collect { list ->
+                list.forEach { dev ->
+                    if (dev.host.isNotBlank()) {
+                        castSender.probeHost(dev.host)
+                    }
+                }
+            }
+        }
+    }
+
     fun playEntry(entryId: Long, overrideUrl: String? = null) {
         viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
@@ -289,6 +301,11 @@ class PlayerViewModel @Inject constructor(
         _castStatus.value = null
         castSender.startDiscovery()
         dlnaCastManager.startDiscovery()
+        dlnaCastManager.devices.value.forEach { dev ->
+            if (dev.host.isNotBlank()) {
+                castSender.probeHost(dev.host)
+            }
+        }
     }
 
     fun stopCastDiscovery() {

@@ -3163,68 +3163,84 @@ private fun MobilePlayerScreen(
                         }
                     } else {
                         // Unified Device List: Globe TV App devices first, then Direct DLNA TVs (both kept so user chooses)
-                        castDevices.forEach { dev ->
-                            Button(
-                                onClick = {
-                                    viewModel.castCurrentStreamTo(dev.host, dev.port)
-                                    showCastDialog = false
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = GlobeColors.ElectricCyan,
-                                    contentColor = GlobeColors.OnPrimary,
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Cast,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                        if (castDevices.isNotEmpty()) {
+                            Text(
+                                "Globe TV App (Full Control & Auto-Open)",
+                                color = GlobeColors.ElectricCyan,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            castDevices.forEach { dev ->
+                                Button(
+                                    onClick = {
+                                        viewModel.castCurrentStreamTo(dev.host, dev.port)
+                                        showCastDialog = false
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GlobeColors.ElectricCyan,
+                                        contentColor = GlobeColors.OnPrimary,
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Cast,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                dev.name,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                         Text(
-                                            dev.name,
-                                            fontWeight = FontWeight.Black,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            "Globe TV App • Subtitles & Full Control • ${dev.host}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GlobeColors.OnPrimary.copy(alpha = 0.85f),
                                         )
                                     }
-                                    Text(
-                                        "Globe TV App • Subtitles & Full Control • ${dev.host}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = GlobeColors.OnPrimary.copy(alpha = 0.85f),
-                                    )
                                 }
                             }
                         }
 
-                        dlnaDevices.forEach { dev ->
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.castCurrentStreamToDlna(dev)
-                                    showCastDialog = false
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GlobeColors.ElectricCyan.copy(alpha = 0.55f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        dev.name,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        "Direct Cast (DLNA) • No TV App • ${dev.manufacturer.ifBlank { "Smart TV" }} (${dev.host})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = GlobeColors.ElectricCyan,
-                                    )
+                        if (dlnaDevices.isNotEmpty()) {
+                            Text(
+                                "Direct Cast (DLNA • Built-in TV Player)",
+                                color = GlobeColors.OnSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            dlnaDevices.forEach { dev ->
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.castCurrentStreamToDlna(dev)
+                                        showCastDialog = false
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, GlobeColors.ElectricCyan.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            dev.name,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "Direct Cast (DLNA) • No TV App • ${dev.manufacturer.ifBlank { "Smart TV" }} (${dev.host})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GlobeColors.ElectricCyan,
+                                        )
+                                    }
                                 }
                             }
                         }

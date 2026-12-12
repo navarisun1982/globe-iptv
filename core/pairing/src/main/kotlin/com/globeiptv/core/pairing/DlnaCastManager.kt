@@ -123,25 +123,36 @@ class DlnaCastManager @Inject constructor(
                 val targets = listOf(
                     "urn:schemas-upnp-org:service:AVTransport:1",
                     "urn:schemas-upnp-org:device:MediaRenderer:1",
+                    "upnp:rootdevice",
                 )
                 DatagramSocket().use { socket ->
                     socket.soTimeout = 700
                     val group = InetAddress.getByName("239.255.255.250")
-                    for (st in targets) {
-                        val payload = buildString {
-                            append("M-SEARCH * HTTP/1.1\r\n")
-                            append("HOST: 239.255.255.250:1900\r\n")
-                            append("MAN: \"ssdp:discover\"\r\n")
-                            append("MX: 2\r\n")
-                            append("ST: $st\r\n\r\n")
-                        }.toByteArray(Charsets.UTF_8)
-                        val packet = DatagramPacket(payload, payload.size, group, 1900)
-                        runCatching { socket.send(packet) }
+
+                    fun sendSearchBurst() {
+                        for (st in targets) {
+                            val payload = buildString {
+                                append("M-SEARCH * HTTP/1.1\r\n")
+                                append("HOST: 239.255.255.250:1900\r\n")
+                                append("MAN: \"ssdp:discover\"\r\n")
+                                append("MX: 2\r\n")
+                                append("ST: $st\r\n\r\n")
+                            }.toByteArray(Charsets.UTF_8)
+                            val packet = DatagramPacket(payload, payload.size, group, 1900)
+                            runCatching { socket.send(packet) }
+                        }
                     }
 
-                    val deadline = System.currentTimeMillis() + 2600L
+                    sendSearchBurst()
+                    var sentSecondBurst = false
+                    val startMs = System.currentTimeMillis()
+                    val deadline = startMs + 3600L
                     val buf = ByteArray(4096)
                     while (isActive && System.currentTimeMillis() < deadline) {
+                        if (!sentSecondBurst && System.currentTimeMillis() - startMs >= 800L) {
+                            sentSecondBurst = true
+                            sendSearchBurst()
+                        }
                         val resp = DatagramPacket(buf, buf.size)
                         val received = runCatching {
                             socket.receive(resp)
@@ -471,9 +482,11 @@ class DlnaCastManager @Inject constructor(
                 proxySubtitleUrl = null
                 streamUrl to null
             }
-            val isHls = streamUrl.contains(".m3u8", ignoreCase = true)
-            val mime = if (isHls) "application/vnd.apple.mpegurl" else "video/mp4"
-            val protocolInfo = "http-get:*:$mime:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+            val mime = detectVideoMime(streamUrl, isLive)
+            val dlnaFlags = if (isLive) "01500000000000000000000000000000" else "01700000000000000000000000000000"
+            val dlnaOp = if (isLive) "00" else "01"
+            val protocolInfo = "http-get:*:$mime:DLNA.ORG_OP=$dlnaOp;DLNA.ORG_FLAGS=$dlnaFlags"
+            val upnpClass = if (isLive) "object.item.videoItem.videoBroadcast" else "object.item.videoItem.movie"
             val artTag = artworkUrl?.takeIf { it.startsWith("http", ignoreCase = true) }?.let {
                 "<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>"
             }.orEmpty()
@@ -481,7 +494,7 @@ class DlnaCastManager @Inject constructor(
                 val escSub = escapeXml(sub)
                 """<sec:CaptionInfo sec:type="srt">$escSub</sec:CaptionInfo><sec:CaptionInfoEx sec:type="srt">$escSub</sec:CaptionInfoEx><pv:subtitleFileUri>$escSub</pv:subtitleFileUri><pv:subtitleFileType>SRT</pv:subtitleFileType><res protocolInfo="http-get:*:text/srt:*">$escSub</res>"""
             }.orEmpty()
-            val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns:pv="http://www.pv.com/pvns/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><upnp:class>object.item.videoItem</upnp:class>$artTag<res protocolInfo="$protocolInfo">${escapeXml(playableUrl)}</res>$subTags</item></DIDL-Lite>"""
+            val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns:pv="http://www.pv.com/pvns/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><upnp:class>$upnpClass</upnp:class>$artTag<res protocolInfo="$protocolInfo">${escapeXml(playableUrl)}</res>$subTags</item></DIDL-Lite>"""
 
             // Best-effort stop previous item before loading new URI
             runCatching {
@@ -698,6 +711,19 @@ class DlnaCastManager @Inject constructor(
     private fun extractXmlTag(xml: String, tag: String): String? {
         val regex = Regex("<(?:[a-zA-Z0-9_]+:)?$tag(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[a-zA-Z0-9_]+:)?$tag>", RegexOption.IGNORE_CASE)
         return regex.find(xml)?.groupValues?.getOrNull(1)
+    }
+
+    private fun detectVideoMime(url: String, isLive: Boolean): String {
+        val lower = url.substringBefore("?").lowercase()
+        return when {
+            lower.endsWith(".m3u8") || url.contains(".m3u8", ignoreCase = true) -> "application/vnd.apple.mpegurl"
+            lower.endsWith(".ts") || lower.endsWith(".m2ts") -> "video/mp2t"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+            isLive -> "video/mp2t"
+            else -> "video/mp4"
+        }
     }
 
     private fun escapeXml(raw: String): String = raw

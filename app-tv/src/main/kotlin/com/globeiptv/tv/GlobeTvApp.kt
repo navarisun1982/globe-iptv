@@ -211,6 +211,7 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        GlobeCastService.start(this)
         appScope.launch {
             scraperRepository.autoSyncProvidersIfNeeded()
         }
@@ -257,10 +258,21 @@ class TvMainActivity : ComponentActivity() {
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        GlobeCastService.start(this)
+        GlobeCastService.dismissIncomingNotification(this)
         castReceiver.start()
+        val launchedFromCast = intent?.getBooleanExtra(GlobeCastService.EXTRA_FROM_CAST, false) == true ||
+            castReceiver.pendingCast.value != null
         setContent {
             MaterialTheme(colorScheme = GlobeTvColorScheme) {
-                var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+                var showSplash by androidx.compose.runtime.saveable.rememberSaveable {
+                    mutableStateOf(!launchedFromCast)
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     GlobeTvRoot(castReceiver = castReceiver)
                     if (showSplash) {
@@ -271,9 +283,15 @@ class TvMainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        castReceiver.stop()
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        GlobeCastService.dismissIncomingNotification(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        GlobeCastService.dismissIncomingNotification(this)
     }
 }
 
@@ -498,7 +516,14 @@ private fun GlobeTvRoot(
     }
 
     LaunchedEffect(castReceiver) {
+        castReceiver.consumePendingCast()?.let { pending ->
+            activeCastRequest = pending
+            navController.navigate("player_cast") {
+                launchSingleTop = true
+            }
+        }
         castReceiver.incomingCast.collect { req ->
+            castReceiver.consumePendingCast()
             activeCastRequest = req
             navController.navigate("player_cast") {
                 launchSingleTop = true
