@@ -3178,7 +3178,7 @@ private fun MobilePlayerScreen(
     LaunchedEffect(Unit) {
         while (true) {
             viewModel.refreshPosition()
-            delay(500L)
+            delay(150L)
         }
     }
 
@@ -3846,6 +3846,45 @@ private fun MobilePlayerScreen(
             update = { _ -> },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Instant zero-rebuffer subtitle overlay (renders online/external SRT & VTT cues reliably across HLS/MP4/MKV)
+        val activeCue = state.activeCueText
+        if (!activeCue.isNullOrBlank() && !dlnaState.isConnected) {
+            val mobileSubSp = when (appSettings.subtitleSize) {
+                SubtitleSizeOption.SMALL -> 16.sp
+                SubtitleSizeOption.MEDIUM -> 20.sp
+                SubtitleSizeOption.LARGE -> 24.sp
+                SubtitleSizeOption.EXTRA_LARGE -> 28.sp
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        bottom = if (showControls) 104.dp else 26.dp,
+                    )
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xBA000000))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = activeCue,
+                    color = Color(subColorArgb),
+                    fontSize = mobileSubSp,
+                    lineHeight = mobileSubSp * 1.28f,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = androidx.compose.ui.text.TextStyle(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black,
+                            offset = androidx.compose.ui.geometry.Offset(2f, 2f),
+                            blurRadius = 4f,
+                        ),
+                    ),
+                )
+            }
+        }
 
         if (state.isBuffering || state.failoverStatus != null) {
             Column(

@@ -1,11 +1,11 @@
 {
-  "versionCode": 40,
-  "versionName": "1.3.6.5",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.5/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.5/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.6.5: Fixed automatic subtitle rendering on Mobile, Android TV, Chromecast, and Globe TV Cast — switched Media3 to render-time subtitle decoding with mandatory TrackSelectionOverride so selected subtitles display immediately without re-tapping, added OpenSubtitles v1 mirror + improved IMDb title/year/episode parsing + empty/invalid subtitle filtering, fixed Chromecast track activation timing, and deduplicated subtitle menus.",
-  "changelogAr": "الإصدار 1.3.6.5: إصلاح عرض الترجمة التلقائي على الموبايل وAndroid TV والـ Chromecast وGlobe TV Cast — تشغيل فك تشفير الترجمة المباشر في Media3 مع تفعيل إجباري للمسار علشان الترجمة تظهر فوراً من غير إعادة ضغط، إضافة مرآة OpenSubtitles v1 وتحسين البحث بـ IMDb ومنع اختيار ملفات ترجمة فاضية أو تالفة، إصلاح توقيت تفعيل الترجمة على Chromecast، وتنظيف قائمة الترجمة من التكرار.",
+  "versionCode": 41,
+  "versionName": "1.3.6.6",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.6/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.6/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.6.6: Replaced fragile Media3 subtitle merging with an instant zero-rebuffer in-memory SRT/VTT cue engine & Compose subtitle overlay on Mobile and Android TV (reverted Media3 1.5.1 experimentalParseSubtitlesDuringExtraction flag so embedded & online subtitles both render immediately on auto-apply, manual selection, and sync offset without restarting playback), plus major Android TV browsing smoothness optimizations (240x360 bounded Coil poster decoding, 22% RAM image cache, stable LazyColumn row keys, and lightweight D-Pad card focus).",
+  "changelogAr": "الإصدار 1.3.6.6: استبدال دمج الترجمة في Media3 بمحرك عرض ترجمة فوري في الذاكرة وطبقة عرض مباشرة على الموبايل وAndroid TV (الترجمة العربي التلقائية واليدوية وتعديل التوقيت بتشتغل وتتعرض فوراً بدون إعادة تحميل الفيديو)، مع تحسين كبير لسرعة وسلاسة التصفح والتنقل بين الكروت والتبويبات في أبليكيشن Android TV (فك تشفير صور بحجم مناسب 240x360، رفع كاش الرام إلى 22%، وإزالة أنيميشن التكبير الثقيل على الكروت).",
   "forceUpdate": false,
-  "sha256Mobile": "e579f8decdce679408cd3c0145f06d21c5feb177633b462c632959ceaba2d96c",
-  "sha256Tv": "8c53f8e9ee164a6721dd4270dd4807867c0a0ed8de9fdabcd6134324a2485225"
+  "sha256Mobile": "6dd72a9fbf23aa14e7c918544c04773bb69d0ccfbf73281e274203eb817e895a",
+  "sha256Tv": "a7fc777f818534c5e623cd4d1603841ce9a0cefdeb80747bb43ed81edbf91517"
 }

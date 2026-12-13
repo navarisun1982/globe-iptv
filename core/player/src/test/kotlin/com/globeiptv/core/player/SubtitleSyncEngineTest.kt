@@ -65,4 +65,14 @@ class SubtitleSyncEngineTest {
         val decoded = SubtitleSyncEngine.decodeToUtf8(cp1256Bytes)
         assertEquals(arabic, decoded)
     }
+
+    @Test
+    fun parsesArabicSrtAndFindsActiveCuesAccurately() {
+        val srt = "\uFEFF1\r\n00:00:01,000 --> 00:00:03,500\r\n{\\an8}<i>أهلاً بكم</i>\r\nالسطر الثاني\r\n\r\n2\r\n00:00:05.000 --> 00:00:08.000\r\n<font color=\"#fff\">مرحباً &amp; أهلاً</font>\r\n"
+        val cues = SubtitleSyncEngine.parseCues(srt)
+        assertEquals(2, cues.size)
+        assertEquals("أهلاً بكم\nالسطر الثاني", SubtitleSyncEngine.findActiveText(cues, 2_000L))
+        assertEquals(null, SubtitleSyncEngine.findActiveText(cues, 4_000L))
+        assertEquals("مرحباً & أهلاً", SubtitleSyncEngine.findActiveText(cues, 6_000L))
+    }
 }

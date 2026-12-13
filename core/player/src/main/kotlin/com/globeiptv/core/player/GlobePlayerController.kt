@@ -98,6 +98,7 @@ data class PlaybackUiState(
     val externalSubtitleLabel: String? = null,
     val subtitleStatus: String? = null,
     val subtitleOffsetMs: Long = 0L,
+    val activeCueText: String? = null,
     val availableSources: List<StreamCandidate> = emptyList(),
     val activeSourceIndex: Int = 0,
     val activeSourceName: String? = null,
@@ -245,6 +246,8 @@ class GlobePlayerController @Inject constructor(
     private var currentIsLive: Boolean = false
     private var activeRawSubtitleText: String? = null
     private var activeSubtitleIsVtt: Boolean = false
+    @Volatile
+    private var activeSubtitleCues: List<SubtitleCue> = emptyList()
     private var activeSubtitleOffsetMs: Long = 0L
     private var activeOnlineSubtitleIndex: Int = -1
     private var userManuallyDisabledSubs: Boolean = false
@@ -399,25 +402,19 @@ class GlobePlayerController @Inject constructor(
                         )
                     }
 
-                    // Guarantee auto-selection when Auto-Enable Subtitles is ON (or an external subtitle was attached).
-                    // Always apply an explicit TrackSelectionOverride once the target track appears so Media3
-                    // TextRenderer binds immediately instead of staying silent until a manual re-tap.
+                    // Guarantee auto-selection for embedded text tracks when Auto-Enable Subtitles is ON
+                    // and no external/online cue list is currently active.
                     if (!userManuallyDisabledSubs &&
                         !autoSelectedTrackForCurrentMedia &&
+                        activeSubtitleCues.isEmpty() &&
                         subs.isNotEmpty() &&
-                        (autoEnableSubs || _state.value.externalSubtitleLabel != null)
+                        autoEnableSubs
                     ) {
-                        val extLabel = _state.value.externalSubtitleLabel
                         val prefCodes = preferredLanguageCodes(preferredSubLanguage)
-                        val targetSub = when {
-                            extLabel != null ->
-                                subs.lastOrNull { it.label.equals(extLabel, ignoreCase = true) }
-                            else ->
-                                subs.firstOrNull { tr ->
-                                    val l = tr.language?.lowercase(Locale.US).orEmpty()
-                                    val lbl = tr.label.lowercase(Locale.US)
-                                    prefCodes.any { code -> l.startsWith(code) || lbl.contains(preferredSubLanguage.lowercase(Locale.US)) }
-                                }
+                        val targetSub = subs.firstOrNull { tr ->
+                            val l = tr.language?.lowercase(Locale.US).orEmpty()
+                            val lbl = tr.label.lowercase(Locale.US)
+                            prefCodes.any { code -> l.startsWith(code) || lbl.contains(preferredSubLanguage.lowercase(Locale.US)) }
                         }
                         if (targetSub != null) {
                             autoSelectedTrackForCurrentMedia = true
@@ -766,88 +763,128 @@ class GlobePlayerController @Inject constructor(
         if (cur.streamUrl.isBlank()) return
         userManuallyDisabledSubs = false
         val rawText = preloadedUtf8Text ?: withContext(Dispatchers.IO) { downloadSubtitleUtf8(sub.url) }
-        val isVtt = rawText?.trimStart()?.startsWith("WEBVTT", ignoreCase = true) == true ||
+        if (rawText.isNullOrBlank()) {
+            _state.update { it.copy(subtitleStatus = "Failed to download subtitle — try another") }
+            return
+        }
+        val cues = withContext(Dispatchers.Default) { SubtitleSyncEngine.parseCues(rawText) }
+        if (cues.isEmpty()) {
+            _state.update { it.copy(subtitleStatus = "Subtitle file is empty/unsupported — try another") }
+            return
+        }
+        val isVtt = rawText.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
             sub.url.lowercase(Locale.US).endsWith(".vtt")
         activeRawSubtitleText = rawText
         activeSubtitleIsVtt = isVtt
+        activeSubtitleCues = cues
         activeSubtitleOffsetMs = 0L
         activeOnlineSubtitleIndex = cur.onlineSubtitles.indexOfFirst { it.url == sub.url }
 
-        val localUri = rawText?.let { writeLocalSubtitleFile(it, isVtt, 0L) } ?: Uri.parse(sub.url)
+        // Also cache locally for Chromecast / Globe TV Cast handoff
+        val localUri = withContext(Dispatchers.IO) { writeLocalSubtitleFile(rawText, isVtt, 0L) }
         val badgeText = sub.syncBadge?.let { " • $it" }.orEmpty()
-        runCatching { android.util.Log.i("GlobeSub", "APPLY sub='${sub.label}' localUri=$localUri isVtt=$isVtt bytes=${rawText?.length ?: 0}") }
+        runCatching { android.util.Log.i("GlobeSub", "APPLY_CUES sub='${sub.label}' cues=${cues.size} isVtt=$isVtt") }
         withContext(Dispatchers.Main) {
-            val resumeAt = currentPositionMs()
-            playStream(
-                title = cur.title,
-                streamUrl = cur.streamUrl,
-                isLive = cur.isLive,
-                headers = currentHeaders,
-                resumePositionMs = resumeAt,
-                subtitleUri = localUri,
-                subtitleLabel = sub.label,
-                preserveOnlineSubs = _state.value.onlineSubtitles,
-                subtitleStatus = "✓ ${sub.label}$badgeText",
-            )
+            // Disable embedded ExoPlayer text track so it never overlaps with our instant cue overlay
+            exoPlayer?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+            val pos = currentPositionMs()
+            val cueNow = SubtitleSyncEngine.findActiveText(cues, pos)
+            _state.update {
+                it.copy(
+                    externalSubtitleUrl = localUri?.toString() ?: sub.url,
+                    externalSubtitleLabel = sub.label,
+                    subtitleStatus = "✓ ${sub.label}$badgeText (${cues.size} lines)",
+                    subtitleOffsetMs = 0L,
+                    activeCueText = cueNow,
+                )
+            }
         }
     }
 
-    fun selectOnlineSubtitle(sub: OnlineSubtitle) {
-        val cur = _state.value
-        if (cur.streamUrl.isBlank()) return
+    suspend fun loadExternalSubtitleSmart(uri: Uri, label: String): Boolean {
+        val rawText = withContext(Dispatchers.IO) {
+            val rawStr = uri.toString()
+            when {
+                rawStr.startsWith("http://", ignoreCase = true) || rawStr.startsWith("https://", ignoreCase = true) -> {
+                    downloadSubtitleUtf8(rawStr)
+                }
+                rawStr.startsWith("content://", ignoreCase = true) -> {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?.let { SubtitleSyncEngine.decodeToUtf8(decompressIfGzip(it)) }
+                    }.getOrNull()
+                }
+                rawStr.startsWith("file://", ignoreCase = true) -> {
+                    runCatching {
+                        val path = uri.path ?: return@runCatching null
+                        File(path).takeIf { it.exists() }?.readBytes()
+                            ?.let { SubtitleSyncEngine.decodeToUtf8(decompressIfGzip(it)) }
+                    }.getOrNull()
+                }
+                else -> null
+            }
+        }
+        if (rawText.isNullOrBlank()) return false
+        val cues = withContext(Dispatchers.Default) { SubtitleSyncEngine.parseCues(rawText) }
+        if (cues.isEmpty()) return false
+        val isVtt = rawText.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
+            uri.toString().substringBefore("?").lowercase(Locale.US).endsWith(".vtt")
         userManuallyDisabledSubs = false
-        activeRawSubtitleText = null
+        activeRawSubtitleText = rawText
+        activeSubtitleIsVtt = isVtt
+        activeSubtitleCues = cues
         activeSubtitleOffsetMs = 0L
-        activeOnlineSubtitleIndex = cur.onlineSubtitles.indexOfFirst { it.url == sub.url }
-        val resumeAt = currentPositionMs()
-        playStream(
-            title = cur.title,
-            streamUrl = cur.streamUrl,
-            isLive = cur.isLive,
-            headers = currentHeaders,
-            resumePositionMs = resumeAt,
-            subtitleUri = Uri.parse(sub.url),
-            subtitleLabel = sub.label,
-            preserveOnlineSubs = cur.onlineSubtitles,
-        )
+        val localUri = withContext(Dispatchers.IO) { writeLocalSubtitleFile(rawText, isVtt, 0L) } ?: uri
+        withContext(Dispatchers.Main) {
+            exoPlayer?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+            val pos = currentPositionMs()
+            val cueNow = SubtitleSyncEngine.findActiveText(cues, pos)
+            _state.update {
+                it.copy(
+                    externalSubtitleUrl = localUri.toString(),
+                    externalSubtitleLabel = label,
+                    subtitleStatus = "✓ $label (${cues.size} lines)",
+                    subtitleOffsetMs = 0L,
+                    activeCueText = cueNow,
+                )
+            }
+        }
+        return true
     }
 
     /**
      * Shifts the currently active subtitle earlier (negative ms) or later (positive ms)
-     * by rewriting the local cached SRT/VTT file and hot-reloading at the exact playback position.
+     * instantaneously in memory — zero video reload or rebuffering.
      */
     suspend fun adjustSubtitleOffset(deltaMs: Long) {
-        val cur = _state.value
-        if (cur.streamUrl.isBlank()) return
-        var raw = activeRawSubtitleText
-        if (raw == null && !cur.externalSubtitleUrl.isNullOrBlank() && cur.externalSubtitleUrl.startsWith("http", true)) {
-            raw = withContext(Dispatchers.IO) { downloadSubtitleUtf8(cur.externalSubtitleUrl) }
-            activeRawSubtitleText = raw
-        }
-        if (raw == null) {
+        val cues = activeSubtitleCues
+        if (cues.isEmpty()) {
             _state.update { it.copy(subtitleStatus = "Sync offset works on online/external subtitles") }
             return
         }
         val newOffset = (activeSubtitleOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
         activeSubtitleOffsetMs = newOffset
-        val localUri = withContext(Dispatchers.IO) {
-            writeLocalSubtitleFile(raw, activeSubtitleIsVtt, newOffset)
-        } ?: return
         val offsetSec = String.format(Locale.US, "%+.1fs", newOffset / 1000.0)
         withContext(Dispatchers.Main) {
-            val resumeAt = currentPositionMs()
-            playStream(
-                title = cur.title,
-                streamUrl = cur.streamUrl,
-                isLive = cur.isLive,
-                headers = currentHeaders,
-                resumePositionMs = resumeAt,
-                subtitleUri = localUri,
-                subtitleLabel = cur.externalSubtitleLabel ?: "Subtitle",
-                preserveOnlineSubs = cur.onlineSubtitles,
-                subtitleStatus = "Subtitle sync: $offsetSec",
-            )
-            _state.update { it.copy(subtitleOffsetMs = newOffset) }
+            val pos = currentPositionMs()
+            val cueNow = SubtitleSyncEngine.findActiveText(cues, pos - newOffset)
+            _state.update {
+                it.copy(
+                    subtitleOffsetMs = newOffset,
+                    subtitleStatus = "Subtitle sync: $offsetSec",
+                    activeCueText = cueNow,
+                )
+            }
         }
     }
 
@@ -928,6 +965,10 @@ class GlobePlayerController @Inject constructor(
         currentCandidateIndex = safeIdx
         currentTitle = title
         currentIsLive = isLive
+        activeRawSubtitleText = null
+        activeSubtitleCues = emptyList()
+        activeSubtitleOffsetMs = 0L
+        userManuallyDisabledSubs = false
         val first = candidates[safeIdx]
         playStreamInternal(
             title = title,
@@ -955,6 +996,7 @@ class GlobePlayerController @Inject constructor(
             fallbackCandidates = emptyList()
             currentCandidateIndex = 0
             activeRawSubtitleText = null
+            activeSubtitleCues = emptyList()
             activeSubtitleOffsetMs = 0L
             userManuallyDisabledSubs = false
         }
@@ -1028,10 +1070,9 @@ class GlobePlayerController @Inject constructor(
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
-            .experimentalSetTextTrackTranscodingEnabled(false)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
-        if (subtitleUri != null) {
-            // Check actual URI path extension first (e.g. active_sub_0.vtt vs .srt), falling back to label
+        if (subtitleUri != null && activeSubtitleCues.isEmpty()) {
+            // Only attach via ExoPlayer SubtitleConfiguration if in-memory cue overlay isn't already handling it
             val uriPath = subtitleUri.path?.substringBefore("?").orEmpty()
             val mimeType = inferSubtitleMimeType(uriPath, subtitleLabel)
             val subLang = preferredLanguageCodes(preferredSubLanguage).firstOrNull() ?: "ar"
@@ -1043,11 +1084,7 @@ class GlobePlayerController @Inject constructor(
                 .build()
             mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
-        // Use render-time subtitle decoding (SingleSampleMediaSource -> TextRenderer) instead of
-        // Media3 1.5's experimental extraction-time transcoding, which can drop sideloaded cues
-        // after seek-before-prepare until a manual track re-selection forces a renderer reset.
         val mediaSource = DefaultMediaSourceFactory(dsFactory, extractorsFactory)
-            .experimentalParseSubtitlesDuringExtraction(false)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
             .createMediaSource(mediaItemBuilder.build())
 
@@ -1183,6 +1220,17 @@ class GlobePlayerController @Inject constructor(
         val group = p.currentTracks.groups.getOrNull(option.groupIndex) ?: return
         if (group.type == C.TRACK_TYPE_TEXT) {
             userManuallyDisabledSubs = false
+            activeSubtitleCues = emptyList()
+            activeRawSubtitleText = null
+            activeSubtitleOffsetMs = 0L
+            _state.update {
+                it.copy(
+                    externalSubtitleUrl = null,
+                    externalSubtitleLabel = null,
+                    activeCueText = null,
+                    subtitleOffsetMs = 0L,
+                )
+            }
         }
         val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
         p.trackSelectionParameters = p.trackSelectionParameters
@@ -1194,6 +1242,18 @@ class GlobePlayerController @Inject constructor(
 
     fun disableSubtitles() {
         userManuallyDisabledSubs = true
+        activeSubtitleCues = emptyList()
+        activeRawSubtitleText = null
+        activeSubtitleOffsetMs = 0L
+        _state.update {
+            it.copy(
+                externalSubtitleUrl = null,
+                externalSubtitleLabel = null,
+                activeCueText = null,
+                subtitleOffsetMs = 0L,
+                subtitleStatus = "Subtitles off",
+            )
+        }
         val p = exoPlayer ?: return
         p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()
@@ -1220,12 +1280,19 @@ class GlobePlayerController @Inject constructor(
             if (livePos > 0L) lastGoodPositionMs = livePos
             livePos
         }
+        val cues = activeSubtitleCues
+        val cueText = if (cues.isNotEmpty() && !userManuallyDisabledSubs) {
+            SubtitleSyncEngine.findActiveText(cues, effectivePos - activeSubtitleOffsetMs)
+        } else {
+            null
+        }
         _state.update {
             it.copy(
                 positionMs = effectivePos,
                 durationMs = p.duration.coerceAtLeast(0L),
                 isPlaying = p.isPlaying,
                 playWhenReady = p.playWhenReady,
+                activeCueText = cueText,
             )
         }
     }
@@ -1393,9 +1460,12 @@ class GlobePlayerController @Inject constructor(
     fun stop() {
         fallbackCandidates = emptyList()
         currentCandidateIndex = 0
+        activeSubtitleCues = emptyList()
+        activeRawSubtitleText = null
+        activeSubtitleOffsetMs = 0L
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
-        _state.update { it.copy(isPlaying = false, isBuffering = false, failoverStatus = null) }
+        _state.update { it.copy(isPlaying = false, isBuffering = false, failoverStatus = null, activeCueText = null) }
     }
 
     fun release() {

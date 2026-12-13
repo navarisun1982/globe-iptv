@@ -404,24 +404,25 @@ class PlayerViewModel @Inject constructor(
         val rawSubUrl = req.subtitleUrl?.takeIf { it.isNotBlank() }
         controller.applySubtitleSettings(s.autoEnableSubtitles || rawSubUrl != null, s.subtitleLanguage)
         viewModelScope.launch {
-            val resolvedSubUri = if (rawSubUrl != null && rawSubUrl.startsWith("http", ignoreCase = true)) {
-                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    controller.prepareRemoteSubtitleUri(rawSubUrl)
-                }
-            } else {
-                rawSubUrl?.let(Uri::parse)
-            }
             controller.playStream(
                 title = req.title,
                 streamUrl = req.streamUrl,
                 isLive = req.isLive,
                 headers = req.headers,
                 resumePositionMs = req.positionMs,
-                subtitleUri = resolvedSubUri,
-                subtitleLabel = if (resolvedSubUri != null) req.subtitleLabel else null,
             )
+            val loadedFromSender = if (rawSubUrl != null) {
+                kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                    controller.loadExternalSubtitleSmart(
+                        uri = Uri.parse(rawSubUrl),
+                        label = req.subtitleLabel ?: "Subtitles",
+                    )
+                } == true
+            } else {
+                false
+            }
             // If no subtitle was attached (or phone subtitle URL was unreachable), auto-search & apply on TV
-            if (resolvedSubUri == null && !req.isLive && req.title.isNotBlank()) {
+            if (!loadedFromSender && !req.isLive && req.title.isNotBlank()) {
                 val parsed = parseTitleForSubtitles(req.title)
                 fetchAndAutoApplyOnlineSubtitles(
                     title = parsed.cleanTitle,
@@ -783,19 +784,21 @@ class PlayerViewModel @Inject constructor(
 
     fun loadExternalSubtitle(uri: Uri, label: String) {
         if (unifiedCastManager.state.value.isConnected) {
+            controller.setCastSubtitleState(
+                subtitleUrl = uri.toString(),
+                subtitleLabel = label,
+                status = "✓ Cast subtitle: $label",
+            )
             syncActiveDlnaSession(overrideSubtitleUrl = uri.toString(), overrideSubtitleLabel = label)
             controller.suspendForCast()
         } else {
-            val raw = uri.toString()
-            if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
-                viewModelScope.launch {
-                    val cleanUri = kotlinx.coroutines.withTimeoutOrNull(4_000L) {
-                        controller.prepareRemoteSubtitleUri(raw)
-                    } ?: uri
-                    controller.loadExternalSubtitle(cleanUri, label)
+            viewModelScope.launch {
+                val loaded = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                    controller.loadExternalSubtitleSmart(uri, label)
+                } == true
+                if (!loaded) {
+                    controller.loadExternalSubtitle(uri, label)
                 }
-            } else {
-                controller.loadExternalSubtitle(uri, label)
             }
         }
     }

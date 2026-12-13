@@ -170,6 +170,9 @@ import coil3.compose.AsyncImage
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.globeiptv.core.database.FavoriteItemEntity
 import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.designsystem.GlobeColors
@@ -234,15 +237,16 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
+            .crossfade(false)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.10)
+                    .maxSizePercent(context, 0.22)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("globe_tv_img_cache"))
-                    .maxSizeBytes(64L * 1024L * 1024L)
+                    .maxSizeBytes(128L * 1024L * 1024L)
                     .build()
             }
             .build()
@@ -1014,6 +1018,22 @@ private fun TvHomeScreen(
         HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
         HomeTab.LIVE_TV to stringResource(R.string.tab_live),
     )
+    val serviceRows = remember(state.serviceItems) { state.serviceItems.chunked(5) }
+    val activeTabItems = if (state.selectedSubFilter != CategorySubFilter.ALL) {
+        state.subFilterItems
+    } else {
+        when (state.selectedTab) {
+            HomeTab.MOVIES -> state.discovery.movies
+            HomeTab.TV_SERIES -> state.discovery.series
+            HomeTab.ARABIC -> state.discovery.arabic
+            HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
+            HomeTab.INDIAN -> state.discovery.indian
+            HomeTab.TURKISH -> state.discovery.turkish
+            HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
+            else -> emptyList()
+        }
+    }
+    val activeTabRows = remember(activeTabItems) { activeTabItems.chunked(5) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1153,7 +1173,10 @@ private fun TvHomeScreen(
             if (state.isLoadingService) {
                 item { Text("Loading ${state.selectedService!!.displayName}...", color = GlobeColors.ElectricCyan) }
             } else {
-                items(state.serviceItems.chunked(5)) { rowItems ->
+                itemsIndexed(
+                    serviceRows,
+                    key = { idx, row -> "svc_${state.selectedService?.name}_${row.firstOrNull()?.id ?: idx}" },
+                ) { _, rowItems ->
                     TvDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
                 }
             }
@@ -1245,24 +1268,12 @@ private fun TvHomeScreen(
                         Text("Loading...", color = GlobeColors.ElectricCyan, fontSize = 16.sp)
                     }
                 } else {
-                    val tabItems = if (state.selectedSubFilter != CategorySubFilter.ALL) {
-                        state.subFilterItems
-                    } else {
-                        when (state.selectedTab) {
-                            HomeTab.MOVIES -> state.discovery.movies
-                            HomeTab.TV_SERIES -> state.discovery.series
-                            HomeTab.ARABIC -> state.discovery.arabic
-                            HomeTab.KOREAN_DRAMA -> state.discovery.koreanDrama
-                            HomeTab.INDIAN -> state.discovery.indian
-                            HomeTab.TURKISH -> state.discovery.turkish
-                            HomeTab.KIDS_ANIMATION -> state.discovery.kidsAnimation
-                            else -> emptyList()
-                        }
-                    }
-                    val rows = tabItems.chunked(5)
-                    itemsIndexed(rows) { rowIndex, rowItems ->
-                        if (rowIndex >= rows.lastIndex - 2) {
-                            LaunchedEffect(state.selectedTab, state.selectedSubFilter, rows.size) {
+                    itemsIndexed(
+                        activeTabRows,
+                        key = { idx, row -> "tab_${state.selectedTab.name}_${state.selectedSubFilter.name}_${row.firstOrNull()?.id ?: idx}" },
+                    ) { rowIndex, rowItems ->
+                        if (rowIndex >= activeTabRows.lastIndex - 2) {
+                            LaunchedEffect(state.selectedTab, state.selectedSubFilter, activeTabRows.size) {
                                 viewModel.loadMoreForTab(state.selectedTab)
                             }
                         }
@@ -1313,12 +1324,41 @@ private fun TvHomeScreen(
     }
 }
 
+@Composable
+private fun rememberTvImageRequest(
+    url: String?,
+    widthPx: Int = 240,
+    heightPx: Int = 360,
+): ImageRequest? {
+    val context = LocalContext.current
+    return remember(url, widthPx, heightPx) {
+        if (url.isNullOrBlank()) {
+            null
+        } else {
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(widthPx, heightPx)
+                .precision(Precision.INEXACT)
+                .crossfade(false)
+                .build()
+        }
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvPopularServicesRow(
     selectedService: StreamingService?,
     onSelectService: (StreamingService?) -> Unit,
 ) {
+    val serviceCardShape = remember { RoundedCornerShape(12.dp) }
+    val serviceCardBorder = CardDefaults.border(
+        focusedBorder = Border(
+            border = BorderStroke(3.dp, GlobeColors.ElectricCyan),
+            shape = serviceCardShape,
+        ),
+    )
+    val serviceCardScale = CardDefaults.scale(focusedScale = 1.0f)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Popular Services", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1326,13 +1366,8 @@ private fun TvPopularServicesRow(
                 val isSelected = selectedService == service
                 Card(
                     onClick = { onSelectService(service) },
-                    border = CardDefaults.border(
-                        focusedBorder = Border(
-                            border = BorderStroke(GlobeMetrics.FocusBorderWidth, GlobeColors.ElectricCyan),
-                            shape = RoundedCornerShape(12.dp),
-                        ),
-                    ),
-                    scale = CardDefaults.scale(focusedScale = GlobeMetrics.TvFocusScale),
+                    border = serviceCardBorder,
+                    scale = serviceCardScale,
                     modifier = Modifier.width(148.dp).height(58.dp),
                 ) {
                     Box(
@@ -1365,7 +1400,7 @@ private fun TvFeaturedHeroBanner(
             .background(GlobeColors.SurfaceContainer),
     ) {
         AsyncImage(
-            model = item.backdropUrl ?: item.posterUrl,
+            model = rememberTvImageRequest(item.backdropUrl ?: item.posterUrl, widthPx = 960, heightPx = 540),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -1465,21 +1500,23 @@ private fun TvDiscoveryPosterCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val cardShape = remember { RoundedCornerShape(GlobeMetrics.CardCornerRadius) }
+    val posterModel = rememberTvImageRequest(item.posterUrl, widthPx = 240, heightPx = 360)
     Card(
         onClick = onClick,
         border = CardDefaults.border(
             focusedBorder = Border(
-                border = BorderStroke(GlobeMetrics.FocusBorderWidth, GlobeColors.ElectricCyan),
-                shape = RoundedCornerShape(GlobeMetrics.CardCornerRadius),
+                border = BorderStroke(3.dp, GlobeColors.ElectricCyan),
+                shape = cardShape,
             ),
         ),
-        scale = CardDefaults.scale(focusedScale = GlobeMetrics.TvFocusScale),
+        scale = CardDefaults.scale(focusedScale = 1.0f),
         modifier = modifier,
     ) {
         Column(Modifier.background(GlobeColors.SurfaceContainer)) {
             Box {
                 AsyncImage(
-                    model = item.posterUrl,
+                    model = posterModel,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -1526,24 +1563,28 @@ private fun TvMediaRow(
     itemsList: List<MediaEntryEntity>,
     onClick: (MediaEntryEntity) -> Unit,
 ) {
+    val cardShape = remember { RoundedCornerShape(GlobeMetrics.CardCornerRadius) }
+    val cardBorder = CardDefaults.border(
+        focusedBorder = Border(
+            border = BorderStroke(3.dp, GlobeColors.ElectricCyan),
+            shape = cardShape,
+        ),
+    )
+    val cardScale = CardDefaults.scale(focusedScale = 1.0f)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             items(itemsList, key = { it.id }) { entry ->
+                val logoModel = rememberTvImageRequest(entry.logoUrl, widthPx = 240, heightPx = 360)
                 Card(
                     onClick = { onClick(entry) },
-                    border = CardDefaults.border(
-                        focusedBorder = Border(
-                            border = BorderStroke(GlobeMetrics.FocusBorderWidth, GlobeColors.ElectricCyan),
-                            shape = RoundedCornerShape(GlobeMetrics.CardCornerRadius),
-                        ),
-                    ),
-                    scale = CardDefaults.scale(focusedScale = GlobeMetrics.TvFocusScale),
+                    border = cardBorder,
+                    scale = cardScale,
                     modifier = Modifier.width(150.dp),
                 ) {
                     Column(Modifier.background(GlobeColors.SurfaceContainer)) {
                         AsyncImage(
-                            model = entry.logoUrl,
+                            model = logoModel,
                             contentDescription = entry.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1774,7 +1815,7 @@ private fun TvDiscoverScreen(
                     ) {
                         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             AsyncImage(
-                                model = item.posterUrl,
+                                model = rememberTvImageRequest(item.posterUrl, widthPx = 240, heightPx = 360),
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -2919,21 +2960,25 @@ private fun TvPlayerScreen(
     }
 
     LaunchedEffect(Unit) {
+        var tick = 0
         while (true) {
             if (viewModel.isCurrentPlaybackOwner()) {
                 viewModel.refreshPosition()
-                val cur = viewModel.playbackState.value
-                castReceiver?.updatePlaybackStatus(
-                    isActive = true,
-                    isPlaying = cur.isPlaying || cur.playWhenReady,
-                    isLive = cur.isLive,
-                    title = cur.title,
-                    positionMs = cur.positionMs,
-                    durationMs = cur.durationMs,
-                    playbackSpeed = cur.playbackSpeed,
-                )
+                if (tick % 3 == 0) {
+                    val cur = viewModel.playbackState.value
+                    castReceiver?.updatePlaybackStatus(
+                        isActive = true,
+                        isPlaying = cur.isPlaying || cur.playWhenReady,
+                        isLive = cur.isLive,
+                        title = cur.title,
+                        positionMs = cur.positionMs,
+                        durationMs = cur.durationMs,
+                        playbackSpeed = cur.playbackSpeed,
+                    )
+                }
+                tick++
             }
-            delay(500L)
+            delay(150L)
         }
     }
 
@@ -3146,6 +3191,45 @@ private fun TvPlayerScreen(
             update = { _ -> },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // Instant zero-rebuffer subtitle overlay (renders online/external SRT & VTT cues reliably on Android TV)
+        val activeTvCue = state.activeCueText
+        if (!activeTvCue.isNullOrBlank()) {
+            val tvSubSp = when (appSettings.subtitleSize) {
+                SubtitleSizeOption.SMALL -> 20.sp
+                SubtitleSizeOption.MEDIUM -> 26.sp
+                SubtitleSizeOption.LARGE -> 32.sp
+                SubtitleSizeOption.EXTRA_LARGE -> 38.sp
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 48.dp,
+                        end = 48.dp,
+                        bottom = if (showControls) 136.dp else 36.dp,
+                    )
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xC4000000))
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = activeTvCue,
+                    color = Color(subColorArgb),
+                    fontSize = tvSubSp,
+                    lineHeight = tvSubSp * 1.28f,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = androidx.compose.ui.text.TextStyle(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black,
+                            offset = androidx.compose.ui.geometry.Offset(2f, 2f),
+                            blurRadius = 5f,
+                        ),
+                    ),
+                )
+            }
+        }
 
         // Quick-Seek HUD toast when seeking via D-Pad Left/Right while controls are hidden
         AnimatedVisibility(

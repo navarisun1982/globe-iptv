@@ -5,6 +5,12 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlin.math.abs
 
+data class SubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+)
+
 data class SubtitleCueTiming(
     val cueCount: Int,
     val firstCueStartMs: Long,
@@ -31,6 +37,146 @@ object SubtitleSyncEngine {
     private val VTT_SHORT_TIMESTAMP_LINE = Regex(
         """(?<!\d:)(\d{2}):(\d{2})\.(\d{1,3})\s*-->\s*(\d{2}):(\d{2})\.(\d{1,3})""",
     )
+
+    private val ASS_TAG_REGEX = Regex("""\{\\[^}]*\}""")
+    private val HTML_TAG_REGEX = Regex("""</?(?:i|b|u|s|font|c|v|ruby|rt|span|div)[^>]*>""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Parses any SRT or WebVTT text into a sorted list of clean [SubtitleCue]s for instant,
+     * zero-rebuffer rendering across HLS, DASH, MP4, and MKV streams.
+     */
+    fun parseCues(rawText: String): List<SubtitleCue> {
+        if (rawText.isBlank()) return emptyList()
+        val normalized = rawText
+            .trimStart('\uFEFF')
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+        val lines = normalized.split('\n')
+        val cues = ArrayList<SubtitleCue>(512)
+        var i = 0
+        val n = lines.size
+        while (i < n) {
+            val line = lines[i].trim()
+            if (line.isEmpty() || line.startsWith("WEBVTT", ignoreCase = true) ||
+                line.startsWith("NOTE", ignoreCase = true) ||
+                line.startsWith("STYLE", ignoreCase = true) ||
+                line.startsWith("REGION", ignoreCase = true)
+            ) {
+                i++
+                continue
+            }
+            val fullMatch = SRT_TIMESTAMP_LINE.find(line)
+            val shortMatch = if (fullMatch == null) VTT_SHORT_TIMESTAMP_LINE.find(line) else null
+            if (fullMatch != null || shortMatch != null) {
+                val startMs: Long
+                val endMs: Long
+                if (fullMatch != null) {
+                    startMs = toMs(
+                        fullMatch.groupValues[1],
+                        fullMatch.groupValues[2],
+                        fullMatch.groupValues[3],
+                        fullMatch.groupValues[4],
+                    )
+                    endMs = toMs(
+                        fullMatch.groupValues[5],
+                        fullMatch.groupValues[6],
+                        fullMatch.groupValues[7],
+                        fullMatch.groupValues[8],
+                    )
+                } else {
+                    val m = shortMatch!!
+                    startMs = toMs("0", m.groupValues[1], m.groupValues[2], m.groupValues[3])
+                    endMs = toMs("0", m.groupValues[4], m.groupValues[5], m.groupValues[6])
+                }
+                i++
+                val textBuilder = StringBuilder()
+                while (i < n) {
+                    val textLine = lines[i]
+                    if (textLine.isBlank()) {
+                        i++
+                        break
+                    }
+                    // Guard against missing blank line between cues
+                    if (SRT_TIMESTAMP_LINE.containsMatchIn(textLine) || VTT_SHORT_TIMESTAMP_LINE.containsMatchIn(textLine)) {
+                        break
+                    }
+                    val cleanedLine = cleanCueLine(textLine)
+                    if (cleanedLine.isNotEmpty()) {
+                        if (textBuilder.isNotEmpty()) textBuilder.append('\n')
+                        textBuilder.append(cleanedLine)
+                    }
+                    i++
+                }
+                val finalText = textBuilder.toString().trim()
+                if (finalText.isNotEmpty() && endMs > startMs) {
+                    cues.add(SubtitleCue(startMs = startMs, endMs = endMs, text = finalText))
+                }
+            } else {
+                i++
+            }
+        }
+        if (cues.size > 1) {
+            cues.sortBy { it.startMs }
+        }
+        return cues
+    }
+
+    private fun cleanCueLine(raw: String): String {
+        return raw
+            .replace(ASS_TAG_REGEX, "")
+            .replace(HTML_TAG_REGEX, "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .trim()
+    }
+
+    /**
+     * Binary-searches a sorted cue list to return all subtitle lines active at [positionMs],
+     * or null when no cue is active. Handles overlapping cues cleanly.
+     */
+    fun findActiveText(cues: List<SubtitleCue>, positionMs: Long): String? {
+        if (cues.isEmpty() || positionMs < 0L) return null
+        // Find rightmost cue whose startMs <= positionMs
+        var lo = 0
+        var hi = cues.lastIndex
+        var idx = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (cues[mid].startMs <= positionMs) {
+                idx = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        if (idx < 0) return null
+        // Scan backwards slightly to catch any overlapping cues that started earlier and haven't ended yet
+        var firstActive = idx
+        var probe = idx - 1
+        while (probe >= 0 && (idx - probe) <= 6) {
+            if (positionMs < cues[probe].endMs) {
+                firstActive = probe
+            }
+            probe--
+        }
+        var active: StringBuilder? = null
+        for (k in firstActive..idx) {
+            val c = cues[k]
+            if (positionMs in c.startMs until c.endMs) {
+                if (active == null) {
+                    active = StringBuilder(c.text)
+                } else {
+                    active.append('\n').append(c.text)
+                }
+            }
+        }
+        return active?.toString()
+    }
 
     /**
      * Decodes raw subtitle bytes cleanly to UTF-8, automatically handling UTF-8 BOM
