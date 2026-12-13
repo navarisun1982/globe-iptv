@@ -96,6 +96,7 @@ class UnifiedCastSessionManager @Inject constructor(
                                 durationMs = gc.durationMs,
                                 volume = gc.volume,
                                 isMuted = gc.isMuted,
+                                statusMessage = gc.errorMessage ?: cur.statusMessage,
                             )
                         }
                     }

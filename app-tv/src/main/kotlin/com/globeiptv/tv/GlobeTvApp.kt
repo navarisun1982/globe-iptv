@@ -184,6 +184,7 @@ import com.globeiptv.core.model.DiscoverSortOption
 import com.globeiptv.core.model.DiscoverTypeFilter
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.StreamingService
+import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.pairing.CastPlayRequest
 import com.globeiptv.core.pairing.GlobeCastReceiver
@@ -2675,6 +2676,178 @@ private fun TvTrailerScreen(
     }
 }
 
+private enum class TvPlayerPopup {
+    NONE,
+    SOURCES,
+    QUALITY,
+    ASPECT,
+    SPEED,
+    AUDIO,
+    SUBTITLES,
+    SUB_SIZE,
+    SUB_COLOR,
+}
+
+private data class TvMenuOption(
+    val id: String,
+    val label: String,
+    val subtitle: String? = null,
+    val isSelected: Boolean = false,
+)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun tvFocusBtnColors(
+    isSelected: Boolean = false,
+    containerColor: Color = Color(0xCC1E2430),
+) = ButtonDefaults.colors(
+    containerColor = if (isSelected) GlobeColors.PrimaryContainer else containerColor,
+    contentColor = if (isSelected) GlobeColors.ElectricCyan else Color.White,
+    focusedContainerColor = GlobeColors.ElectricCyan,
+    focusedContentColor = GlobeColors.OnPrimary,
+)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun tvFocusBtnBorder() = ButtonDefaults.border(
+    border = Border(
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        shape = RoundedCornerShape(24.dp),
+    ),
+    focusedBorder = Border(
+        border = BorderStroke(2.5.dp, Color.White),
+        shape = RoundedCornerShape(24.dp),
+    ),
+)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun tvFocusBtnScale() = ButtonDefaults.scale(focusedScale = 1.07f)
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvSelectionPopupOverlay(
+    title: String,
+    options: List<TvMenuOption>,
+    onSelect: (TvMenuOption) -> Unit,
+    onDismiss: () -> Unit,
+    width: Dp = 480.dp,
+) {
+    val selectedIdx = options.indexOfFirst { it.isSelected }.let { if (it >= 0) it else 0 }
+    val itemFocusRequesters = remember(options.size) { List(options.size) { FocusRequester() } }
+    val closeFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(title, options.size) {
+        delay(50L)
+        if (options.isNotEmpty()) {
+            runCatching { itemFocusRequesters[selectedIdx.coerceIn(0, options.lastIndex)].requestFocus() }
+        } else {
+            runCatching { closeFocusRequester.requestFocus() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.82f))
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Back) {
+                    onDismiss()
+                    true
+                } else {
+                    false
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(width)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xF5131924))
+                .border(1.5.dp, GlobeColors.ElectricCyan.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Button(
+                    onClick = onDismiss,
+                    colors = tvFocusBtnColors(),
+                    border = tvFocusBtnBorder(),
+                    scale = tvFocusBtnScale(),
+                    modifier = Modifier.focusRequester(closeFocusRequester),
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.height((options.size.coerceIn(1, 7) * 56).dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(options) { idx, opt ->
+                    Button(
+                        onClick = { onSelect(opt) },
+                        colors = tvFocusBtnColors(isSelected = opt.isSelected, containerColor = GlobeColors.SurfaceContainerHigh),
+                        border = ButtonDefaults.border(
+                            border = Border(
+                                border = BorderStroke(
+                                    width = if (opt.isSelected) 1.5.dp else 1.dp,
+                                    color = if (opt.isSelected) GlobeColors.ElectricCyan else Color.White.copy(alpha = 0.14f),
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                            focusedBorder = Border(
+                                border = BorderStroke(2.5.dp, Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                        ),
+                        scale = ButtonDefaults.scale(focusedScale = 1.03f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(itemFocusRequesters[idx]),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = opt.label,
+                                    fontWeight = if (opt.isSelected) FontWeight.Black else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                opt.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                                    Text(
+                                        text = sub,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (opt.isSelected) {
+                                Text("✓", fontWeight = FontWeight.Black, fontSize = 18.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class, UnstableApi::class)
 @Composable
 private fun TvPlayerScreen(
@@ -2814,8 +2987,7 @@ private fun TvPlayerScreen(
     val isEffectivelyPlaying = state.isPlaying || state.playWhenReady
     val seekStepSec = appSettings.seekStepSeconds.coerceIn(5, 60)
     val seekStepMs = seekStepSec * 1000L
-    var showSourcesOverlay by remember { mutableStateOf(false) }
-    var showQualityOverlay by remember { mutableStateOf(false) }
+    var activePopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
     var showControls by remember { mutableStateOf(true) }
     var interactionSeq by remember { mutableStateOf(0) }
     var seekHudText by remember { mutableStateOf<String?>(null) }
@@ -2850,10 +3022,10 @@ private fun TvPlayerScreen(
         seekHudSeq++
     }
 
-    // Auto-hide player HUD after 5 seconds of inactivity while playing
-    LaunchedEffect(showControls, interactionSeq, isEffectivelyPlaying, showSourcesOverlay, showQualityOverlay) {
-        if (showControls && isEffectivelyPlaying && !showSourcesOverlay && !showQualityOverlay) {
-            delay(5000L)
+    // Auto-hide player HUD after 6 seconds of inactivity while playing (paused while any menu popup is open)
+    LaunchedEffect(showControls, interactionSeq, isEffectivelyPlaying, activePopup) {
+        if (showControls && isEffectivelyPlaying && activePopup == TvPlayerPopup.NONE) {
+            delay(6000L)
             showControls = false
         }
     }
@@ -2867,8 +3039,8 @@ private fun TvPlayerScreen(
     }
 
     // Keep TV D-Pad focus anchored cleanly on Play/Pause when controls show, or on root Box when hidden
-    LaunchedEffect(showControls, showSourcesOverlay, showQualityOverlay) {
-        if (!showSourcesOverlay && !showQualityOverlay) {
+    LaunchedEffect(showControls, activePopup) {
+        if (activePopup == TvPlayerPopup.NONE) {
             delay(60L)
             if (showControls) {
                 runCatching { playPauseFocusRequester.requestFocus() }
@@ -2878,11 +3050,10 @@ private fun TvPlayerScreen(
         }
     }
 
-    BackHandler(enabled = showSourcesOverlay || showQualityOverlay || (showControls && isEffectivelyPlaying)) {
+    BackHandler(enabled = activePopup != TvPlayerPopup.NONE || (showControls && isEffectivelyPlaying)) {
         when {
-            showSourcesOverlay || showQualityOverlay -> {
-                showSourcesOverlay = false
-                showQualityOverlay = false
+            activePopup != TvPlayerPopup.NONE -> {
+                activePopup = TvPlayerPopup.NONE
                 bumpControlsTimer()
             }
             showControls && isEffectivelyPlaying -> {
@@ -2891,23 +3062,20 @@ private fun TvPlayerScreen(
         }
     }
 
-    val tvPlayerBtnColors = ButtonDefaults.colors(
-        containerColor = Color(0xCC1E2430),
-        contentColor = Color.White,
-        focusedContainerColor = GlobeColors.ElectricCyan,
-        focusedContentColor = GlobeColors.OnPrimary,
-    )
+    val tvPlayerBtnColors = tvFocusBtnColors()
+    val tvPlayerBtnBorder = tvFocusBtnBorder()
+    val tvPlayerBtnScale = tvFocusBtnScale()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(playerRootFocusRequester)
-            .focusable()
+            .focusable(enabled = !showControls && activePopup == TvPlayerPopup.NONE)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val k = keyEvent.key
-                if (showSourcesOverlay || showQualityOverlay) {
+                if (activePopup != TvPlayerPopup.NONE) {
                     return@onPreviewKeyEvent false
                 }
                 bumpControlsTimer()
@@ -3044,7 +3212,12 @@ private fun TvPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(onClick = onBack, colors = tvPlayerBtnColors) { Text("Back", fontWeight = FontWeight.Bold) }
+                    Button(
+                        onClick = onBack,
+                        colors = tvPlayerBtnColors,
+                        border = tvPlayerBtnBorder,
+                        scale = tvPlayerBtnScale,
+                    ) { Text("Back", fontWeight = FontWeight.Bold) }
                     Text(
                         text = state.title,
                         color = Color.White,
@@ -3068,14 +3241,15 @@ private fun TvPlayerScreen(
                             Button(
                                 onClick = {
                                     bumpControlsTimer()
-                                    showSourcesOverlay = true
-                                    showQualityOverlay = false
+                                    activePopup = TvPlayerPopup.SOURCES
                                 },
                                 colors = tvPlayerBtnColors,
+                                border = tvPlayerBtnBorder,
+                                scale = tvPlayerBtnScale,
                             ) {
                                 Icon(Icons.Rounded.Layers, contentDescription = "Sources", modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("${state.activeSourceIndex + 1}/${state.availableSources.size}", fontWeight = FontWeight.Bold)
+                                Text("${state.activeSourceIndex + 1}/${state.availableSources.size} ▾", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -3085,14 +3259,15 @@ private fun TvPlayerScreen(
                             Button(
                                 onClick = {
                                     bumpControlsTimer()
-                                    showQualityOverlay = true
-                                    showSourcesOverlay = false
+                                    activePopup = TvPlayerPopup.QUALITY
                                 },
                                 colors = tvPlayerBtnColors,
+                                border = tvPlayerBtnBorder,
+                                scale = tvPlayerBtnScale,
                             ) {
                                 Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(activeQ)
+                                Text("$activeQ ▾")
                             }
                         }
                     }
@@ -3100,13 +3275,11 @@ private fun TvPlayerScreen(
                         Button(
                             onClick = {
                                 bumpControlsTimer()
-                                aspectMode = when (aspectMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                }
+                                activePopup = TvPlayerPopup.ASPECT
                             },
                             colors = tvPlayerBtnColors,
+                            border = tvPlayerBtnBorder,
+                            scale = tvPlayerBtnScale,
                         ) {
                             val label = when (aspectMode) {
                                 AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
@@ -3115,22 +3288,22 @@ private fun TvPlayerScreen(
                             }
                             Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect", modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(label)
+                            Text("$label ▾")
                         }
                     }
                     item {
                         Button(
                             onClick = {
                                 bumpControlsTimer()
-                                val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-                                val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
-                                viewModel.setPlaybackSpeed(next)
+                                activePopup = TvPlayerPopup.SPEED
                             },
                             colors = tvPlayerBtnColors,
+                            border = tvPlayerBtnBorder,
+                            scale = tvPlayerBtnScale,
                         ) {
                             Icon(Icons.Rounded.Speed, contentDescription = "Speed", modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("${state.playbackSpeed}x")
+                            Text("${state.playbackSpeed}x ▾")
                         }
                     }
                     if (state.audioTracks.size > 1) {
@@ -3138,15 +3311,16 @@ private fun TvPlayerScreen(
                             Button(
                                 onClick = {
                                     bumpControlsTimer()
-                                    val next = state.audioTracks.firstOrNull { !it.isSelected }
-                                    if (next != null) viewModel.selectTrack(next)
+                                    activePopup = TvPlayerPopup.AUDIO
                                 },
                                 colors = tvPlayerBtnColors,
+                                border = tvPlayerBtnBorder,
+                                scale = tvPlayerBtnScale,
                             ) {
                                 val active = state.audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
                                 Icon(Icons.Rounded.Audiotrack, contentDescription = "Audio", modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(active.take(12))
+                                Text("${active.take(12)} ▾")
                             }
                         }
                     }
@@ -3154,21 +3328,11 @@ private fun TvPlayerScreen(
                         Button(
                             onClick = {
                                 bumpControlsTimer()
-                                val online = state.onlineSubtitles
-                                if (online.isNotEmpty()) {
-                                    val curIdx = online.indexOfFirst { it.label == state.externalSubtitleLabel }
-                                    val nextIdx = curIdx + 1
-                                    if (nextIdx < online.size) {
-                                        viewModel.selectOnlineSubtitle(online[nextIdx])
-                                    } else {
-                                        viewModel.disableSubtitles()
-                                    }
-                                } else {
-                                    val next = state.subtitleTracks.firstOrNull { !it.isSelected }
-                                    if (next != null) viewModel.selectTrack(next) else viewModel.disableSubtitles()
-                                }
+                                activePopup = TvPlayerPopup.SUBTITLES
                             },
                             colors = tvPlayerBtnColors,
+                            border = tvPlayerBtnBorder,
+                            scale = tvPlayerBtnScale,
                         ) {
                             val activeLabel = state.externalSubtitleLabel
                                 ?: state.subtitleTracks.firstOrNull { it.isSelected }?.label
@@ -3176,10 +3340,10 @@ private fun TvPlayerScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 when {
-                                    activeLabel != null -> activeLabel.take(14)
-                                    state.onlineSubtitles.isNotEmpty() -> "${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
-                                    state.subtitleTracks.isEmpty() -> "None"
-                                    else -> "Off"
+                                    activeLabel != null -> "${activeLabel.take(14)} ▾"
+                                    state.onlineSubtitles.isNotEmpty() -> "${appSettings.subtitleLanguage} (${state.onlineSubtitles.size}) ▾"
+                                    state.subtitleTracks.isEmpty() -> "Subtitles ▾"
+                                    else -> "Off ▾"
                                 },
                             )
                         }
@@ -3188,22 +3352,26 @@ private fun TvPlayerScreen(
                         Button(
                             onClick = {
                                 bumpControlsTimer()
-                                viewModel.cycleSubtitleSize()
+                                activePopup = TvPlayerPopup.SUB_SIZE
                             },
                             colors = tvPlayerBtnColors,
+                            border = tvPlayerBtnBorder,
+                            scale = tvPlayerBtnScale,
                         ) {
-                            Text("Size: ${appSettings.subtitleSize.label}")
+                            Text("Size: ${appSettings.subtitleSize.label} ▾")
                         }
                     }
                     item {
                         Button(
                             onClick = {
                                 bumpControlsTimer()
-                                viewModel.cycleSubtitleColor()
+                                activePopup = TvPlayerPopup.SUB_COLOR
                             },
                             colors = tvPlayerBtnColors,
+                            border = tvPlayerBtnBorder,
+                            scale = tvPlayerBtnScale,
                         ) {
-                            Text("Color: ${appSettings.subtitleColor.label}")
+                            Text("Color: ${appSettings.subtitleColor.label} ▾")
                         }
                     }
                     if (state.externalSubtitleLabel != null) {
@@ -3214,6 +3382,8 @@ private fun TvPlayerScreen(
                                     viewModel.adjustSubtitleOffset(-500L)
                                 },
                                 colors = tvPlayerBtnColors,
+                                border = tvPlayerBtnBorder,
+                                scale = tvPlayerBtnScale,
                             ) {
                                 Text("Sync -0.5s")
                             }
@@ -3225,6 +3395,8 @@ private fun TvPlayerScreen(
                                     viewModel.adjustSubtitleOffset(+500L)
                                 },
                                 colors = tvPlayerBtnColors,
+                                border = tvPlayerBtnBorder,
+                                scale = tvPlayerBtnScale,
                             ) {
                                 val off = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
                                 Text("Sync +0.5s ($off)")
@@ -3307,104 +3479,218 @@ private fun TvPlayerScreen(
             }
         }
 
-        // In-Player Sources Switcher Overlay (TV D-Pad friendly)
-        if (showSourcesOverlay) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.78f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(560.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(GlobeColors.SurfaceContainer)
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Switch Source (${state.availableSources.size})", color = GlobeColors.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Button(onClick = { showSourcesOverlay = false }) { Text("Close") }
+        // Unified TV D-Pad Selection Popup Menus (auto-focuses current selection, Back restores focus)
+        when (activePopup) {
+            TvPlayerPopup.SOURCES -> {
+                val opts = state.availableSources.mapIndexed { idx, c ->
+                    TvMenuOption(
+                        id = idx.toString(),
+                        label = "${c.qualityLabel} • ${c.sourceName}",
+                        isSelected = idx == state.activeSourceIndex,
+                    )
+                }
+                TvSelectionPopupOverlay(
+                    title = "Switch Source (${opts.size})",
+                    options = opts,
+                    width = 560.dp,
+                    onSelect = { opt ->
+                        opt.id.toIntOrNull()?.let(viewModel::switchSource)
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.QUALITY -> {
+                val opts = state.videoQualities.mapIndexed { idx, q ->
+                    TvMenuOption(id = idx.toString(), label = q.label, isSelected = q.isSelected)
+                }
+                TvSelectionPopupOverlay(
+                    title = "Video Quality",
+                    options = opts,
+                    width = 420.dp,
+                    onSelect = { opt ->
+                        opt.id.toIntOrNull()?.let { state.videoQualities.getOrNull(it) }?.let {
+                            viewModel.selectVideoQuality(it.maxHeight)
+                        }
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.ASPECT -> {
+                val opts = listOf(
+                    TvMenuOption("fit", "Fit (Original)", isSelected = aspectMode == AspectRatioFrameLayout.RESIZE_MODE_FIT),
+                    TvMenuOption("fill", "Fill (Stretch)", isSelected = aspectMode == AspectRatioFrameLayout.RESIZE_MODE_FILL),
+                    TvMenuOption("zoom", "Zoom (Crop)", isSelected = aspectMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+                )
+                TvSelectionPopupOverlay(
+                    title = "Aspect Ratio",
+                    options = opts,
+                    width = 400.dp,
+                    onSelect = { opt ->
+                        aspectMode = when (opt.id) {
+                            "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.SPEED -> {
+                val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                val opts = speeds.map { sp ->
+                    TvMenuOption(
+                        id = sp.toString(),
+                        label = if (sp == 1.0f) "1.0x (Normal)" else "${sp}x",
+                        isSelected = kotlin.math.abs(state.playbackSpeed - sp) < 0.01f,
+                    )
+                }
+                TvSelectionPopupOverlay(
+                    title = "Playback Speed",
+                    options = opts,
+                    width = 380.dp,
+                    onSelect = { opt ->
+                        opt.id.toFloatOrNull()?.let(viewModel::setPlaybackSpeed)
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.AUDIO -> {
+                val opts = state.audioTracks.mapIndexed { idx, t ->
+                    TvMenuOption(id = idx.toString(), label = t.label, isSelected = t.isSelected)
+                }
+                TvSelectionPopupOverlay(
+                    title = "Audio Track",
+                    options = opts,
+                    width = 460.dp,
+                    onSelect = { opt ->
+                        opt.id.toIntOrNull()?.let { state.audioTracks.getOrNull(it) }?.let(viewModel::selectTrack)
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.SUBTITLES -> {
+                val hasActiveSub = state.externalSubtitleLabel != null || state.subtitleTracks.any { it.isSelected }
+                val opts = buildList {
+                    add(TvMenuOption("off", "Off (Disable Subtitles)", isSelected = !hasActiveSub))
+                    state.subtitleTracks.forEachIndexed { idx, t ->
+                        add(
+                            TvMenuOption(
+                                id = "emb:$idx",
+                                label = t.label,
+                                subtitle = "Embedded",
+                                isSelected = state.externalSubtitleLabel == null && t.isSelected,
+                            ),
+                        )
                     }
-                    LazyColumn(
-                        modifier = Modifier.height(320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(state.availableSources) { idx, candidate ->
-                            val isActive = idx == state.activeSourceIndex
-                            Button(
-                                onClick = {
-                                    viewModel.switchSource(idx)
-                                    showSourcesOverlay = false
-                                },
-                                colors = ButtonDefaults.colors(
-                                    containerColor = if (isActive) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh,
-                                    contentColor = if (isActive) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
-                                    focusedContainerColor = GlobeColors.ElectricCyan,
-                                    focusedContentColor = GlobeColors.OnPrimary,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = "${if (isActive) "● " else ""}${candidate.qualityLabel} • ${candidate.sourceName}",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                    state.onlineSubtitles.forEachIndexed { idx, sub ->
+                        add(
+                            TvMenuOption(
+                                id = "onl:$idx",
+                                label = sub.label,
+                                subtitle = sub.syncBadge ?: sub.lang,
+                                isSelected = state.externalSubtitleLabel == sub.label,
+                            ),
+                        )
+                    }
+                    if (!state.isLive) {
+                        add(
+                            TvMenuOption(
+                                id = "refresh",
+                                label = "↻ Auto-Search ${appSettings.subtitleLanguage} Subtitles",
+                                subtitle = state.subtitleStatus,
+                                isSelected = false,
+                            ),
+                        )
+                    }
+                }
+                TvSelectionPopupOverlay(
+                    title = "Subtitles",
+                    options = opts,
+                    width = 560.dp,
+                    onSelect = { opt ->
+                        when {
+                            opt.id == "off" -> viewModel.disableSubtitles()
+                            opt.id == "refresh" -> viewModel.refreshAutoSubtitles()
+                            opt.id.startsWith("emb:") -> {
+                                opt.id.removePrefix("emb:").toIntOrNull()?.let { state.subtitleTracks.getOrNull(it) }?.let(viewModel::selectTrack)
+                            }
+                            opt.id.startsWith("onl:") -> {
+                                opt.id.removePrefix("onl:").toIntOrNull()?.let { state.onlineSubtitles.getOrNull(it) }?.let(viewModel::selectOnlineSubtitle)
                             }
                         }
-                    }
-                }
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
             }
-        }
-
-        // In-Player Video Quality Overlay (TV D-Pad friendly)
-        if (showQualityOverlay) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.78f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(420.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(GlobeColors.SurfaceContainer)
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Video Quality", color = GlobeColors.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Button(onClick = { showQualityOverlay = false }) { Text("Close") }
-                    }
-                    state.videoQualities.forEach { q ->
-                        Button(
-                            onClick = {
-                                viewModel.selectVideoQuality(q.maxHeight)
-                                showQualityOverlay = false
-                            },
-                            colors = ButtonDefaults.colors(
-                                containerColor = if (q.isSelected) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh,
-                                contentColor = if (q.isSelected) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
-                                focusedContainerColor = GlobeColors.ElectricCyan,
-                                focusedContentColor = GlobeColors.OnPrimary,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (q.isSelected) "✓ ${q.label}" else q.label, fontWeight = FontWeight.Bold)
-                        }
-                    }
+            TvPlayerPopup.SUB_SIZE -> {
+                val opts = SubtitleSizeOption.entries.map { sz ->
+                    TvMenuOption(id = sz.name, label = sz.label, isSelected = appSettings.subtitleSize == sz)
                 }
+                TvSelectionPopupOverlay(
+                    title = "Subtitle Size",
+                    options = opts,
+                    width = 380.dp,
+                    onSelect = { opt ->
+                        runCatching { SubtitleSizeOption.valueOf(opt.id) }.getOrNull()?.let(viewModel::setSubtitleSize)
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
             }
+            TvPlayerPopup.SUB_COLOR -> {
+                val opts = SubtitleColorOption.entries.map { col ->
+                    TvMenuOption(id = col.name, label = col.label, isSelected = appSettings.subtitleColor == col)
+                }
+                TvSelectionPopupOverlay(
+                    title = "Subtitle Color",
+                    options = opts,
+                    width = 380.dp,
+                    onSelect = { opt ->
+                        runCatching { SubtitleColorOption.valueOf(opt.id) }.getOrNull()?.let(viewModel::setSubtitleColor)
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                    onDismiss = {
+                        activePopup = TvPlayerPopup.NONE
+                        bumpControlsTimer()
+                    },
+                )
+            }
+            TvPlayerPopup.NONE -> Unit
         }
 
         // Bottom Controls Bar (Focusable Seekbar + -30s, -10s, Play/Pause, +10s, +30s)
@@ -3492,6 +3778,17 @@ private fun TvPlayerScreen(
                             Text(formatMs(state.durationMs), color = GlobeColors.OnSurfaceVariant, fontSize = 14.sp)
                         }
                     }
+                    val iconBtnBorder = androidx.tv.material3.IconButtonDefaults.border(
+                        border = Border(
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                            shape = CircleShape,
+                        ),
+                        focusedBorder = Border(
+                            border = BorderStroke(3.dp, Color.White),
+                            shape = CircleShape,
+                        ),
+                    )
+                    val iconBtnScale = androidx.tv.material3.IconButtonDefaults.scale(focusedScale = 1.16f)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
@@ -3508,6 +3805,8 @@ private fun TvPlayerScreen(
                                 focusedContainerColor = GlobeColors.ElectricCyan,
                                 focusedContentColor = GlobeColors.OnPrimary,
                             ),
+                            border = iconBtnBorder,
+                            scale = iconBtnScale,
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Replay30, contentDescription = "Rewind 30s", modifier = Modifier.size(26.dp))
@@ -3523,6 +3822,8 @@ private fun TvPlayerScreen(
                                 focusedContainerColor = GlobeColors.ElectricCyan,
                                 focusedContentColor = GlobeColors.OnPrimary,
                             ),
+                            border = iconBtnBorder,
+                            scale = iconBtnScale,
                             modifier = Modifier.size(52.dp),
                         ) {
                             Icon(Icons.Rounded.Replay10, contentDescription = "Rewind ${seekStepSec}s", modifier = Modifier.size(28.dp))
@@ -3541,6 +3842,8 @@ private fun TvPlayerScreen(
                                 focusedContainerColor = GlobeColors.ElectricCyan,
                                 focusedContentColor = GlobeColors.OnPrimary,
                             ),
+                            border = iconBtnBorder,
+                            scale = iconBtnScale,
                         ) {
                             Icon(
                                 imageVector = if (isEffectivelyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -3559,6 +3862,8 @@ private fun TvPlayerScreen(
                                 focusedContainerColor = GlobeColors.ElectricCyan,
                                 focusedContentColor = GlobeColors.OnPrimary,
                             ),
+                            border = iconBtnBorder,
+                            scale = iconBtnScale,
                             modifier = Modifier.size(52.dp),
                         ) {
                             Icon(Icons.Rounded.Forward10, contentDescription = "Forward ${seekStepSec}s", modifier = Modifier.size(28.dp))
@@ -3574,6 +3879,8 @@ private fun TvPlayerScreen(
                                 focusedContainerColor = GlobeColors.ElectricCyan,
                                 focusedContentColor = GlobeColors.OnPrimary,
                             ),
+                            border = iconBtnBorder,
+                            scale = iconBtnScale,
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30s", modifier = Modifier.size(26.dp))
@@ -4234,12 +4541,14 @@ private fun TvSettingsScreen(
     var providersUrl by remember { mutableStateOf("") }
     var isUrlFieldFocused by remember { mutableStateOf(false) }
     val urlFocusRequester = remember { FocusRequester() }
+    var settingsPopup by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(scraperImportState.successSeq) {
         if (scraperImportState.successSeq > 0) {
             providersUrl = ""
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = GlobeMetrics.TvOverscanPadding,
@@ -4328,18 +4637,56 @@ private fun TvSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("SUBTITLES & PLAYBACK", fontSize = 16.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = viewModel::cycleDefaultPlayer) {
-                        Text("Player: ${settings.defaultPlayer.label}")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        Button(
+                            onClick = { viewModel.setAutoEnableSubtitles(!settings.autoEnableSubtitles) },
+                            colors = tvFocusBtnColors(isSelected = settings.autoEnableSubtitles),
+                            border = tvFocusBtnBorder(),
+                            scale = tvFocusBtnScale(),
+                        ) {
+                            Text("Auto-Subtitles: ${if (settings.autoEnableSubtitles) "ON" else "OFF"}")
+                        }
                     }
-                    Button(onClick = viewModel::cycleSubtitleLanguage) {
-                        Text("Subtitles: ${settings.subtitleLanguage}")
+                    item {
+                        Button(
+                            onClick = { settingsPopup = "player" },
+                            colors = tvFocusBtnColors(),
+                            border = tvFocusBtnBorder(),
+                            scale = tvFocusBtnScale(),
+                        ) {
+                            Text("Player: ${settings.defaultPlayer.label} ▾")
+                        }
                     }
-                    Button(onClick = viewModel::cycleSubtitleSize) {
-                        Text("Sub Size: ${settings.subtitleSize.label}")
+                    item {
+                        Button(
+                            onClick = { settingsPopup = "sub_lang" },
+                            colors = tvFocusBtnColors(),
+                            border = tvFocusBtnBorder(),
+                            scale = tvFocusBtnScale(),
+                        ) {
+                            Text("Subtitles: ${settings.subtitleLanguage} ▾")
+                        }
                     }
-                    Button(onClick = viewModel::cycleSubtitleColor) {
-                        Text("Sub Color: ${settings.subtitleColor.label}")
+                    item {
+                        Button(
+                            onClick = { settingsPopup = "sub_size" },
+                            colors = tvFocusBtnColors(),
+                            border = tvFocusBtnBorder(),
+                            scale = tvFocusBtnScale(),
+                        ) {
+                            Text("Sub Size: ${settings.subtitleSize.label} ▾")
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = { settingsPopup = "sub_color" },
+                            colors = tvFocusBtnColors(),
+                            border = tvFocusBtnBorder(),
+                            scale = tvFocusBtnScale(),
+                        ) {
+                            Text("Sub Color: ${settings.subtitleColor.label} ▾")
+                        }
                     }
                 }
             }
@@ -4610,6 +4957,58 @@ private fun TvSettingsScreen(
                 Text("Android 8.0+ TV Engine • 1M-Entry FTS5 Search • Free IMDb / Cinemeta / TVmaze", color = GlobeColors.OnSurfaceVariant, fontSize = 13.sp)
             }
         }
+    }
+
+    when (settingsPopup) {
+        "player" -> TvSelectionPopupOverlay(
+            title = "Default Player",
+            options = com.globeiptv.core.model.DefaultPlayerOption.entries.map { opt ->
+                TvMenuOption(id = opt.name, label = opt.label, isSelected = settings.defaultPlayer == opt)
+            },
+            width = 400.dp,
+            onSelect = { opt ->
+                runCatching { com.globeiptv.core.model.DefaultPlayerOption.valueOf(opt.id) }.getOrNull()?.let(viewModel::setDefaultPlayer)
+                settingsPopup = null
+            },
+            onDismiss = { settingsPopup = null },
+        )
+        "sub_lang" -> TvSelectionPopupOverlay(
+            title = "Default Subtitle Language",
+            options = listOf("Arabic", "English", "French", "Auto").map { lang ->
+                TvMenuOption(id = lang, label = lang, isSelected = settings.subtitleLanguage == lang)
+            },
+            width = 400.dp,
+            onSelect = { opt ->
+                viewModel.setSubtitleLanguage(opt.id)
+                settingsPopup = null
+            },
+            onDismiss = { settingsPopup = null },
+        )
+        "sub_size" -> TvSelectionPopupOverlay(
+            title = "Default Subtitle Size",
+            options = SubtitleSizeOption.entries.map { sz ->
+                TvMenuOption(id = sz.name, label = sz.label, isSelected = settings.subtitleSize == sz)
+            },
+            width = 400.dp,
+            onSelect = { opt ->
+                runCatching { SubtitleSizeOption.valueOf(opt.id) }.getOrNull()?.let(viewModel::setSubtitleSize)
+                settingsPopup = null
+            },
+            onDismiss = { settingsPopup = null },
+        )
+        "sub_color" -> TvSelectionPopupOverlay(
+            title = "Default Subtitle Color",
+            options = SubtitleColorOption.entries.map { col ->
+                TvMenuOption(id = col.name, label = col.label, isSelected = settings.subtitleColor == col)
+            },
+            width = 400.dp,
+            onSelect = { opt ->
+                runCatching { SubtitleColorOption.valueOf(opt.id) }.getOrNull()?.let(viewModel::setSubtitleColor)
+                settingsPopup = null
+            },
+            onDismiss = { settingsPopup = null },
+        )
+    }
     }
 }
 

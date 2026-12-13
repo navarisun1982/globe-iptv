@@ -308,6 +308,14 @@ class SettingsViewModel @Inject constructor(
 
     fun setAutoEnableSubtitles(enabled: Boolean) = settingsRepository.update { it.copy(autoEnableSubtitles = enabled) }
 
+    fun setDefaultPlayer(player: DefaultPlayerOption) = settingsRepository.update { it.copy(defaultPlayer = player) }
+
+    fun setSubtitleLanguage(lang: String) = settingsRepository.update { it.copy(subtitleLanguage = lang) }
+
+    fun setSubtitleSize(size: SubtitleSizeOption) = settingsRepository.update { it.copy(subtitleSize = size) }
+
+    fun setSubtitleColor(color: SubtitleColorOption) = settingsRepository.update { it.copy(subtitleColor = color) }
+
     fun cycleSubtitleLanguage() {
         val langs = listOf("Arabic", "English", "French", "Auto")
         val idx = langs.indexOf(settings.value.subtitleLanguage).let { if (it < 0) 0 else (it + 1) % langs.size }

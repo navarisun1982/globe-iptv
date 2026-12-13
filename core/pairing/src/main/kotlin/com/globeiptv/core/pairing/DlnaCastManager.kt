@@ -6,15 +6,17 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.header
-import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -345,8 +347,13 @@ class DlnaCastManager @Inject constructor(
                         }
 
                         val reqBuilder = Request.Builder().url(target).get()
+                        var hasUa = false
                         proxyHeaders.forEach { (k, v) ->
+                            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
                             if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                        }
+                        if (!hasUa) {
+                            reqBuilder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
                         }
                         call.request.headers[HttpHeaders.Range]?.let { range ->
                             reqBuilder.header("Range", range)
@@ -355,8 +362,10 @@ class DlnaCastManager @Inject constructor(
                         val ok = runCatching {
                             withContext(Dispatchers.IO) {
                                 streamOkHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                    val finalTarget = upstream.request.url.toString()
                                     val ct = upstream.header("Content-Type").orEmpty()
-                                    val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                                    val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
+                                        CastNetworkUtils.isHlsPlaylistUrl(target) ||
                                         ct.contains("mpegurl", ignoreCase = true)
 
                                     if (!proxySubtitleUrl.isNullOrBlank()) {
@@ -366,7 +375,7 @@ class DlnaCastManager @Inject constructor(
 
                                     if (isPlaylist) {
                                         val rawText = upstream.body?.string().orEmpty()
-                                        val rewritten = rewriteHlsPlaylist(rawText, target, reqToken)
+                                        val rewritten = rewriteHlsPlaylist(rawText, finalTarget, reqToken)
                                         call.response.header("transferMode.dlna.org", "Streaming")
                                         call.respondText(
                                             rewritten,
@@ -381,26 +390,29 @@ class DlnaCastManager @Inject constructor(
                                         call.response.header(HttpHeaders.AcceptRanges, "bytes")
                                         call.response.header("transferMode.dlna.org", "Streaming")
                                         upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
-                                        upstream.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
+                                        val parsedContentLength = upstream.header("Content-Length")?.trim()?.toLongOrNull()
                                         val outCt = if (ct.isNotBlank()) {
                                             runCatching { ContentType.parse(ct.substringBefore(";").trim()) }
                                                 .getOrDefault(ContentType.Video.MP4)
                                         } else {
                                             ContentType.Video.MP4
                                         }
-                                        call.respondBytesWriter(
-                                            contentType = outCt,
-                                            status = HttpStatusCode.fromValue(upstream.code),
-                                        ) {
-                                            val buf = ByteArray(64 * 1024)
-                                            body.byteStream().use { input ->
-                                                while (true) {
-                                                    val read = input.read(buf)
-                                                    if (read <= 0) break
-                                                    writeFully(buf, 0, read)
+                                        val outStatus = HttpStatusCode.fromValue(upstream.code)
+                                        call.respond(object : OutgoingContent.WriteChannelContent() {
+                                            override val contentType: ContentType = outCt
+                                            override val status: HttpStatusCode = outStatus
+                                            override val contentLength: Long? = parsedContentLength
+                                            override suspend fun writeTo(channel: ByteWriteChannel) {
+                                                val buf = ByteArray(64 * 1024)
+                                                body.byteStream().use { input ->
+                                                    while (true) {
+                                                        val read = input.read(buf)
+                                                        if (read <= 0) break
+                                                        channel.writeFully(buf, 0, read)
+                                                    }
                                                 }
                                             }
-                                        }
+                                        })
                                     }
                                 }
                             }

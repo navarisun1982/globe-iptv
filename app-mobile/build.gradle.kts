@@ -21,8 +21,8 @@ android {
         applicationId = "com.globeiptv.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.3.6.2"
+        versionCode = 38
+        versionName = "1.3.6.3"
     }
 
     signingConfigs {

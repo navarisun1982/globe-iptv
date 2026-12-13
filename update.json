@@ -1,11 +1,11 @@
 {
-  "versionCode": 37,
-  "versionName": "1.3.6.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.2/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.2/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.6.2: Fixed Chromecast playback stall (restored zero-timeout 64KB CORS proxy + proper HEAD upstream metadata & Access-Control-Expose-Headers) and fixed subtitles across both Globe TV App Cast and Chromecast: added LAN subtitle server for local/auto-synced subtitles on Globe TV Cast, decoded GZIP & Windows-1256 Arabic subtitles to clean UTF-8 on TV and Chromecast, upgraded SRT-to-WebVTT converter, and explicitly activated WebVTT tracks with styled TextTrackStyle on Chromecast.",
-  "changelogAr": "الإصدار 1.3.6.2: إصلاح توقف تشغيل Chromecast على شاشة اللوجو (إعادة التمرير عبر بروكسي CORS المحسّن 64KB بدون Timeout مع إصلاح استجابة HEAD و Access-Control-Expose-Headers)، وإصلاح الترجمة بالكامل سواء على كاستينج تطبيق Globe TV أو Chromecast: إضافة سيرفر محلي لبث ملفات الترجمة التلقائية والخارجية من الموبايل للتلفزيون، فك ضغط GZIP وتحويل ترميز العربي Windows-1256 إلى UTF-8 نظيف، تطوير محوّل SRT إلى WebVTT، وتفعيل مسار الترجمة إجبارياً على Chromecast مع تنسيق واضح للخط والخلفية.",
+  "versionCode": 38,
+  "versionName": "1.3.6.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.3/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.3/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.6.3: Fixed 5 root Chromecast playback/WiFi/crackling bugs (RFC-7230 WriteChannelContent without duplicate Content-Length+chunked, post-redirect HLS URL rewriting, browser User-Agent, smart CDN direct-vs-proxy probe, low-latency phone WifiLock while proxying, and real Cast load error reporting) + complete Android TV D-Pad UX overhaul: unmistakable glowing cyan + thick white border focus rings, fixed lost focus when controls are visible, TV popup selection menus for Subtitles/Speed/Aspect/Audio/Sources/Quality/Size/Color & Settings, and automatic Settings-language subtitle loading on TV.",
+  "changelogAr": "الإصدار 1.3.6.3: إصلاح 5 أسباب جذرية لمشاكل Chromecast والبطء والشرشرة ورسالة WiFi not connected (إصلاح رد HTTP غير القانوني في البروكسي، حل روابط HLS بعد الـ Redirect، إضافة User-Agent للمتصفح، فحص ذكي للتشغيل المباشر من السيرفر، قفل WifiLock منخفض التأخير أثناء البروكسي، وعرض أخطاء الكروم كاست الحقيقية) + تطوير كامل لتجربة ريموت التلفزيون: فوكس مضيء واضح جداً ببرواز أبيض وتكبير، منع ضياع الفوكس، قوائم منبثقة لكل الاختيارات (الترجمة، السرعة، الأبعاد، الصوت، السيرفرات، الجودة، الحجم، اللون، والإعدادات)، وتفعيل التحميل التلقائي للترجمة حسب الإعدادات على التلفزيون.",
   "forceUpdate": false,
-  "sha256Mobile": "c18cda7dc913bd040aa2052e8c1373488c39a6356a6c73fa9096fb463bf2e94b",
-  "sha256Tv": "f709ca40c2ccb15a5478608335d77d33c251adadcc5bf1461ca32d33a84db645"
+  "sha256Mobile": "28b9cf24555965ffb33f5c84fe8b9476967d1b87ba5e44a8864542aca19f88db",
+  "sha256Tv": "e7c0d029470a468d619aae2d87aa118a1d5638075f21edfb01c4c4ddcbebf0dc"
 }

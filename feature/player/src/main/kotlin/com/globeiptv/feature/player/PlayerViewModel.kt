@@ -371,7 +371,45 @@ class PlayerViewModel @Inject constructor(
                 subtitleUri = resolvedSubUri,
                 subtitleLabel = req.subtitleLabel,
             )
+            // If no subtitle was attached by the sender, auto-search & apply the TV's Settings subtitle language
+            if (resolvedSubUri == null && !req.isLive && req.title.isNotBlank()) {
+                val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(req.title)
+                val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+                val cleanTitle = req.title
+                    .replace(Regex("""\s*-\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
+                    .trim()
+                fetchAndAutoApplyOnlineSubtitles(
+                    title = cleanTitle.ifBlank { req.title },
+                    year = null,
+                    isSeries = season != null && episode != null,
+                    season = season,
+                    episode = episode,
+                    knownImdbId = null,
+                )
+            }
         }
+    }
+
+    fun refreshAutoSubtitles() {
+        val cur = controller.state.value
+        if (cur.isLive || cur.title.isBlank()) return
+        val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(cur.title)
+        val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val cleanTitle = cur.title
+            .replace(Regex("""\s*-\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
+            .trim()
+        fetchAndAutoApplyOnlineSubtitles(
+            title = cleanTitle.ifBlank { cur.title },
+            year = null,
+            isSeries = season != null && episode != null,
+            season = season,
+            episode = episode,
+            knownImdbId = StreamFailoverQueue.peekImdbId(),
+        )
     }
 
     fun setActiveMediaRoute(route: String?) {
