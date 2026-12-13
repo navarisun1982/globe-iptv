@@ -141,7 +141,7 @@ class PlayerViewModel @Inject constructor(
                         artworkUrl = _artworkUrl.value,
                     )
                 }
-                controller.pause()
+                controller.suspendForCast()
             }
             if (!isLive) {
                 fetchAndAutoApplyOnlineSubtitles(
@@ -212,10 +212,10 @@ class PlayerViewModel @Inject constructor(
                         subtitleSize = sNow.subtitleSize.name,
                         artworkUrl = _artworkUrl.value,
                     )
-                    controller.pause()
+                    controller.suspendForCast()
                 }
             } else {
-                controller.pause()
+                controller.suspendForCast()
             }
         }
         if (!isLive && title.isNotBlank()) {
@@ -398,7 +398,7 @@ class PlayerViewModel @Inject constructor(
                 subtitleLabel = cur.externalSubtitleLabel,
                 artworkUrl = _artworkUrl.value,
             ).onSuccess { devName ->
-                controller.pause()
+                controller.suspendForCast()
                 _castStatus.value = "✓ Casting to $devName"
             }.onFailure { err ->
                 _castStatus.value = "Chromecast failed: ${err.message}"
@@ -427,7 +427,7 @@ class PlayerViewModel @Inject constructor(
                 subtitleLabel = cur.externalSubtitleLabel,
                 artworkUrl = _artworkUrl.value,
             ).onSuccess { devName ->
-                controller.pause()
+                controller.suspendForCast()
                 _castStatus.value = "✓ Casting to $devName"
             }.onFailure { err ->
                 _castStatus.value = "DLNA Cast failed: ${err.message}"
@@ -486,7 +486,7 @@ class PlayerViewModel @Inject constructor(
                 subtitleSize = s.subtitleSize.name,
                 artworkUrl = _artworkUrl.value ?: activeCast.artworkUrl,
             )
-            controller.pause()
+            controller.suspendForCast()
         }
     }
 
@@ -507,8 +507,9 @@ class PlayerViewModel @Inject constructor(
             val lastPos = unifiedCastManager.disconnectAndStop()
             val cur = controller.state.value
             if (!cur.isLive && lastPos > 0L && cur.streamUrl.isNotBlank()) {
-                controller.seekTo(lastPos)
-                controller.pause()
+                controller.resumeFromCast(lastPos)
+            } else if (cur.streamUrl.isNotBlank()) {
+                controller.resumeFromCast(0L)
             }
             _castStatus.value = null
         }
@@ -540,7 +541,7 @@ class PlayerViewModel @Inject constructor(
                 subtitleSize = s.subtitleSize.name,
                 artworkUrl = _artworkUrl.value,
             ).onSuccess { devName ->
-                controller.pause()
+                controller.suspendForCast()
                 val subNote = if (subUrl != null) " + Subtitles" else ""
                 _castStatus.value = "✓ Casted to $devName$subNote"
             }.onFailure { err ->

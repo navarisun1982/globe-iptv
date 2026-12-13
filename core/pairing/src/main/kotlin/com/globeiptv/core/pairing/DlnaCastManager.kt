@@ -92,6 +92,15 @@ class DlnaCastManager @Inject constructor(
     private var proxyServer: EmbeddedServer<*, *>? = null
     private var proxyPort: Int = 8797
     @Volatile private var proxyToken: String = ""
+    private val streamOkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
     @Volatile private var proxyTargetUrl: String = ""
     @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
     @Volatile private var proxySubtitleUrl: String? = null
@@ -345,7 +354,7 @@ class DlnaCastManager @Inject constructor(
 
                         val ok = runCatching {
                             withContext(Dispatchers.IO) {
-                                okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                streamOkHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
                                     val ct = upstream.header("Content-Type").orEmpty()
                                     val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(target) ||
                                         ct.contains("mpegurl", ignoreCase = true)
@@ -383,7 +392,7 @@ class DlnaCastManager @Inject constructor(
                                             contentType = outCt,
                                             status = HttpStatusCode.fromValue(upstream.code),
                                         ) {
-                                            val buf = ByteArray(32 * 1024)
+                                            val buf = ByteArray(64 * 1024)
                                             body.byteStream().use { input ->
                                                 while (true) {
                                                     val read = input.read(buf)

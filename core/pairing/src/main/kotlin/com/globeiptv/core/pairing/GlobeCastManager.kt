@@ -138,16 +138,14 @@ class GlobeCastReceiver @Inject constructor(
         durationMs: Long,
         playbackSpeed: Float = 1f,
     ) {
-        val (volPct, muted) = readSystemVolume()
-        currentStatus = CastPlaybackStatus(
+        val prev = currentStatus
+        currentStatus = prev.copy(
             isActive = isActive,
             isPlaying = isPlaying,
             isLive = isLive,
             title = title,
             positionMs = positionMs,
             durationMs = durationMs,
-            volume = volPct,
-            isMuted = muted,
             playbackSpeed = playbackSpeed,
         )
     }
@@ -316,7 +314,10 @@ class GlobeCastReceiver @Inject constructor(
             }
             srv.start(wait = false)
             server = srv
-            acquireMulticastLock()
+            // NOTE: Do NOT hold WifiManager.MulticastLock 24/7 on Android TV — it disables Wi-Fi
+            // hardware multicast filtering and causes packet jitter, audio crackling, and A/V desync
+            // across both Globe TV playback and Chromecast. NsdManager.registerService uses system
+            // mdnsd and UDP broadcast port 8796 does not require a MulticastLock.
             registerNsd()
             startUdpDiscoveryResponder()
         }

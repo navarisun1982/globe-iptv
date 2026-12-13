@@ -267,6 +267,34 @@ class GlobePlayerController @Inject constructor(
         }
     }
 
+    /**
+     * Stops active network loading and releases hardware decoders on the phone while casting
+     * so the phone does not compete with the TV for Wi-Fi bandwidth, while preserving the
+     * prepared MediaItem & UI state so disconnecting cast can resume seamlessly.
+     */
+    fun suspendForCast() {
+        exoPlayer?.let { p ->
+            p.playWhenReady = false
+            p.pause()
+            p.stop()
+            _state.update { it.copy(isPlaying = false, playWhenReady = false, isBuffering = false) }
+        }
+    }
+
+    fun resumeFromCast(positionMs: Long) {
+        exoPlayer?.let { p ->
+            if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+                p.prepare()
+            }
+            if (positionMs > 0L) {
+                p.seekTo(positionMs)
+            }
+            p.playWhenReady = false
+            p.pause()
+            _state.update { it.copy(isPlaying = false, playWhenReady = false, positionMs = positionMs.coerceAtLeast(0L)) }
+        }
+    }
+
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 

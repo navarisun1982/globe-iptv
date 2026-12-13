@@ -30,6 +30,7 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
 import io.ktor.server.routing.options
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.writeFully
@@ -95,6 +96,14 @@ class GoogleCastManager @Inject constructor(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val streamOkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
 
     private val _devices = MutableStateFlow<List<GoogleCastDevice>>(emptyList())
     val devices: StateFlow<List<GoogleCastDevice>> = _devices.asStateFlow()
@@ -227,8 +236,16 @@ class GoogleCastManager @Inject constructor(
     ): Result<String> = runCatching {
         val session = connectSession(deviceId) ?: error("Could not connect to Chromecast")
         val cleanSub = subtitleUrl?.takeIf { it.isNotBlank() }
-        // Proxy through phone with CORS headers so Chromecast Default Media Receiver can play any IPTV/VOD stream & WebVTT subtitles
-        val (playableUrl, vttSubUrl) = ensureCorsProxy(streamUrl, headers, cleanSub)
+        val sanitizedHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
+        val isHlsOrLive = isLive || CastNetworkUtils.isHlsPlaylistUrl(streamUrl)
+        // Bypass phone proxy for direct progressive streams (MP4/MKV/WebM) with no custom headers
+        // to avoid double Wi-Fi hops, jitter, and A/V desync; proxy only when CORS (HLS/VTT) or custom headers are needed.
+        val (playableUrl, vttSubUrl) = if (!isHlsOrLive && sanitizedHeaders.isEmpty()) {
+            val subOnly = if (cleanSub != null) ensureCorsProxy(streamUrl, emptyMap(), cleanSub).second else null
+            streamUrl to subOnly
+        } else {
+            ensureCorsProxy(streamUrl, sanitizedHeaders, cleanSub)
+        }
         val mime = detectMime(streamUrl, isLive)
 
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
@@ -433,6 +450,30 @@ class GoogleCastManager @Inject constructor(
                         }
                         call.respondText(vtt, ContentType.parse("text/vtt; charset=utf-8"), HttpStatusCode.OK)
                     }
+                    head("/stream") {
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
+                            call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+                            return@head
+                        }
+                        val segId = call.request.queryParameters["id"]
+                        val target = if (segId != null) {
+                            proxySegmentMap[segId] ?: run {
+                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
+                                return@head
+                            }
+                        } else {
+                            proxyTargetUrl
+                        }
+                        val isHls = CastNetworkUtils.isHlsPlaylistUrl(target)
+                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                        call.response.header(
+                            HttpHeaders.ContentType,
+                            if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+                        )
+                        call.respondText("", status = HttpStatusCode.OK)
+                    }
                     get("/stream") {
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
                         val reqToken = call.request.queryParameters["t"].orEmpty()
@@ -458,7 +499,7 @@ class GoogleCastManager @Inject constructor(
 
                         val ok = runCatching {
                             withContext(Dispatchers.IO) {
-                                okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                streamOkHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
                                     val ct = upstream.header("Content-Type").orEmpty()
                                     val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(target) ||
                                         ct.contains("mpegurl", ignoreCase = true)
@@ -484,7 +525,7 @@ class GoogleCastManager @Inject constructor(
                                             contentType = outCt,
                                             status = HttpStatusCode.fromValue(upstream.code),
                                         ) {
-                                            val buf = ByteArray(32 * 1024)
+                                            val buf = ByteArray(64 * 1024)
                                             body.byteStream().use { input ->
                                                 while (true) {
                                                     val read = input.read(buf)
