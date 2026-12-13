@@ -390,11 +390,13 @@ class JsonScraperEngine @Inject constructor(
                     }
                 }.getOrDefault("")
 
-                // Reject HTML pages disguised as stream URLs
+                // Reject HTML or JSON error pages disguised as stream URLs
                 val trimmedStart = peekBytes.trimStart().lowercase()
                 if (mime.contains("text/html") ||
+                    mime.contains("application/json") ||
                     trimmedStart.startsWith("<!doctype html") ||
-                    trimmedStart.startsWith("<html")
+                    trimmedStart.startsWith("<html") ||
+                    trimmedStart.startsWith("{\"error\"")
                 ) {
                     return@use ProbeVerdict.DEAD
                 }
@@ -425,7 +427,10 @@ class JsonScraperEngine @Inject constructor(
         if (!contentRange.isNullOrBlank()) {
             val slashIdx = contentRange.lastIndexOf('/')
             if (slashIdx != -1) {
-                val total = contentRange.substring(slashIdx + 1).trim().toLongOrNull()
+                val tail = contentRange.substring(slashIdx + 1).trim()
+                // Wildcard /* means total length is unknown — do NOT fall back to the 2KB range Content-Length!
+                if (tail == "*") return null
+                val total = tail.toLongOrNull()
                 if (total != null) return total
             }
         }

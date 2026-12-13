@@ -208,8 +208,16 @@ async function handleAuthAndAdmin(request, env, pathname) {
     return jsonResponse({ error: "D1 database binding is not configured" }, 500);
   }
 
-  // One-time safe bootstrap for initial admin (navarisun) when zero admins exist
+  // One-time safe bootstrap for initial admin (navarisun) gated behind ADMIN_BOOTSTRAP_SECRET
   if (pathname === "/auth/bootstrap-admin" && request.method === "POST") {
+    const expectedSecret = String(env.ADMIN_BOOTSTRAP_SECRET || "").trim();
+    if (!expectedSecret) {
+      return jsonResponse({ error: "Admin bootstrap is disabled" }, 403);
+    }
+    const providedSecret = String(request.headers.get("X-Bootstrap-Secret") || "").trim();
+    if (providedSecret.length !== expectedSecret.length || providedSecret !== expectedSecret) {
+      return jsonResponse({ error: "Invalid bootstrap secret" }, 403);
+    }
     const body = await readJsonBody(request);
     const username = String(body?.username || "navarisun").trim();
     const password = String(body?.password || "");
@@ -552,87 +560,90 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+    try {
+      const url = new URL(request.url);
+      const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
-    const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+      if (pathname === "/health") {
+        return jsonResponse({
+          ok: true,
+          service: "globe-iptv-tmdb-proxy",
+          configured: Boolean(env.TMDB_API_KEY),
+          d1Connected: Boolean(env.DB),
+        });
+      }
 
-    if (pathname === "/health") {
-      return jsonResponse({
-        ok: true,
-        service: "globe-iptv-tmdb-proxy",
-        configured: Boolean(env.TMDB_API_KEY),
-        d1Connected: Boolean(env.DB),
+      // Cloud Accounts, Sync & Admin API
+      if (pathname.startsWith("/auth/") || pathname.startsWith("/admin/") || pathname.startsWith("/api/sync/")) {
+        return await handleAuthAndAdmin(request, env, pathname);
+      }
+
+      // TMDB Proxy & Edge Cache (GET only)
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+
+      if (!isAllowedTmdbPath(pathname)) {
+        return jsonResponse({ error: "Endpoint not allowed" }, 403);
+      }
+
+      if (!env.TMDB_API_KEY) {
+        return jsonResponse({ error: "TMDB_API_KEY secret is not configured" }, 500);
+      }
+
+      const cleanParams = new URLSearchParams(url.searchParams);
+      cleanParams.delete("api_key");
+      cleanParams.sort();
+
+      const cacheUrl = new URL(url.origin + pathname);
+      cacheUrl.search = cleanParams.toString();
+      const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
+      const cache = caches.default;
+
+      const cachedResponse = await cache.match(cacheKey);
+      if (cachedResponse) {
+        const hitHeaders = new Headers(cachedResponse.headers);
+        hitHeaders.set("X-Cache", "HIT");
+        return new Response(cachedResponse.body, {
+          status: cachedResponse.status,
+          headers: hitHeaders,
+        });
+      }
+
+      const upstreamParams = new URLSearchParams(cleanParams);
+      upstreamParams.set("api_key", env.TMDB_API_KEY);
+      const upstreamUrl = `${TMDB_API_BASE}${pathname}?${upstreamParams.toString()}`;
+
+      const upstreamResp = await fetch(upstreamUrl, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "GlobeIPTV-TmdbProxy/1.0",
+        },
       });
-    }
 
-    // Cloud Accounts, Sync & Admin API
-    if (pathname.startsWith("/auth/") || pathname.startsWith("/admin/") || pathname.startsWith("/api/sync/")) {
-      return handleAuthAndAdmin(request, env, pathname);
-    }
+      const ttl = getCacheTtlSeconds(pathname);
+      const respHeaders = new Headers(CORS_HEADERS);
+      respHeaders.set("Content-Type", "application/json; charset=utf-8");
+      respHeaders.set("X-Cache", "MISS");
+      if (upstreamResp.ok) {
+        respHeaders.set("Cache-Control", `public, max-age=${ttl}, s-maxage=${ttl}`);
+      } else {
+        respHeaders.set("Cache-Control", "no-store");
+      }
 
-    // TMDB Proxy & Edge Cache (GET only)
-    if (request.method !== "GET") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
-    }
-
-    if (!isAllowedTmdbPath(pathname)) {
-      return jsonResponse({ error: "Endpoint not allowed" }, 403);
-    }
-
-    if (!env.TMDB_API_KEY) {
-      return jsonResponse({ error: "TMDB_API_KEY secret is not configured" }, 500);
-    }
-
-    const cleanParams = new URLSearchParams(url.searchParams);
-    cleanParams.delete("api_key");
-    cleanParams.sort();
-
-    const cacheUrl = new URL(url.origin + pathname);
-    cacheUrl.search = cleanParams.toString();
-    const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
-    const cache = caches.default;
-
-    const cachedResponse = await cache.match(cacheKey);
-    if (cachedResponse) {
-      const hitHeaders = new Headers(cachedResponse.headers);
-      hitHeaders.set("X-Cache", "HIT");
-      return new Response(cachedResponse.body, {
-        status: cachedResponse.status,
-        headers: hitHeaders,
+      const bodyText = await upstreamResp.text();
+      const clientResp = new Response(bodyText, {
+        status: upstreamResp.status,
+        headers: respHeaders,
       });
+
+      if (upstreamResp.ok) {
+        ctx.waitUntil(cache.put(cacheKey, clientResp.clone()));
+      }
+
+      return clientResp;
+    } catch (err) {
+      return jsonResponse({ error: "Internal server error" }, 500);
     }
-
-    const upstreamParams = new URLSearchParams(cleanParams);
-    upstreamParams.set("api_key", env.TMDB_API_KEY);
-    const upstreamUrl = `${TMDB_API_BASE}${pathname}?${upstreamParams.toString()}`;
-
-    const upstreamResp = await fetch(upstreamUrl, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "GlobeIPTV-TmdbProxy/1.0",
-      },
-    });
-
-    const ttl = getCacheTtlSeconds(pathname);
-    const respHeaders = new Headers(CORS_HEADERS);
-    respHeaders.set("Content-Type", "application/json; charset=utf-8");
-    respHeaders.set("X-Cache", "MISS");
-    if (upstreamResp.ok) {
-      respHeaders.set("Cache-Control", `public, max-age=${ttl}, s-maxage=${ttl}`);
-    } else {
-      respHeaders.set("Cache-Control", "no-store");
-    }
-
-    const bodyText = await upstreamResp.text();
-    const clientResp = new Response(bodyText, {
-      status: upstreamResp.status,
-      headers: respHeaders,
-    });
-
-    if (upstreamResp.ok) {
-      ctx.waitUntil(cache.put(cacheKey, clientResp.clone()));
-    }
-
-    return clientResp;
   },
 };

@@ -21,8 +21,8 @@ android {
         applicationId = "com.globeiptv.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "1.3.5.8"
+        versionCode = 34
+        versionName = "1.3.5.9"
     }
 
     signingConfigs {
@@ -108,6 +108,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
 
     implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media)
     implementation(libs.youtube.player)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

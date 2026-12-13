@@ -1,0 +1,582 @@
+package com.globeiptv.core.pairing
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
+import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaLoadRequestData
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaSeekOptions
+import com.google.android.gms.cast.MediaTrack
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastOptions
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.OptionsProvider
+import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.cast.framework.media.CastMediaOptions
+import com.google.android.gms.common.images.WebImage
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.header
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.options
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+class GlobeCastOptionsProvider : OptionsProvider {
+    override fun getCastOptions(context: Context): CastOptions {
+        val mediaOptions = CastMediaOptions.Builder()
+            .setNotificationOptions(null)
+            .build()
+        return CastOptions.Builder()
+            .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
+            .setCastMediaOptions(mediaOptions)
+            .setStopReceiverApplicationWhenEndingSession(true)
+            .build()
+    }
+
+    override fun getAdditionalSessionProviders(context: Context): List<com.google.android.gms.cast.framework.SessionProvider>? = null
+}
+
+data class GoogleCastDevice(
+    val id: String,
+    val name: String,
+    val description: String,
+)
+
+data class GoogleCastStatus(
+    val isConnected: Boolean = false,
+    val deviceName: String = "",
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Int = 50,
+    val isMuted: Boolean = false,
+)
+
+@Singleton
+class GoogleCastManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val okHttpClient: OkHttpClient,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _devices = MutableStateFlow<List<GoogleCastDevice>>(emptyList())
+    val devices: StateFlow<List<GoogleCastDevice>> = _devices.asStateFlow()
+
+    private val _status = MutableStateFlow(GoogleCastStatus())
+    val status: StateFlow<GoogleCastStatus> = _status.asStateFlow()
+
+    private var castContext: CastContext? = null
+    private var mediaRouter: MediaRouter? = null
+    private var routeSelector: MediaRouteSelector? = null
+    private var routerCallback: MediaRouter.Callback? = null
+    private var sessionListener: SessionManagerListener<CastSession>? = null
+    private var pendingSessionReady: CompletableDeferred<CastSession?>? = null
+    private var pollJob: Job? = null
+
+    private var proxyServer: EmbeddedServer<*, *>? = null
+    private val proxyPort = 8798
+    @Volatile private var proxyToken = ""
+    @Volatile private var proxyTargetUrl = ""
+    @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
+    @Volatile private var proxySubtitleUrl: String? = null
+    private val proxySegmentMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val proxySegmentCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun ensureInitializedOnMain(): Boolean {
+        if (castContext != null && mediaRouter != null) return true
+        return runCatching {
+            val cc = CastContext.getSharedInstance(context)
+            castContext = cc
+            val mr = MediaRouter.getInstance(context)
+            mediaRouter = mr
+            routeSelector = MediaRouteSelector.Builder()
+                .addControlCategory(
+                    CastMediaControlIntent.categoryForCast(
+                        CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID,
+                    ),
+                )
+                .build()
+
+            val listener = object : SessionManagerListener<CastSession> {
+                override fun onSessionStarting(session: CastSession) = Unit
+                override fun onSessionStarted(session: CastSession, sessionId: String) {
+                    pendingSessionReady?.complete(session)
+                    pendingSessionReady = null
+                    startStatusPolling(session)
+                }
+
+                override fun onSessionStartFailed(session: CastSession, error: Int) {
+                    pendingSessionReady?.complete(null)
+                    pendingSessionReady = null
+                }
+
+                override fun onSessionEnding(session: CastSession) = Unit
+                override fun onSessionEnded(session: CastSession, error: Int) {
+                    pollJob?.cancel()
+                    pollJob = null
+                    _status.value = GoogleCastStatus()
+                }
+
+                override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
+                override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+                    pendingSessionReady?.complete(session)
+                    pendingSessionReady = null
+                    startStatusPolling(session)
+                }
+
+                override fun onSessionResumeFailed(session: CastSession, error: Int) {
+                    pendingSessionReady?.complete(null)
+                    pendingSessionReady = null
+                }
+
+                override fun onSessionSuspended(session: CastSession, reason: Int) = Unit
+            }
+            sessionListener = listener
+            cc.sessionManager.addSessionManagerListener(listener, CastSession::class.java)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun startDiscovery() {
+        mainHandler.post {
+            if (!ensureInitializedOnMain()) return@post
+            val mr = mediaRouter ?: return@post
+            val sel = routeSelector ?: return@post
+            routerCallback?.let { runCatching { mr.removeCallback(it) } }
+            val cb = object : MediaRouter.Callback() {
+                override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = refreshRoutes(router, sel)
+                override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) = refreshRoutes(router, sel)
+                override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = refreshRoutes(router, sel)
+            }
+            routerCallback = cb
+            mr.addCallback(sel, cb, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+            refreshRoutes(mr, sel)
+        }
+    }
+
+    fun stopDiscovery() {
+        mainHandler.post {
+            routerCallback?.let { cb ->
+                runCatching { mediaRouter?.removeCallback(cb) }
+            }
+            routerCallback = null
+        }
+    }
+
+    private fun refreshRoutes(mr: MediaRouter, sel: MediaRouteSelector) {
+        val list = mr.routes
+            .filter { !it.isDefault && it.isEnabled && it.matchesSelector(sel) }
+            .map { route ->
+                GoogleCastDevice(
+                    id = route.id,
+                    name = route.name.orEmpty().ifBlank { "Chromecast" },
+                    description = route.description.orEmpty().ifBlank { "Chromecast / Android TV" },
+                )
+            }
+            .distinctBy { it.id }
+        _devices.value = list
+    }
+
+    suspend fun castToDevice(
+        deviceId: String,
+        title: String,
+        streamUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        isLive: Boolean = false,
+        startPositionMs: Long = 0L,
+        subtitleUrl: String? = null,
+        subtitleLabel: String? = null,
+        artworkUrl: String? = null,
+    ): Result<String> = runCatching {
+        val session = connectSession(deviceId) ?: error("Could not connect to Chromecast")
+        val cleanSub = subtitleUrl?.takeIf { it.isNotBlank() }
+        // Proxy through phone with CORS headers so Chromecast Default Media Receiver can play any IPTV/VOD stream & WebVTT subtitles
+        val (playableUrl, vttSubUrl) = ensureCorsProxy(streamUrl, headers, cleanSub)
+        val mime = detectMime(streamUrl, isLive)
+
+        val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
+            putString(MediaMetadata.KEY_TITLE, title.ifBlank { "Globe IPTV" })
+            artworkUrl?.takeIf { it.startsWith("http", ignoreCase = true) }?.let {
+                addImage(WebImage(Uri.parse(it)))
+            }
+        }
+
+        val tracks = if (vttSubUrl != null) {
+            listOf(
+                MediaTrack.Builder(1L, MediaTrack.TYPE_TEXT)
+                    .setName(subtitleLabel ?: "Subtitles")
+                    .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+                    .setContentId(vttSubUrl)
+                    .setContentType("text/vtt")
+                    .setLanguage("en")
+                    .build(),
+            )
+        } else {
+            emptyList()
+        }
+
+        val mediaInfo = MediaInfo.Builder(playableUrl)
+            .setStreamType(if (isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
+            .setContentType(mime)
+            .setMetadata(metadata)
+            .apply {
+                if (tracks.isNotEmpty()) setMediaTracks(tracks)
+            }
+            .build()
+
+        val loadReq = MediaLoadRequestData.Builder()
+            .setMediaInfo(mediaInfo)
+            .setAutoplay(true)
+            .setCurrentTime(if (isLive) 0L else startPositionMs.coerceAtLeast(0L))
+            .apply {
+                if (tracks.isNotEmpty()) setActiveTrackIds(longArrayOf(1L))
+            }
+            .build()
+
+        withContext(Dispatchers.Main) {
+            session.remoteMediaClient?.load(loadReq)
+        }
+        startStatusPolling(session)
+        session.castDevice?.friendlyName ?: _devices.value.firstOrNull { it.id == deviceId }?.name ?: "Chromecast"
+    }
+
+    private suspend fun connectSession(deviceId: String): CastSession? {
+        val deferred = CompletableDeferred<CastSession?>()
+        withContext(Dispatchers.Main) {
+            if (!ensureInitializedOnMain()) {
+                deferred.complete(null)
+                return@withContext
+            }
+            val cc = castContext
+            val mr = mediaRouter
+            val existing = cc?.sessionManager?.currentCastSession
+            val targetRoute = mr?.routes?.firstOrNull { it.id == deviceId }
+            if (existing != null && existing.isConnected) {
+                if (targetRoute == null || mr.selectedRoute.id == targetRoute.id) {
+                    deferred.complete(existing)
+                    return@withContext
+                }
+            }
+            if (targetRoute == null) {
+                deferred.complete(existing?.takeIf { it.isConnected })
+                return@withContext
+            }
+            pendingSessionReady?.cancel()
+            pendingSessionReady = deferred
+            mr.selectRoute(targetRoute)
+        }
+        return withTimeoutOrNull(12_000L) { deferred.await() }
+    }
+
+    private fun startStatusPolling(session: CastSession) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (isActive) {
+                val snapshot = withContext(Dispatchers.Main) {
+                    if (!session.isConnected) return@withContext null
+                    val rmc = session.remoteMediaClient
+                    val pos = rmc?.approximateStreamPosition ?: 0L
+                    val dur = rmc?.streamDuration?.takeIf { it > 0L } ?: 0L
+                    val playing = rmc?.isPlaying == true || rmc?.isBuffering == true
+                    val vol = (session.volume * 100.0).toInt().coerceIn(0, 100)
+                    val muted = session.isMute
+                    GoogleCastStatus(
+                        isConnected = true,
+                        deviceName = session.castDevice?.friendlyName ?: "Chromecast",
+                        isPlaying = playing,
+                        positionMs = pos.coerceAtLeast(0L),
+                        durationMs = dur,
+                        volume = vol,
+                        isMuted = muted,
+                    )
+                }
+                if (snapshot == null) {
+                    _status.value = GoogleCastStatus()
+                    break
+                }
+                _status.value = snapshot
+                delay(1200L)
+            }
+        }
+    }
+
+    suspend fun togglePlayPause() = withContext(Dispatchers.Main) {
+        val rmc = castContext?.sessionManager?.currentCastSession?.remoteMediaClient ?: return@withContext
+        if (rmc.isPlaying) rmc.pause() else rmc.play()
+    }
+
+    suspend fun seekTo(positionMs: Long) = withContext(Dispatchers.Main) {
+        val rmc = castContext?.sessionManager?.currentCastSession?.remoteMediaClient ?: return@withContext
+        val opts = MediaSeekOptions.Builder().setPosition(positionMs.coerceAtLeast(0L)).build()
+        rmc.seek(opts)
+    }
+
+    suspend fun seekBy(deltaMs: Long) {
+        val cur = _status.value.positionMs
+        seekTo((cur + deltaMs).coerceAtLeast(0L))
+    }
+
+    suspend fun adjustVolume(deltaPercent: Int) = withContext(Dispatchers.Main) {
+        val session = castContext?.sessionManager?.currentCastSession ?: return@withContext
+        val next = (session.volume + (deltaPercent / 100.0)).coerceIn(0.0, 1.0)
+        runCatching {
+            session.setVolume(next)
+            session.setMute(false)
+        }
+    }
+
+    suspend fun toggleMute() = withContext(Dispatchers.Main) {
+        val session = castContext?.sessionManager?.currentCastSession ?: return@withContext
+        runCatching { session.setMute(!session.isMute) }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) = withContext(Dispatchers.Main) {
+        val rmc = castContext?.sessionManager?.currentCastSession?.remoteMediaClient ?: return@withContext
+        runCatching { rmc.setPlaybackRate(speed.toDouble().coerceIn(0.5, 2.0)) }
+    }
+
+    suspend fun stopAndDisconnect() {
+        pollJob?.cancel()
+        pollJob = null
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val sm = castContext?.sessionManager
+                sm?.currentCastSession?.remoteMediaClient?.stop()
+                sm?.endCurrentSession(true)
+            }
+        }
+        withContext(Dispatchers.IO) {
+            proxyToken = ""
+            proxyTargetUrl = ""
+            proxyHeaders = emptyMap()
+            proxySubtitleUrl = null
+            proxySegmentMap.clear()
+            runCatching { proxyServer?.stop(200, 500) }
+            proxyServer = null
+        }
+        _status.value = GoogleCastStatus()
+    }
+
+    private fun getLocalIpAddress(): String = CastNetworkUtils.findWifiLanIpv4(context)
+
+    private fun ensureCorsProxy(
+        targetUrl: String,
+        headers: Map<String, String>,
+        subtitleUrl: String?,
+    ): Pair<String, String?> {
+        val token = UUID.randomUUID().toString().replace("-", "").take(12)
+        proxyToken = token
+        proxyTargetUrl = targetUrl
+        proxyHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
+        proxySubtitleUrl = subtitleUrl
+        proxySegmentMap.clear()
+        proxySegmentCounter.set(0L)
+
+        if (proxyServer == null) {
+            val srv = embeddedServer(CIO, port = proxyPort, host = "0.0.0.0") {
+                routing {
+                    options("{...}") {
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.AccessControlAllowMethods, "GET, HEAD, OPTIONS")
+                        call.response.header(HttpHeaders.AccessControlAllowHeaders, "*")
+                        call.respondText("", status = HttpStatusCode.NoContent)
+                    }
+                    get("/subtitle.vtt") {
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        val subSrc = proxySubtitleUrl
+                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
+                            call.respondText("Not found", status = HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        val vtt = withContext(Dispatchers.IO) { loadSubtitleAsVtt(subSrc) }
+                        if (vtt.isNullOrBlank()) {
+                            call.respondText("Subtitle unavailable", status = HttpStatusCode.NotFound)
+                            return@get
+                        }
+                        call.respondText(vtt, ContentType.parse("text/vtt; charset=utf-8"), HttpStatusCode.OK)
+                    }
+                    get("/stream") {
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
+                            call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+                            return@get
+                        }
+                        val segId = call.request.queryParameters["id"]
+                        val target = if (segId != null) {
+                            proxySegmentMap[segId] ?: run {
+                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
+                                return@get
+                            }
+                        } else {
+                            proxyTargetUrl
+                        }
+
+                        val reqBuilder = Request.Builder().url(target).get()
+                        proxyHeaders.forEach { (k, v) ->
+                            if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                        }
+                        call.request.headers[HttpHeaders.Range]?.let { reqBuilder.header("Range", it) }
+
+                        val ok = runCatching {
+                            withContext(Dispatchers.IO) {
+                                okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                    val ct = upstream.header("Content-Type").orEmpty()
+                                    val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                                        ct.contains("mpegurl", ignoreCase = true)
+                                    if (isPlaylist) {
+                                        val rewritten = rewriteHls(upstream.body?.string().orEmpty(), target, reqToken)
+                                        call.respondText(
+                                            rewritten,
+                                            ContentType.parse("application/vnd.apple.mpegurl"),
+                                            HttpStatusCode.fromValue(upstream.code),
+                                        )
+                                    } else {
+                                        val body = upstream.body ?: run {
+                                            call.respondText("Empty upstream", status = HttpStatusCode.BadGateway)
+                                            return@use
+                                        }
+                                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                                        upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
+                                        upstream.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
+                                        val outCt = if (ct.isNotBlank()) {
+                                            runCatching { ContentType.parse(ct.substringBefore(";").trim()) }.getOrDefault(ContentType.Video.MP4)
+                                        } else ContentType.Video.MP4
+                                        call.respondBytesWriter(
+                                            contentType = outCt,
+                                            status = HttpStatusCode.fromValue(upstream.code),
+                                        ) {
+                                            val buf = ByteArray(32 * 1024)
+                                            body.byteStream().use { input ->
+                                                while (true) {
+                                                    val read = input.read(buf)
+                                                    if (read <= 0) break
+                                                    writeFully(buf, 0, read)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (ok.isFailure) {
+                            runCatching {
+                                call.respondText("Upstream error", status = HttpStatusCode.BadGateway)
+                            }
+                        }
+                    }
+                }
+            }
+            srv.start(wait = false)
+            proxyServer = srv
+        }
+
+        val ip = getLocalIpAddress()
+        val extHint = if (CastNetworkUtils.isHlsPlaylistUrl(targetUrl)) "&ext=.m3u8" else "&ext=.mp4"
+        val streamProxy = "http://$ip:$proxyPort/stream?t=$token$extHint"
+        val subProxy = if (!subtitleUrl.isNullOrBlank()) "http://$ip:$proxyPort/subtitle.vtt?t=$token" else null
+        return streamProxy to subProxy
+    }
+
+    private fun registerSegmentUrl(resolvedUrl: String): String {
+        val id = proxySegmentCounter.incrementAndGet().toString(36)
+        proxySegmentMap[id] = resolvedUrl
+        return id
+    }
+
+    private fun rewriteHls(raw: String, baseUrl: String, token: String): String {
+        val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return raw
+        val ip = getLocalIpAddress()
+        return raw.lines().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.isEmpty() -> line
+                trimmed.startsWith("#") -> Regex("""URI="([^"]+)"""").replace(line) { m ->
+                    val resolved = runCatching { baseUri.resolve(m.groupValues[1]).toString() }.getOrDefault(m.groupValues[1])
+                    val segId = registerSegmentUrl(resolved)
+                    """URI="http://$ip:$proxyPort/stream?t=$token&id=$segId""""
+                }
+                else -> {
+                    val resolved = runCatching { baseUri.resolve(trimmed).toString() }.getOrDefault(trimmed)
+                    val segId = registerSegmentUrl(resolved)
+                    "http://$ip:$proxyPort/stream?t=$token&id=$segId"
+                }
+            }
+        }
+    }
+
+    private fun loadSubtitleAsVtt(source: String): String? = runCatching {
+        val raw = when {
+            source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) -> {
+                okHttpClient.newCall(Request.Builder().url(source).get().build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    resp.body?.string()
+                }
+            }
+            source.startsWith("content://", ignoreCase = true) || source.startsWith("file://", ignoreCase = true) -> {
+                context.contentResolver.openInputStream(Uri.parse(source))?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }
+            else -> java.io.File(source).takeIf { it.exists() }?.readText(Charsets.UTF_8)
+        }?.trimStart('\uFEFF')?.trim() ?: return@runCatching null
+
+        if (raw.startsWith("WEBVTT", ignoreCase = true)) {
+            raw
+        } else {
+            val body = raw
+                .replace("\r\n", "\n")
+                .replace(Regex("""(\d{2}:\d{2}:\d{2}),(\d{3})"""), "$1.$2")
+            "WEBVTT\n\n$body"
+        }
+    }.getOrNull()
+
+    private fun detectMime(url: String, isLive: Boolean): String {
+        val lower = url.substringBefore("?").lowercase()
+        return when {
+            lower.endsWith(".m3u8") || url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegurl"
+            lower.endsWith(".mpd") -> "application/dash+xml"
+            lower.endsWith(".ts") || lower.endsWith(".m2ts") -> "video/mp2t"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".mkv") -> "video/x-matroska"
+            isLive -> "application/x-mpegurl"
+            else -> "video/mp4"
+        }
+    }
+}

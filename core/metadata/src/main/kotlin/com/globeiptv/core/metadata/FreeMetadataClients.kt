@@ -8,6 +8,9 @@ import com.globeiptv.core.model.MetadataRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -351,42 +354,45 @@ class TvMazeClient @Inject constructor(
         queryTitle: String,
         year: Int?,
     ): MetadataRecord? = withContext(Dispatchers.IO) {
-        val url = "$baseUrl/singlesearch/shows".toHttpUrl().newBuilder()
-            .addQueryParameter("q", queryTitle)
-            .build()
-        val req = Request.Builder().url(url).get().build()
-        okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val body = resp.body?.string() ?: return@withContext null
-            val root = json.parseToJsonElement(body).jsonObject
-            val id = root["id"]?.jsonPrimitive?.content
-            val name = root["name"]?.jsonPrimitive?.content ?: queryTitle
-            val rating = root["rating"]?.jsonObject?.get("average")?.jsonPrimitive?.doubleOrNull
-            val summary = root["summary"]?.jsonPrimitive?.content?.replace(Regex("<[^>]*>"), "")?.trim()
-            val imageObj = root["image"]?.jsonObject
-            val poster = imageObj?.get("original")?.jsonPrimitive?.content
-                ?: imageObj?.get("medium")?.jsonPrimitive?.content
-            val externals = root["externals"]?.jsonObject
-            val imdbId = externals?.get("imdb")?.jsonPrimitive?.content
-            val genres = root["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+        if (queryTitle.isBlank()) return@withContext null
+        runCatching {
+            val url = "$baseUrl/singlesearch/shows".toHttpUrl().newBuilder()
+                .addQueryParameter("q", queryTitle)
+                .build()
+            val req = Request.Builder().url(url).get().build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@use null
+                val id = root["id"]?.jsonPrimitive?.contentOrNull
+                val name = root["name"]?.jsonPrimitive?.contentOrNull ?: queryTitle
+                val rating = (root["rating"] as? JsonObject)?.get("average")?.jsonPrimitive?.doubleOrNull
+                val summary = root["summary"]?.jsonPrimitive?.contentOrNull?.replace(Regex("<[^>]*>"), "")?.trim()
+                val imageObj = root["image"] as? JsonObject
+                val poster = imageObj?.get("original")?.jsonPrimitive?.contentOrNull
+                    ?: imageObj?.get("medium")?.jsonPrimitive?.contentOrNull
+                val externals = root["externals"] as? JsonObject
+                val imdbId = externals?.get("imdb")?.jsonPrimitive?.contentOrNull
+                val genres = (root["genres"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
 
-            MetadataRecord(
-                cacheKey = cacheKey,
-                normalizedTitle = normalizedTitle,
-                year = year,
-                contentType = ContentType.SERIES_EPISODE,
-                displayTitle = name,
-                posterUrl = poster,
-                backdropUrl = poster,
-                rating = rating,
-                genres = genres,
-                synopsisEn = summary,
-                tvmazeId = id,
-                imdbId = imdbId,
-                attribution = "Data provided by TVmaze (CC BY-SA)",
-                fetchedAt = System.currentTimeMillis(),
-            )
-        }
+                MetadataRecord(
+                    cacheKey = cacheKey,
+                    normalizedTitle = normalizedTitle,
+                    year = year,
+                    contentType = ContentType.SERIES_EPISODE,
+                    displayTitle = name,
+                    posterUrl = poster,
+                    backdropUrl = poster,
+                    rating = rating,
+                    genres = genres,
+                    synopsisEn = summary,
+                    tvmazeId = id,
+                    imdbId = imdbId,
+                    attribution = "Data provided by TVmaze (CC BY-SA)",
+                    fetchedAt = System.currentTimeMillis(),
+                )
+            }
+        }.getOrNull()
     }
 
     suspend fun fetchShowCast(tvmazeId: String): List<CastMember> = withContext(Dispatchers.IO) {
@@ -460,7 +466,9 @@ class WikidataClient @Inject constructor(
     )
 
     private fun fetchWikiSummary(baseUrl: String, queryTitle: String): WikiSummary? {
-        val slug = queryTitle.trim().replace(' ', '_')
+        val clean = queryTitle.trim()
+        if (clean.isBlank()) return null
+        val slug = java.net.URLEncoder.encode(clean.replace(' ', '_'), "UTF-8").replace("+", "%20")
         val url = "$baseUrl/page/summary/$slug"
         val req = Request.Builder()
             .url(url)
@@ -471,12 +479,12 @@ class WikidataClient @Inject constructor(
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val body = resp.body?.string() ?: return null
-                val root = json.parseToJsonElement(body).jsonObject
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return null
                 WikiSummary(
-                    title = root["title"]?.jsonPrimitive?.content ?: queryTitle,
-                    extract = root["extract"]?.jsonPrimitive?.content,
-                    thumbnail = root["thumbnail"]?.jsonObject?.get("source")?.jsonPrimitive?.content,
-                    wikibaseId = root["wikibase_item"]?.jsonPrimitive?.content,
+                    title = root["title"]?.jsonPrimitive?.contentOrNull ?: queryTitle,
+                    extract = root["extract"]?.jsonPrimitive?.contentOrNull,
+                    thumbnail = (root["thumbnail"] as? JsonObject)?.get("source")?.jsonPrimitive?.contentOrNull,
+                    wikibaseId = root["wikibase_item"]?.jsonPrimitive?.contentOrNull,
                 )
             }
         }.getOrNull()

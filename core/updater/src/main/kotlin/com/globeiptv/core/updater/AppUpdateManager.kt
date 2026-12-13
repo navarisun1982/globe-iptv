@@ -106,6 +106,9 @@ class AppUpdateManager @Inject constructor(
         if (targetUrl.isBlank()) {
             return@withContext UpdateState.UpToDate(currentVersionName)
         }
+        if (!targetUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext UpdateState.Error("Update manifest must use HTTPS")
+        }
         val req = Request.Builder()
             .url(targetUrl)
             .header("User-Agent", "GlobeIPTV-Updater/1.0")
@@ -150,8 +153,8 @@ class AppUpdateManager @Inject constructor(
             AppPlatform.TV -> manifest.tvApkUrl
         }.trim()
 
-        if (apkUrl.isBlank()) {
-            return UpdateState.Error("No APK download URL for ${platform.name}")
+        if (apkUrl.isBlank() || !apkUrl.startsWith("https://", ignoreCase = true)) {
+            return UpdateState.Error("Invalid or insecure APK download URL for ${platform.name}")
         }
 
         val sha = when (platform) {
@@ -172,14 +175,21 @@ class AppUpdateManager @Inject constructor(
             val tag = root["tag_name"]?.jsonPrimitive?.content?.trimStart('v', 'V') ?: return null
             val body = root["body"]?.jsonPrimitive?.content.orEmpty()
             val assets = root["assets"]?.jsonArray.orEmpty().mapNotNull { runCatching { it.jsonObject }.getOrNull() }
-            val mobileUrl = assets.firstOrNull { obj ->
+            val mobileAssets = assets.filter { obj ->
                 val n = obj["name"]?.jsonPrimitive?.content.orEmpty().lowercase()
                 n.endsWith(".apk") && n.contains("mobile")
-            }?.get("browser_download_url")?.jsonPrimitive?.content.orEmpty()
-            val tvUrl = assets.firstOrNull { obj ->
+            }
+            val mobileUrl = (mobileAssets.firstOrNull {
+                it["name"]?.jsonPrimitive?.content.orEmpty().contains("universal", ignoreCase = true)
+            } ?: mobileAssets.firstOrNull())?.get("browser_download_url")?.jsonPrimitive?.content.orEmpty()
+
+            val tvAssets = assets.filter { obj ->
                 val n = obj["name"]?.jsonPrimitive?.content.orEmpty().lowercase()
                 n.endsWith(".apk") && n.contains("tv")
-            }?.get("browser_download_url")?.jsonPrimitive?.content.orEmpty()
+            }
+            val tvUrl = (tvAssets.firstOrNull {
+                it["name"]?.jsonPrimitive?.content.orEmpty().contains("universal", ignoreCase = true)
+            } ?: tvAssets.firstOrNull())?.get("browser_download_url")?.jsonPrimitive?.content.orEmpty()
 
             UpdateManifest(
                 versionCode = fallbackCode,
@@ -193,8 +203,8 @@ class AppUpdateManager @Inject constructor(
     }
 
     internal fun compareSemVer(remote: String, local: String): Int {
-        val rParts = remote.trimStart('v', 'V').split(".").map { it.toIntOrNull() ?: 0 }
-        val lParts = local.trimStart('v', 'V').split(".").map { it.toIntOrNull() ?: 0 }
+        val rParts = remote.trimStart('v', 'V').substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+        val lParts = local.trimStart('v', 'V').substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
         val maxLen = maxOf(rParts.size, lParts.size)
         for (i in 0 until maxLen) {
             val rv = rParts.getOrElse(i) { 0 }
@@ -209,6 +219,15 @@ class AppUpdateManager @Inject constructor(
         apkUrl: String,
         expectedSha256: String?,
     ): Flow<UpdateState> = flow {
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            emit(UpdateState.Error("APK download must use HTTPS"))
+            return@flow
+        }
+        val cleanSha = expectedSha256?.trim().orEmpty()
+        if (cleanSha.length != 64 || !cleanSha.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            emit(UpdateState.Error("Missing or invalid SHA-256 checksum — download aborted for safety"))
+            return@flow
+        }
         emit(UpdateState.Downloading(manifest, 0, 0L, -1L))
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val targetFile = File(updatesDir, "globe_update_${manifest.versionCode}.apk")
@@ -253,17 +272,18 @@ class AppUpdateManager @Inject constructor(
                     }
                 }
 
-                if (!expectedSha256.isNullOrBlank()) {
-                    val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (!actualHex.equals(expectedSha256, ignoreCase = true)) {
-                        targetFile.delete()
-                        emit(UpdateState.Error("APK checksum mismatch — download aborted for safety"))
-                        return@flow
-                    }
+                val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualHex.equals(cleanSha, ignoreCase = true)) {
+                    targetFile.delete()
+                    emit(UpdateState.Error("APK checksum mismatch — download aborted for safety"))
+                    return@flow
                 }
 
                 emit(UpdateState.ReadyToInstall(manifest, targetFile))
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            targetFile.delete()
+            throw ce
         } catch (t: Throwable) {
             targetFile.delete()
             emit(UpdateState.Error(t.message ?: "APK download failed"))
@@ -289,7 +309,7 @@ class AppUpdateManager @Inject constructor(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}"),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(permIntent)
+            runCatching { context.startActivity(permIntent) }
             return false
         }
 
@@ -300,8 +320,10 @@ class AppUpdateManager @Inject constructor(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(installIntent)
-        return true
+        return runCatching {
+            context.startActivity(installIntent)
+            true
+        }.getOrDefault(false)
     }
 
     companion object {

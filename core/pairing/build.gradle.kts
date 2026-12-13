@@ -31,6 +31,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.play.services.cast.framework)
+    implementation(libs.androidx.mediarouter)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 

@@ -1,6 +1,7 @@
 package com.globeiptv.core.pairing
 
 import android.content.Context
+import android.media.AudioManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -60,12 +61,34 @@ data class CastDevice(
 data class CastPlayRequest(
     val title: String,
     val streamUrl: String,
+    val headers: Map<String, String> = emptyMap(),
     val isLive: Boolean = false,
     val positionMs: Long = 0L,
     val subtitleUrl: String? = null,
     val subtitleLabel: String? = null,
     val subtitleColor: String? = null,
     val subtitleSize: String? = null,
+)
+
+data class CastRemoteCommand(
+    val action: String,
+    val valueLong: Long = 0L,
+    val valueInt: Int = 0,
+    val valueFloat: Float = 1f,
+    val string1: String? = null,
+    val string2: String? = null,
+)
+
+data class CastPlaybackStatus(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isLive: Boolean = false,
+    val title: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Int = 50,
+    val isMuted: Boolean = false,
+    val playbackSpeed: Float = 1f,
 )
 
 object GlobeCastConstants {
@@ -95,10 +118,73 @@ class GlobeCastReceiver @Inject constructor(
     private val _pendingCast = MutableStateFlow<CastPlayRequest?>(null)
     val pendingCast: StateFlow<CastPlayRequest?> = _pendingCast.asStateFlow()
 
+    private val _remoteCommands = MutableSharedFlow<CastRemoteCommand>(extraBufferCapacity = 16)
+    val remoteCommands: SharedFlow<CastRemoteCommand> = _remoteCommands.asSharedFlow()
+
+    @Volatile
+    private var currentStatus: CastPlaybackStatus = CastPlaybackStatus()
+
     @Volatile
     var onCastReceived: ((CastPlayRequest) -> Unit)? = null
 
     val deviceName: String = "Globe TV (${Build.MODEL})"
+
+    fun updatePlaybackStatus(
+        isActive: Boolean,
+        isPlaying: Boolean,
+        isLive: Boolean,
+        title: String,
+        positionMs: Long,
+        durationMs: Long,
+        playbackSpeed: Float = 1f,
+    ) {
+        val (volPct, muted) = readSystemVolume()
+        currentStatus = CastPlaybackStatus(
+            isActive = isActive,
+            isPlaying = isPlaying,
+            isLive = isLive,
+            title = title,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            volume = volPct,
+            isMuted = muted,
+            playbackSpeed = playbackSpeed,
+        )
+    }
+
+    private fun readSystemVolume(): Pair<Int, Boolean> {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50 to false
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+            val muted = am.isStreamMute(AudioManager.STREAM_MUSIC) || cur == 0
+            ((cur * 100) / max) to muted
+        }.getOrDefault(50 to false)
+    }
+
+    private fun applyVolumeCommand(cmd: CastRemoteCommand) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            when (cmd.action) {
+                "volume_delta" -> {
+                    val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val step = if (cmd.valueInt >= 0) 1 else -1
+                    val target = (cur + step).coerceIn(0, max)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                }
+                "volume_set" -> {
+                    val target = ((cmd.valueInt.coerceIn(0, 100) * max) / 100).coerceIn(0, max)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+                }
+                "mute_toggle" -> {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                }
+            }
+            val (volPct, muted) = readSystemVolume()
+            currentStatus = currentStatus.copy(volume = volPct, isMuted = muted)
+        }
+    }
 
     fun consumePendingCast(): CastPlayRequest? {
         val current = _pendingCast.value
@@ -108,15 +194,7 @@ class GlobeCastReceiver @Inject constructor(
         return current
     }
 
-    fun getLocalIpAddress(): String {
-        return runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }
-                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                ?.hostAddress
-        }.getOrNull() ?: "0.0.0.0"
-    }
+    fun getLocalIpAddress(): String = CastNetworkUtils.findWifiLanIpv4(context)
 
     @Synchronized
     fun start() {
@@ -131,24 +209,96 @@ class GlobeCastReceiver @Inject constructor(
                             .toString()
                         call.respondText(json, ContentType.Application.Json)
                     }
+                    get("/cast/status") {
+                        val (volPct, muted) = readSystemVolume()
+                        val st = currentStatus.copy(volume = volPct, isMuted = muted)
+                        val json = JSONObject()
+                            .put("isActive", st.isActive)
+                            .put("isPlaying", st.isPlaying)
+                            .put("isLive", st.isLive)
+                            .put("title", st.title)
+                            .put("positionMs", st.positionMs)
+                            .put("durationMs", st.durationMs)
+                            .put("volume", st.volume)
+                            .put("isMuted", st.isMuted)
+                            .put("playbackSpeed", st.playbackSpeed.toDouble())
+                            .toString()
+                        call.respondText(json, ContentType.Application.Json)
+                    }
+                    post("/cast/command") {
+                        val raw = call.receiveText()
+                        val obj = runCatching { JSONObject(raw) }.getOrNull()
+                        val action = obj?.optString("action")?.trim().orEmpty()
+                        if (action.isBlank()) {
+                            call.respondText("""{"ok":false}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
+                            return@post
+                        }
+                        val cmd = CastRemoteCommand(
+                            action = action,
+                            valueLong = obj?.optLong("valueLong", 0L) ?: 0L,
+                            valueInt = obj?.optInt("valueInt", 0) ?: 0,
+                            valueFloat = (obj?.optDouble("valueFloat", 1.0) ?: 1.0).toFloat(),
+                            string1 = obj?.optString("string1")?.takeIf { it.isNotBlank() && it != "null" },
+                            string2 = obj?.optString("string2")?.takeIf { it.isNotBlank() && it != "null" },
+                        )
+                        if (action == "volume_delta" || action == "volume_set" || action == "mute_toggle") {
+                            applyVolumeCommand(cmd)
+                        } else {
+                            if (action == "stop") {
+                                currentStatus = currentStatus.copy(isActive = false, isPlaying = false)
+                            }
+                            _remoteCommands.tryEmit(cmd)
+                        }
+                        val (volPct, muted) = readSystemVolume()
+                        val st = currentStatus.copy(volume = volPct, isMuted = muted)
+                        val json = JSONObject()
+                            .put("ok", true)
+                            .put("volume", st.volume)
+                            .put("isMuted", st.isMuted)
+                            .toString()
+                        call.respondText(json, ContentType.Application.Json)
+                    }
                     post("/cast/play") {
                         val raw = call.receiveText()
                         val obj = runCatching { JSONObject(raw) }.getOrNull()
                         val streamUrl = obj?.optString("streamUrl")?.trim().orEmpty()
-                        if (streamUrl.isBlank()) {
+                        if (streamUrl.isBlank() ||
+                            (!streamUrl.startsWith("http://", ignoreCase = true) &&
+                                !streamUrl.startsWith("https://", ignoreCase = true))
+                        ) {
                             call.respondText(
-                                """{"ok":false,"error":"Missing streamUrl"}""",
+                                """{"ok":false,"error":"Invalid or missing HTTP streamUrl"}""",
                                 ContentType.Application.Json,
                                 HttpStatusCode.BadRequest,
                             )
                             return@post
                         }
+                        val parsedHeaders = buildMap {
+                            val hObj = obj?.optJSONObject("headers")
+                            if (hObj != null) {
+                                val keys = hObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()?.trim().orEmpty()
+                                    val v = hObj.optString(k, "").trim()
+                                    if (k.isNotBlank() && v.isNotBlank() &&
+                                        !k.contains('\r') && !k.contains('\n') &&
+                                        !v.contains('\r') && !v.contains('\n')
+                                    ) {
+                                        put(k, v)
+                                    }
+                                }
+                            }
+                        }
+                        val rawSubUrl = obj?.optString("subtitleUrl")
+                            ?.trim()
+                            ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
                         val req = CastPlayRequest(
                             title = obj?.optString("title").orEmpty().ifBlank { "Casted Video" },
                             streamUrl = streamUrl,
+                            headers = parsedHeaders,
                             isLive = obj?.optBoolean("isLive", false) ?: false,
                             positionMs = obj?.optLong("positionMs", 0L) ?: 0L,
-                            subtitleUrl = obj?.optString("subtitleUrl")?.takeIf { it.isNotBlank() && it != "null" },
+                            subtitleUrl = rawSubUrl,
                             subtitleLabel = obj?.optString("subtitleLabel")?.takeIf { it.isNotBlank() && it != "null" },
                             subtitleColor = obj?.optString("subtitleColor")?.takeIf { it.isNotBlank() && it != "null" },
                             subtitleSize = obj?.optString("subtitleSize")?.takeIf { it.isNotBlank() && it != "null" },
@@ -156,7 +306,11 @@ class GlobeCastReceiver @Inject constructor(
                         _pendingCast.value = req
                         _incomingCast.tryEmit(req)
                         runCatching { onCastReceived?.invoke(req) }
-                        call.respondText("""{"ok":true,"device":"$deviceName"}""", ContentType.Application.Json)
+                        val respJson = JSONObject()
+                            .put("ok", true)
+                            .put("device", deviceName)
+                            .toString()
+                        call.respondText(respJson, ContentType.Application.Json)
                     }
                 }
             }
@@ -465,9 +619,15 @@ class GlobeCastSender @Inject constructor(
                 .substringBefore(":")
             if (cleanedHost.isBlank()) error("Enter your TV IP address")
 
+            val headersJson = JSONObject().apply {
+                request.headers.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                }
+            }
             val payload = JSONObject()
                 .put("title", request.title)
                 .put("streamUrl", request.streamUrl)
+                .put("headers", headersJson)
                 .put("isLive", request.isLive)
                 .put("positionMs", request.positionMs)
                 .put("subtitleUrl", request.subtitleUrl ?: "")
@@ -488,6 +648,61 @@ class GlobeCastSender @Inject constructor(
                 val devName = runCatching { JSONObject(body).optString("device") }.getOrNull()
                     ?.takeIf { it.isNotBlank() } ?: cleanedHost
                 devName
+            }
+        }
+    }
+
+    suspend fun getStatus(
+        host: String,
+        port: Int = GlobeCastConstants.CAST_PORT,
+    ): Result<CastPlaybackStatus> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("http://$host:$port/cast/status")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                CastPlaybackStatus(
+                    isActive = obj.optBoolean("isActive", false),
+                    isPlaying = obj.optBoolean("isPlaying", false),
+                    isLive = obj.optBoolean("isLive", false),
+                    title = obj.optString("title", ""),
+                    positionMs = obj.optLong("positionMs", 0L),
+                    durationMs = obj.optLong("durationMs", 0L),
+                    volume = obj.optInt("volume", 50).coerceIn(0, 100),
+                    isMuted = obj.optBoolean("isMuted", false),
+                    playbackSpeed = obj.optDouble("playbackSpeed", 1.0).toFloat(),
+                )
+            }
+        }
+    }
+
+    suspend fun sendCommand(
+        host: String,
+        port: Int = GlobeCastConstants.CAST_PORT,
+        command: CastRemoteCommand,
+    ): Result<Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+                .put("action", command.action)
+                .put("valueLong", command.valueLong)
+                .put("valueInt", command.valueInt)
+                .put("valueFloat", command.valueFloat.toDouble())
+                .put("string1", command.string1 ?: "")
+                .put("string2", command.string2 ?: "")
+                .toString()
+            val req = Request.Builder()
+                .url("http://$host:$port/cast/command")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val obj = runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()
+                val vol = obj?.optInt("volume", 50) ?: 50
+                val muted = obj?.optBoolean("isMuted", false) ?: false
+                vol to muted
             }
         }
     }

@@ -61,13 +61,26 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonPin
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SpaceDashboard
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
@@ -663,7 +676,7 @@ private fun GlobeTvRoot(
                     arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
                 ) { entry ->
                     val id = entry.arguments?.getLong("entryId") ?: return@composable
-                    TvPlayerScreen(entryId = id, directTitle = null, directUrl = null, onBack = { navController.popBackStack() })
+                    TvPlayerScreen(entryId = id, directTitle = null, directUrl = null, castReceiver = castReceiver, onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = "player_url?title={title}&url={url}",
@@ -674,7 +687,7 @@ private fun GlobeTvRoot(
                 ) { entry ->
                     val title = entry.arguments?.getString("title").orEmpty()
                     val url = entry.arguments?.getString("url").orEmpty()
-                    TvPlayerScreen(entryId = null, directTitle = title, directUrl = url, onBack = { navController.popBackStack() })
+                    TvPlayerScreen(entryId = null, directTitle = title, directUrl = url, castReceiver = castReceiver, onBack = { navController.popBackStack() })
                 }
                 composable("player_cast") {
                     TvPlayerScreen(
@@ -682,6 +695,7 @@ private fun GlobeTvRoot(
                         directTitle = null,
                         directUrl = null,
                         castRequest = activeCastRequest,
+                        castReceiver = castReceiver,
                         onBack = { navController.popBackStack() },
                     )
                 }
@@ -2548,6 +2562,7 @@ private fun TvPlayerScreen(
     directTitle: String?,
     directUrl: String?,
     castRequest: CastPlayRequest? = null,
+    castReceiver: GlobeCastReceiver? = null,
     onBack: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
@@ -2560,7 +2575,21 @@ private fun TvPlayerScreen(
             viewModel.playDirectUrl(title = directTitle.orEmpty(), streamUrl = directUrl)
         }
     }
-    DisposableEffect(Unit) { onDispose { viewModel.saveProgressAndStop() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (viewModel.isCurrentPlaybackOwner()) {
+                castReceiver?.updatePlaybackStatus(
+                    isActive = false,
+                    isPlaying = false,
+                    isLive = false,
+                    title = "",
+                    positionMs = 0L,
+                    durationMs = 0L,
+                )
+            }
+            viewModel.saveProgressAndStop()
+        }
+    }
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
     val nextEpisodeContext by viewModel.nextEpisodeContext.collectAsStateWithLifecycle()
@@ -2598,8 +2627,67 @@ private fun TvPlayerScreen(
 
     LaunchedEffect(Unit) {
         while (true) {
-            viewModel.refreshPosition()
+            if (viewModel.isCurrentPlaybackOwner()) {
+                viewModel.refreshPosition()
+                val cur = viewModel.playbackState.value
+                castReceiver?.updatePlaybackStatus(
+                    isActive = true,
+                    isPlaying = cur.isPlaying || cur.playWhenReady,
+                    isLive = cur.isLive,
+                    title = cur.title,
+                    positionMs = cur.positionMs,
+                    durationMs = cur.durationMs,
+                    playbackSpeed = cur.playbackSpeed,
+                )
+            }
             delay(500L)
+        }
+    }
+
+    LaunchedEffect(castReceiver) {
+        castReceiver?.remoteCommands?.collect { cmd ->
+            when (cmd.action) {
+                "toggle_play" -> {
+                    viewModel.togglePlayPause()
+                }
+                "play" -> {
+                    val cur = viewModel.playbackState.value
+                    if (!(cur.isPlaying || cur.playWhenReady)) viewModel.togglePlayPause()
+                }
+                "pause" -> {
+                    val cur = viewModel.playbackState.value
+                    if (cur.isPlaying || cur.playWhenReady) viewModel.togglePlayPause()
+                }
+                "seek" -> {
+                    viewModel.seekTo(cmd.valueLong)
+                }
+                "seek_by" -> {
+                    viewModel.seekBy(cmd.valueLong)
+                }
+                "speed" -> {
+                    viewModel.setPlaybackSpeed(cmd.valueFloat)
+                }
+                "subtitle" -> {
+                    val url = cmd.string1
+                    if (url.isNullOrBlank()) {
+                        viewModel.disableSubtitles()
+                    } else {
+                        viewModel.loadExternalSubtitle(Uri.parse(url), cmd.string2 ?: "Subtitles")
+                    }
+                }
+                "stop" -> {
+                    castReceiver.updatePlaybackStatus(
+                        isActive = false,
+                        isPlaying = false,
+                        isLive = false,
+                        title = "",
+                        positionMs = 0L,
+                        durationMs = 0L,
+                    )
+                    viewModel.saveProgressAndStop()
+                    onBack()
+                }
+            }
         }
     }
 
@@ -2865,7 +2953,9 @@ private fun TvPlayerScreen(
                                 },
                                 colors = tvPlayerBtnColors,
                             ) {
-                                Text("Sources (${state.activeSourceIndex + 1}/${state.availableSources.size})", fontWeight = FontWeight.Bold)
+                                Icon(Icons.Rounded.Layers, contentDescription = "Sources", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("${state.activeSourceIndex + 1}/${state.availableSources.size}", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -2880,7 +2970,9 @@ private fun TvPlayerScreen(
                                 },
                                 colors = tvPlayerBtnColors,
                             ) {
-                                Text("Quality: $activeQ")
+                                Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(activeQ)
                             }
                         }
                     }
@@ -2897,10 +2989,12 @@ private fun TvPlayerScreen(
                             colors = tvPlayerBtnColors,
                         ) {
                             val label = when (aspectMode) {
-                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Aspect: Fill"
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Aspect: Zoom"
-                                else -> "Aspect: Fit"
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+                                else -> "Fit"
                             }
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(label)
                         }
                     }
@@ -2914,7 +3008,9 @@ private fun TvPlayerScreen(
                             },
                             colors = tvPlayerBtnColors,
                         ) {
-                            Text("Speed: ${state.playbackSpeed}x")
+                            Icon(Icons.Rounded.Speed, contentDescription = "Speed", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("${state.playbackSpeed}x")
                         }
                     }
                     if (state.audioTracks.size > 1) {
@@ -2928,7 +3024,9 @@ private fun TvPlayerScreen(
                                 colors = tvPlayerBtnColors,
                             ) {
                                 val active = state.audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
-                                Text("Audio: $active")
+                                Icon(Icons.Rounded.Audiotrack, contentDescription = "Audio", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(active.take(12))
                             }
                         }
                     }
@@ -2954,12 +3052,14 @@ private fun TvPlayerScreen(
                         ) {
                             val activeLabel = state.externalSubtitleLabel
                                 ?: state.subtitleTracks.firstOrNull { it.isSelected }?.label
+                            Icon(Icons.Rounded.ClosedCaption, contentDescription = "Subtitles", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 when {
-                                    activeLabel != null -> "CC: ${activeLabel.take(18)}"
-                                    state.onlineSubtitles.isNotEmpty() -> "CC: ${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
-                                    state.subtitleTracks.isEmpty() -> "CC: None"
-                                    else -> "CC: Off"
+                                    activeLabel != null -> activeLabel.take(14)
+                                    state.onlineSubtitles.isNotEmpty() -> "${appSettings.subtitleLanguage} (${state.onlineSubtitles.size})"
+                                    state.subtitleTracks.isEmpty() -> "None"
+                                    else -> "Off"
                                 },
                             )
                         }
@@ -3274,51 +3374,90 @@ private fun TvPlayerScreen(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button(
+                        androidx.tv.material3.IconButton(
                             onClick = {
                                 bumpControlsTimer()
                                 viewModel.seekBy(-30_000L)
                             },
-                            colors = tvPlayerBtnColors,
-                        ) { Text("-30s") }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
+                            colors = androidx.tv.material3.IconButtonDefaults.colors(
+                                containerColor = Color(0xCC1E2430),
+                                contentColor = Color.White,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Replay30, contentDescription = "Rewind 30s", modifier = Modifier.size(26.dp))
+                        }
+                        androidx.tv.material3.IconButton(
                             onClick = {
                                 bumpControlsTimer()
                                 viewModel.seekBy(-seekStepMs)
                             },
-                            colors = tvPlayerBtnColors,
-                        ) { Text("-${seekStepSec}s") }
-                        Spacer(Modifier.width(14.dp))
-                        Button(
+                            colors = androidx.tv.material3.IconButtonDefaults.colors(
+                                containerColor = Color(0xCC1E2430),
+                                contentColor = Color.White,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind ${seekStepSec}s", modifier = Modifier.size(28.dp))
+                        }
+                        androidx.tv.material3.IconButton(
                             onClick = {
                                 bumpControlsTimer()
                                 viewModel.togglePlayPause()
                             },
-                            modifier = Modifier.focusRequester(playPauseFocusRequester),
-                            colors = tvPlayerBtnColors,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .focusRequester(playPauseFocusRequester),
+                            colors = androidx.tv.material3.IconButtonDefaults.colors(
+                                containerColor = GlobeColors.ElectricCyan.copy(alpha = 0.22f),
+                                contentColor = GlobeColors.ElectricCyan,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
                         ) {
-                            Text(if (isEffectivelyPlaying) "Pause" else "Play", fontWeight = FontWeight.Black)
+                            Icon(
+                                imageVector = if (isEffectivelyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isEffectivelyPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(38.dp),
+                            )
                         }
-                        Spacer(Modifier.width(14.dp))
-                        Button(
+                        androidx.tv.material3.IconButton(
                             onClick = {
                                 bumpControlsTimer()
                                 viewModel.seekBy(seekStepMs)
                             },
-                            colors = tvPlayerBtnColors,
-                        ) { Text("+${seekStepSec}s") }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
+                            colors = androidx.tv.material3.IconButtonDefaults.colors(
+                                containerColor = Color(0xCC1E2430),
+                                contentColor = Color.White,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward ${seekStepSec}s", modifier = Modifier.size(28.dp))
+                        }
+                        androidx.tv.material3.IconButton(
                             onClick = {
                                 bumpControlsTimer()
                                 viewModel.seekBy(30_000L)
                             },
-                            colors = tvPlayerBtnColors,
-                        ) { Text("+30s") }
+                            colors = androidx.tv.material3.IconButtonDefaults.colors(
+                                containerColor = Color(0xCC1E2430),
+                                contentColor = Color.White,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30s", modifier = Modifier.size(26.dp))
+                        }
                     }
                 }
             }

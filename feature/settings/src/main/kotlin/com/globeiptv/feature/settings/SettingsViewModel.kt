@@ -381,6 +381,7 @@ class SettingsViewModel @Inject constructor(
         if (token.isBlank()) return
         viewModelScope.launch {
             val res = cloudAuthClient.fetchMe(token)
+            if (settings.value.authToken != token) return@launch
             if (res.ok && res.user != null) {
                 settingsRepository.update {
                     it.copy(
@@ -506,6 +507,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun signOut() {
+        cloudSyncManager.cancelPending()
         settingsRepository.update { it.copy(signedInUserName = "", isAdminSignedIn = false, authToken = "") }
         _providerLab.value = _providerLab.value.copy(isOpen = false)
         _adminUsersState.value = AdminUsersUiState()

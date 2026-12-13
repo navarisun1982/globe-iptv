@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
@@ -402,7 +403,7 @@ class SearchViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            _query.debounce(350).collect { raw ->
+            _query.debounce(350).collectLatest { raw ->
                 val cleaned = raw.trim()
                 if (cleaned.length < 2) {
                     _onlineResults.value = emptyList()
@@ -500,6 +501,7 @@ class DiscoverViewModel @Inject constructor(
                     )
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         error = err.message ?: "Unable to load Discover catalog",
@@ -572,6 +574,7 @@ class DetailViewModel @Inject constructor(
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
     private var scraperJob: Job? = null
+    private var detailLoadJob: Job? = null
     private var seasonEpisodesJob: Job? = null
     private var lastResolvedScraperKey: String? = null
 
@@ -596,7 +599,10 @@ class DetailViewModel @Inject constructor(
             return
         }
         lastResolvedScraperKey = null
-        viewModelScope.launch {
+        detailLoadJob?.cancel()
+        seasonEpisodesJob?.cancel()
+        scraperJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
             val entry = catalogDao.getById(entryId, flag) ?: return@launch
             val episodes = if (!entry.seriesKey.isNullOrBlank()) {
@@ -671,7 +677,10 @@ class DetailViewModel @Inject constructor(
             return
         }
         lastResolvedScraperKey = null
-        viewModelScope.launch {
+        detailLoadJob?.cancel()
+        seasonEpisodesJob?.cancel()
+        scraperJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
             val item = discoveryRepository.getItemById(discoveryId)
                 ?: favoriteDao.getByKey("disc_$discoveryId")?.let { fav ->
                     DiscoveryItem(

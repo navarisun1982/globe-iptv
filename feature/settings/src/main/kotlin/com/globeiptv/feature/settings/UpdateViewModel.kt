@@ -24,6 +24,9 @@ class UpdateViewModel @Inject constructor(
     private val _showDialog = MutableStateFlow(false)
     val showDialog: StateFlow<Boolean> = _showDialog.asStateFlow()
 
+    private var checkJob: kotlinx.coroutines.Job? = null
+    private var downloadJob: kotlinx.coroutines.Job? = null
+
     val installedVersionName: String
         get() = updateManager.getInstalledVersionName()
 
@@ -31,11 +34,15 @@ class UpdateViewModel @Inject constructor(
         get() = updateManager.getInstalledVersionCode()
 
     fun checkForUpdate(platform: AppPlatform, silentOnError: Boolean = false) {
-        viewModelScope.launch {
+        checkJob?.cancel()
+        checkJob = viewModelScope.launch {
             if (!silentOnError) {
                 _state.value = UpdateState.Checking
             }
-            val result = updateManager.checkForUpdate(platform = platform)
+            val result = updateManager.checkForUpdate(
+                platform = platform,
+                manifestUrl = settingsRepository.settings.value.updateManifestUrl,
+            )
             if (silentOnError && result is UpdateState.Error) {
                 // Keep quiet on background startup checks if offline or repo not published yet
                 return@launch
@@ -48,10 +55,13 @@ class UpdateViewModel @Inject constructor(
     }
 
     fun forceReinstallLatest(platform: AppPlatform) {
-        viewModelScope.launch {
+        checkJob?.cancel()
+        checkJob = viewModelScope.launch {
             _state.value = UpdateState.Checking
+            _showDialog.value = true
             val result = updateManager.checkForUpdate(
                 platform = platform,
+                manifestUrl = settingsRepository.settings.value.updateManifestUrl,
                 allowSameVersionReinstall = true,
             )
             _state.value = result
@@ -75,7 +85,8 @@ class UpdateViewModel @Inject constructor(
 
     fun startDownload() {
         val current = _state.value as? UpdateState.UpdateAvailable ?: return
-        viewModelScope.launch {
+        if (downloadJob?.isActive == true) return
+        downloadJob = viewModelScope.launch {
             updateManager.downloadUpdate(
                 manifest = current.manifest,
                 apkUrl = current.apkUrl,

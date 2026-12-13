@@ -72,6 +72,13 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         val doneSignal = CompletableDeferred<Unit>()
         val blockedReason = AtomicReference<String?>(null)
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        if (!pageUrl.startsWith("http://", ignoreCase = true) && !pageUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext SniffResult(
+                streams = emptyList(),
+                blockedReason = "Blocked non-HTTP URL",
+                traceNotes = listOf("Rejected non-HTTP pageUrl"),
+            )
+        }
         var webView: WebView? = null
 
         try {
@@ -84,6 +91,12 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                 layout(0, 0, 1280, 720)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.loadsImagesAutomatically = false
                 settings.blockNetworkImage = true
@@ -95,6 +108,26 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                     ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val u = request?.url?.toString()?.trim().orEmpty()
+                        return !(u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true))
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        errorResponse: WebResourceResponse?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            val code = errorResponse?.statusCode ?: 0
+                            if (code == 403 || code == 429 || code == 503) {
+                                blockedReason.set("HTTP $code anti-bot/access block")
+                                trace.add("Main frame HTTP $code")
+                                doneSignal.complete(Unit)
+                            }
+                        }
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?,
@@ -102,7 +135,7 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                         val reqUrl = request?.url?.toString()?.trim().orEmpty()
                         if (reqUrl.isBlank()) return null
 
-                        if (isLikelyAdOrAsset(reqUrl)) {
+                        if (request?.isForMainFrame != true && isLikelyAdOrAsset(reqUrl)) {
                             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         }
                         synchronized(seenUrls) {

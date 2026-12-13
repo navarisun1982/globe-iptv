@@ -43,15 +43,16 @@ object StreamSourceRanker {
     )
 
     fun analyze(candidate: StreamCandidate, preferArabic: Boolean = false): SourceBadgeInfo {
-        val combined = "${candidate.qualityLabel} ${candidate.sourceName} ${candidate.streamUrl}".lowercase(Locale.US)
+        val metaLower = "${candidate.qualityLabel} ${candidate.sourceName}".lowercase(Locale.US)
+        val combined = "$metaLower ${candidate.streamUrl}".lowercase(Locale.US)
         val urlLower = candidate.streamUrl.lowercase(Locale.US)
 
         val qualityBadge = when {
-            combined.contains("2160") || combined.contains("4k") || combined.contains("uhd") -> "4K"
-            combined.contains("1080") || combined.contains("fhd") -> "1080p"
-            combined.contains("720") || Regex("""\bhd\b""").containsMatchIn(combined) -> "720p"
-            combined.contains("480") || Regex("""\bsd\b""").containsMatchIn(combined) -> "480p"
-            combined.contains("360") -> "360p"
+            Regex("""\b(2160p?|4k|uhd)\b""").containsMatchIn(combined) -> "4K"
+            Regex("""\b(1080p?|fhd)\b""").containsMatchIn(combined) -> "1080p"
+            Regex("""\b(720p?|hd)\b""").containsMatchIn(combined) -> "720p"
+            Regex("""\b(480p?|sd)\b""").containsMatchIn(combined) -> "480p"
+            Regex("""\b360p?\b""").containsMatchIn(combined) -> "360p"
             urlLower.contains(".m3u8") || urlLower.contains("/hls/") -> "HLS"
             urlLower.contains(".mpd") -> "DASH"
             urlLower.contains(".mp4") -> "MP4"
@@ -69,8 +70,8 @@ object StreamSourceRanker {
 
         val hasArabicChars = candidate.sourceName.any { it in '\u0600'..'\u06FF' }
         val isArabicSubbed = hasArabicChars ||
-            ARABIC_PROVIDER_KEYWORDS.any { combined.contains(it) } ||
-            Regex("""\b(ar|ara|arabic|subbed_ar)\b""").containsMatchIn(combined)
+            ARABIC_PROVIDER_KEYWORDS.any { metaLower.contains(it) || urlLower.contains(it) } ||
+            Regex("""\b(ar|ara|arabic|subbed_ar)\b""").containsMatchIn(metaLower)
 
         val languageBadge = if (isArabicSubbed) "مترجم عربي" else "Original"
 
@@ -109,7 +110,7 @@ object StreamSourceRanker {
         preferArabic: Boolean = false,
     ): List<StreamCandidate> {
         return candidates
-            .distinctBy { it.streamUrl }
+            .distinctBy { it.streamUrl to it.headers }
             .sortedByDescending { analyze(it, preferArabic = preferArabic).score }
     }
 }

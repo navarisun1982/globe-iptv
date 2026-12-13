@@ -67,11 +67,18 @@ class CloudSyncManager @Inject constructor(
         }
     }
 
+    fun cancelPending() {
+        debouncedPushJob?.cancel()
+        debouncedPushJob = null
+    }
+
     fun schedulePushAsync(debounceMs: Long = 1_500L) {
-        if (settingsRepository.settings.value.authToken.isBlank()) return
+        val originToken = settingsRepository.settings.value.authToken
+        if (originToken.isBlank()) return
         debouncedPushJob?.cancel()
         debouncedPushJob = syncScope.launch {
             delay(debounceMs)
+            if (settingsRepository.settings.value.authToken != originToken) return@launch
             runCatching { pushCurrentStateToCloud() }
         }
     }

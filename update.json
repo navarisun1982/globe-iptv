@@ -1,11 +1,11 @@
 {
-  "versionCode": 33,
-  "versionName": "1.3.5.8",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.8/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.8/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.5.8: Persistent background GlobeCastService on Android TV (auto-starts on boot, wakes screen and brings player to foreground when casting from Android Home or Dish instead of audio-only background playback), reliable dual discovery (NSD + UDP broadcast + DLNA host probing + last TV IP) so both Globe TV App and Direct Cast (DLNA) appear clearly side by side, and improved DLNA video MIME/container detection.",
-  "changelogAr": "الإصدار 1.3.5.8: إضافة خدمة خلفية دائمة على Android TV (تعمل تلقائياً مع تشغيل التلفزيون وتفتح المشغل للواجهة وتصحّي الشاشة عند الكاست بدل تشغيل الصوت في الخلفية فقط)، تحسين الاكتشاف المزدوج (NSD + UDP Broadcast + فحص IP التلفزيون المكتشف عبر DLNA) لظهور خياري Globe TV App وDirect Cast (DLNA) بوضوح معاً، وتحسين التعرف على صيغ الفيديو في DLNA.",
+  "versionCode": 34,
+  "versionName": "1.3.5.9",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.9/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.9/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.5.9: Official Chromecast (Google Cast) support alongside 2-way Globe TV App & DLNA in a Unified Cast Remote (Dedicated Full TV Remote UI with sleek circular player icons on Mobile/TV/Remote, Sticky Cast Mini Bar while browsing, hardware volume button control, auto-cast on new selection, lock-screen media controls, and resume on disconnect), plus full code-audit hardening across ExoPlayer session ownership, Cast HTTP headers & allowlisted proxies, Wi-Fi IP detection, FTS5 migration safety, HTTPS+SHA-256 updater enforcement, Scraper/Metadata resilience, and Samsung Tizen RTL/seek fixes.",
+  "changelogAr": "الإصدار 1.3.5.9: إضافة دعم Chromecast الرسمي جنب تطبيق Globe TV وDLNA في ريموت كاست موحّد (واجهة ريموت كاملة بأيقونات مشغل دائرية شيك على الموبايل والتلفزيون، شريط مصغّر Sticky Mini Bar أثناء التصفح، التحكم بصوت التلفزيون من أزرار الموبايل الجانبية، تشغيل تلقائي لأي فيلم جديد على التلفزيون، وإشعار تحكم من شاشة القفل)، مع إصلاحات شاملة لمراجعة الكود في ثبات المشغل وتمرير الهيدرز وتأمين البروكسي والتحديثات وقاعدة البيانات والسكرابر وتايزن.",
   "forceUpdate": false,
-  "sha256Mobile": "14e3b5983b1922cf80b112ce701d1a42ba08a41b6d3960c9fa262cca49a8812d",
-  "sha256Tv": "1adbf1dee21dc0024294cbd4876538fc798ff0ba77d471ba4ed42aee4c4f7f43"
+  "sha256Mobile": "56fd6cb645c6c071417822ffd9e0ad08c3d5133dbc0d2767479c008b0bf2fd62",
+  "sha256Tv": "8b411550864a6552797cf64a7e0f753e3394b5eedfafd0f1bdbe70ed3f5568da"
 }

@@ -66,14 +66,21 @@ class AdultPinManager @Inject constructor(
     val isAdultUnlocked: StateFlow<Boolean> = _isAdultUnlocked.asStateFlow()
 
     init {
-        runCatching {
-            ProcessLifecycleOwner.get().lifecycle.addObserver(
-                object : DefaultLifecycleObserver {
-                    override fun onStop(owner: LifecycleOwner) {
-                        lock()
-                    }
-                },
-            )
+        val register = Runnable {
+            runCatching {
+                ProcessLifecycleOwner.get().lifecycle.addObserver(
+                    object : DefaultLifecycleObserver {
+                        override fun onStop(owner: LifecycleOwner) {
+                            lock()
+                        }
+                    },
+                )
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            register.run()
+        } else {
+            runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post(register) }
         }
     }
 

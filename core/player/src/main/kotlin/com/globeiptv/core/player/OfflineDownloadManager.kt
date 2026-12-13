@@ -180,6 +180,9 @@ class OfflineDownloadManager @Inject constructor(
                 FileOutputStream(outFile).use { output ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        if (Thread.currentThread().isInterrupted || !outFile.exists()) {
+                            throw kotlinx.coroutines.CancellationException("Download cancelled")
+                        }
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)

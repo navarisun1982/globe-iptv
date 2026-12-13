@@ -11,3 +11,9 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active);
+
+CREATE TABLE IF NOT EXISTS user_sync_state (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  state_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

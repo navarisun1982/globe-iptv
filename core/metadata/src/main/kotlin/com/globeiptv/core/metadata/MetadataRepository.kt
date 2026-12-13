@@ -30,6 +30,9 @@ class MetadataRepository @Inject constructor(
     private val wikidataClient: WikidataClient,
     private val tmdbProxyClient: TmdbProxyClient,
 ) {
+    private val repoScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
     private val inflight = ConcurrentHashMap<String, Deferred<MetadataRecord?>>()
     private val seasonEpisodesCache = ConcurrentHashMap<String, List<SeasonEpisodeInfo>>()
 
@@ -56,9 +59,9 @@ class MetadataRepository @Inject constructor(
             }
         }
 
-        // 2. Coalesce concurrent requests for the same title/series
+        // 2. Coalesce concurrent requests in an isolated repository scope so one caller cancelling never cancels another
         val deferred = inflight.computeIfAbsent(cacheKey) {
-            async {
+            repoScope.async {
                 if (contentType == ContentType.LIVE) return@async null
 
                 val tmdbDef = async {

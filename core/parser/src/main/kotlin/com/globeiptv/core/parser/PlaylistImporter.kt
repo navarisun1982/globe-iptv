@@ -130,12 +130,25 @@ class PlaylistImporter @Inject constructor(
                     isComplete = true,
                 ),
             )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            runCatching {
+                val active = playlistDao.getById(playlistId)?.activeGeneration ?: 0L
+                catalogDao.deleteStaleGenerations(playlistId, active)
+                seriesDao.deleteStaleGenerations(playlistId, active)
+                if (playlist.id == 0L && active == 0L) {
+                    playlistDao.deleteById(playlistId)
+                }
+            }
+            throw ce
         } catch (t: Throwable) {
             // Roll back partial generation without touching the user's previous active catalog
             runCatching {
                 val active = playlistDao.getById(playlistId)?.activeGeneration ?: 0L
                 catalogDao.deleteStaleGenerations(playlistId, active)
                 seriesDao.deleteStaleGenerations(playlistId, active)
+                if (playlist.id == 0L && active == 0L) {
+                    playlistDao.deleteById(playlistId)
+                }
             }
             emit(
                 ImportProgress(

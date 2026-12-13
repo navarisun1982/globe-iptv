@@ -253,6 +253,19 @@ class GlobePlayerController @Inject constructor(
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekUntilMs: Long = 0L
     private var lastGoodPositionMs: Long = 0L
+    private val activeSessionId = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun claimSession(): Long = activeSessionId.incrementAndGet()
+
+    fun isActiveSession(sessionId: Long): Boolean = sessionId != 0L && activeSessionId.get() == sessionId
+
+    fun pause() {
+        exoPlayer?.let { p ->
+            p.playWhenReady = false
+            p.pause()
+            _state.update { it.copy(isPlaying = false, playWhenReady = false) }
+        }
+    }
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -944,8 +957,9 @@ class GlobePlayerController @Inject constructor(
             .setConstantBitrateSeekingAlwaysEnabled(true)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
         if (subtitleUri != null) {
-            // Check actual URI extension first (e.g. active_sub_0.vtt vs .srt), falling back to label
-            val mimeType = inferSubtitleMimeType("${subtitleUri} ${subtitleLabel.orEmpty()}")
+            // Check actual URI path extension first (e.g. active_sub_0.vtt vs .srt), falling back to label
+            val uriPath = subtitleUri.path?.substringBefore("?").orEmpty()
+            val mimeType = inferSubtitleMimeType(uriPath, subtitleLabel)
             val subLang = preferredLanguageCodes(preferredSubLanguage).firstOrNull() ?: "ar"
             val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(subtitleUri)
                 .setMimeType(mimeType)
@@ -1004,14 +1018,19 @@ class GlobePlayerController @Inject constructor(
         )
     }
 
-    private fun inferSubtitleMimeType(nameOrUri: String): String {
-        val lower = nameOrUri.lowercase()
-        return when {
-            lower.endsWith(".vtt") -> MimeTypes.TEXT_VTT
-            lower.endsWith(".ass") || lower.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-            lower.endsWith(".ttml") || lower.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
-            else -> MimeTypes.APPLICATION_SUBRIP
+    private fun inferSubtitleMimeType(uriPath: String, label: String? = null): String {
+        val candidates = listOf(uriPath, label.orEmpty())
+            .map { it.substringBefore("?").substringBefore("#").trim().lowercase() }
+            .filter { it.isNotBlank() }
+        for (c in candidates) {
+            when {
+                c.endsWith(".vtt") || c.contains(".vtt ") -> return MimeTypes.TEXT_VTT
+                c.endsWith(".ass") || c.endsWith(".ssa") -> return MimeTypes.TEXT_SSA
+                c.endsWith(".ttml") || c.endsWith(".xml") -> return MimeTypes.APPLICATION_TTML
+                c.endsWith(".srt") -> return MimeTypes.APPLICATION_SUBRIP
+            }
         }
+        return MimeTypes.APPLICATION_SUBRIP
     }
 
     fun togglePlayPause() {
@@ -1273,6 +1292,11 @@ class GlobePlayerController @Inject constructor(
     }
 
     fun currentPositionMs(): Long = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+
+    fun stopIfOwner(sessionId: Long) {
+        if (!isActiveSession(sessionId)) return
+        stop()
+    }
 
     fun stop() {
         fallbackCandidates = emptyList()

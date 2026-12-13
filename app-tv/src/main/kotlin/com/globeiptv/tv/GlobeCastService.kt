@@ -83,6 +83,9 @@ class GlobeCastService : Service() {
             } else {
                 startForeground(NOTIF_ID_SERVICE, notification)
             }
+        }.onFailure {
+            // Avoid Android 12-15 ForegroundServiceDidNotStartInTimeException crash if FGS start is disallowed
+            runCatching { stopSelf() }
         }
     }
 

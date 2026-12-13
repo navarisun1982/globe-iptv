@@ -27,6 +27,9 @@ coroutines = "1.9.0"
 zxing = "3.5.3"
 securityCrypto = "1.1.0-alpha06"
 
+playServicesCast = "21.5.0"
+mediarouter = "1.7.0"
+androidxMedia = "1.7.0"
 junit = "4.13.2"
 turbine = "1.2.0"
 androidxTestJunit = "1.2.1"
@@ -85,6 +88,9 @@ coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref 
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 youtube-player = { group = "com.pierfrancescosoffritti.androidyoutubeplayer", name = "core", version = "13.1.0" }
+play-services-cast-framework = { group = "com.google.android.gms", name = "play-services-cast-framework", version.ref = "playServicesCast" }
+androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", version.ref = "mediarouter" }
+androidx-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
 
 # Security
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }

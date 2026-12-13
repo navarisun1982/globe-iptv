@@ -19,11 +19,11 @@ import com.globeiptv.core.model.SubtitleColorOption
 import com.globeiptv.core.model.SubtitleSizeOption
 import com.globeiptv.core.pairing.CastDevice
 import com.globeiptv.core.pairing.CastPlayRequest
-import com.globeiptv.core.pairing.DlnaCastManager
 import com.globeiptv.core.pairing.DlnaDevice
-import com.globeiptv.core.pairing.DlnaPlaybackState
 import com.globeiptv.core.pairing.GlobeCastConstants
-import com.globeiptv.core.pairing.GlobeCastSender
+import com.globeiptv.core.pairing.GoogleCastDevice
+import com.globeiptv.core.pairing.UnifiedCastSessionManager
+import com.globeiptv.core.pairing.UnifiedCastState
 import com.globeiptv.core.player.GlobePlayerController
 import com.globeiptv.core.player.NextEpisodeContext
 import com.globeiptv.core.player.OnlineSubtitle
@@ -56,8 +56,7 @@ class PlayerViewModel @Inject constructor(
     private val scraperRepository: ScraperRepository,
     private val settingsRepository: AppSettingsRepository,
     private val cloudSyncManager: CloudSyncManager,
-    private val castSender: GlobeCastSender,
-    private val dlnaCastManager: DlnaCastManager,
+    val unifiedCastManager: UnifiedCastSessionManager,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = controller.state
@@ -65,10 +64,11 @@ class PlayerViewModel @Inject constructor(
 
     val appSettings: StateFlow<AppSettings> = settingsRepository.settings
 
-    val castDevices: StateFlow<List<CastDevice>> = castSender.devices
-    val dlnaDevices: StateFlow<List<DlnaDevice>> = dlnaCastManager.devices
-    val isDlnaDiscovering: StateFlow<Boolean> = dlnaCastManager.isDiscovering
-    val dlnaPlaybackState: StateFlow<DlnaPlaybackState> = dlnaCastManager.playbackState
+    val chromecastDevices: StateFlow<List<GoogleCastDevice>> = unifiedCastManager.chromecastDevices
+    val castDevices: StateFlow<List<CastDevice>> = unifiedCastManager.globeTvDevices
+    val dlnaDevices: StateFlow<List<DlnaDevice>> = unifiedCastManager.dlnaDevices
+    val isDlnaDiscovering: StateFlow<Boolean> = unifiedCastManager.isDiscovering
+    val unifiedCastState: StateFlow<UnifiedCastState> = unifiedCastManager.state
 
     private val _castStatus = MutableStateFlow<String?>(null)
     val castStatus: StateFlow<String?> = _castStatus.asStateFlow()
@@ -88,20 +88,12 @@ class PlayerViewModel @Inject constructor(
     private var currentEntry: MediaEntryEntity? = null
     private var autoSubtitleJob: Job? = null
     private var nextEpisodeJob: Job? = null
+    private var ownedSessionId: Long = 0L
 
-    init {
-        viewModelScope.launch {
-            dlnaCastManager.devices.collect { list ->
-                list.forEach { dev ->
-                    if (dev.host.isNotBlank()) {
-                        castSender.probeHost(dev.host)
-                    }
-                }
-            }
-        }
-    }
+    fun isCurrentPlaybackOwner(): Boolean = controller.isActiveSession(ownedSessionId)
 
     fun playEntry(entryId: Long, overrideUrl: String? = null) {
+        ownedSessionId = controller.claimSession()
         viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
             val entry = catalogDao.getById(entryId, flag) ?: return@launch
@@ -115,13 +107,33 @@ class PlayerViewModel @Inject constructor(
             val isLive = entry.contentType == ContentType.LIVE.name
             val s = settingsRepository.settings.value
             controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
+            val targetUrl = overrideUrl ?: entry.streamUrl
+            val resumePos = if (isLive) 0L else (savedState?.resumePositionMs ?: 0L)
             controller.playStream(
                 title = entry.title,
-                streamUrl = overrideUrl ?: entry.streamUrl,
+                streamUrl = targetUrl,
                 isLive = isLive,
                 headers = headers,
-                resumePositionMs = if (isLive) 0L else (savedState?.resumePositionMs ?: 0L),
+                resumePositionMs = resumePos,
             )
+            // If already connected to a TV/Chromecast/DLNA, automatically cast the newly selected item and pause phone playback
+            if (unifiedCastManager.state.value.isConnected && targetUrl.isNotBlank()) {
+                val activeCast = unifiedCastManager.state.value
+                if (activeCast.streamUrl != targetUrl || activeCast.title != entry.title) {
+                    val sNow = settingsRepository.settings.value
+                    unifiedCastManager.castMediaToCurrentTarget(
+                        title = entry.title,
+                        streamUrl = targetUrl,
+                        headers = headers,
+                        isLive = isLive,
+                        startPositionMs = resumePos,
+                        subtitleColor = sNow.subtitleColor.name,
+                        subtitleSize = sNow.subtitleSize.name,
+                        artworkUrl = _artworkUrl.value,
+                    )
+                }
+                controller.pause()
+            }
             if (!isLive) {
                 fetchAndAutoApplyOnlineSubtitles(
                     title = entry.title,
@@ -140,6 +152,7 @@ class PlayerViewModel @Inject constructor(
         isLive: Boolean = false,
         headers: Map<String, String> = emptyMap(),
     ) {
+        ownedSessionId = controller.claimSession()
         currentEntry = null
         val s = settingsRepository.settings.value
         controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
@@ -163,6 +176,29 @@ class PlayerViewModel @Inject constructor(
                 headers = headers,
                 resumePositionMs = 0L,
             )
+        }
+        val resolvedHeaders = queued?.first?.getOrNull(queued.second)?.headers ?: headers
+        val resolvedUrl = queued?.first?.getOrNull(queued.second)?.streamUrl ?: streamUrl
+        if (unifiedCastManager.state.value.isConnected && resolvedUrl.isNotBlank()) {
+            val activeCast = unifiedCastManager.state.value
+            if (activeCast.streamUrl != resolvedUrl || activeCast.title != title) {
+                viewModelScope.launch {
+                    val sNow = settingsRepository.settings.value
+                    unifiedCastManager.castMediaToCurrentTarget(
+                        title = title.ifBlank { "Globe IPTV" },
+                        streamUrl = resolvedUrl,
+                        headers = resolvedHeaders,
+                        isLive = isLive,
+                        startPositionMs = 0L,
+                        subtitleColor = sNow.subtitleColor.name,
+                        subtitleSize = sNow.subtitleSize.name,
+                        artworkUrl = _artworkUrl.value,
+                    )
+                    controller.pause()
+                }
+            } else {
+                controller.pause()
+            }
         }
         if (!isLive && title.isNotBlank()) {
             val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(title)
@@ -270,7 +306,15 @@ class PlayerViewModel @Inject constructor(
                         }
                     }
                     bestPreferred != null -> {
-                        controller.selectOnlineSubtitleSmart(bestPreferred, preloadedUtf8Text = bestSynced?.second)
+                        if (unifiedCastManager.state.value.isConnected) {
+                            syncActiveDlnaSession(
+                                overrideSubtitleUrl = bestPreferred.url,
+                                overrideSubtitleLabel = bestPreferred.label,
+                            )
+                            controller.pause()
+                        } else {
+                            controller.selectOnlineSubtitleSmart(bestPreferred, preloadedUtf8Text = bestSynced?.second)
+                        }
                     }
                 }
             }
@@ -278,6 +322,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playCastRequest(req: CastPlayRequest) {
+        ownedSessionId = controller.claimSession()
         currentEntry = null
         req.subtitleColor?.let { colorName ->
             runCatching { SubtitleColorOption.valueOf(colorName) }.getOrNull()?.let(::setSubtitleColor)
@@ -291,26 +336,53 @@ class PlayerViewModel @Inject constructor(
             title = req.title,
             streamUrl = req.streamUrl,
             isLive = req.isLive,
+            headers = req.headers,
             resumePositionMs = req.positionMs,
             subtitleUri = req.subtitleUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
             subtitleLabel = req.subtitleLabel,
         )
     }
 
+    fun setActiveMediaRoute(route: String?) {
+        unifiedCastManager.setActiveMediaRoute(route)
+    }
+
     fun startCastDiscovery() {
         _castStatus.value = null
-        castSender.startDiscovery()
-        dlnaCastManager.startDiscovery()
-        dlnaCastManager.devices.value.forEach { dev ->
-            if (dev.host.isNotBlank()) {
-                castSender.probeHost(dev.host)
-            }
-        }
+        unifiedCastManager.startDiscovery()
     }
 
     fun stopCastDiscovery() {
-        castSender.stopDiscovery()
-        dlnaCastManager.stopDiscovery()
+        unifiedCastManager.stopDiscovery()
+    }
+
+    fun castCurrentStreamToChromecast(device: GoogleCastDevice) {
+        val cur = controller.state.value
+        if (cur.streamUrl.isBlank()) {
+            _castStatus.value = "No active video to cast"
+            return
+        }
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
+        val startPos = controller.currentPositionMs()
+        viewModelScope.launch {
+            _castStatus.value = "Connecting to ${device.name}..."
+            unifiedCastManager.castToChromecast(
+                device = device,
+                title = cur.title.ifBlank { "Globe IPTV" },
+                streamUrl = cur.streamUrl,
+                headers = activeHeaders,
+                isLive = cur.isLive,
+                startPositionMs = startPos,
+                subtitleUrl = cur.externalSubtitleUrl,
+                subtitleLabel = cur.externalSubtitleLabel,
+                artworkUrl = _artworkUrl.value,
+            ).onSuccess { devName ->
+                controller.pause()
+                _castStatus.value = "✓ Casting to $devName"
+            }.onFailure { err ->
+                _castStatus.value = "Chromecast failed: ${err.message}"
+            }
+        }
     }
 
     fun castCurrentStreamToDlna(device: DlnaDevice) {
@@ -323,7 +395,7 @@ class PlayerViewModel @Inject constructor(
         val startPos = controller.currentPositionMs()
         viewModelScope.launch {
             _castStatus.value = "Connecting to ${device.name}..."
-            dlnaCastManager.castToDevice(
+            unifiedCastManager.castToDlna(
                 device = device,
                 title = cur.title.ifBlank { "Globe IPTV" },
                 streamUrl = cur.streamUrl,
@@ -334,7 +406,7 @@ class PlayerViewModel @Inject constructor(
                 subtitleLabel = cur.externalSubtitleLabel,
                 artworkUrl = _artworkUrl.value,
             ).onSuccess { devName ->
-                if (cur.isPlaying) controller.togglePlayPause()
+                controller.pause()
                 _castStatus.value = "✓ Casting to $devName"
             }.onFailure { err ->
                 _castStatus.value = "DLNA Cast failed: ${err.message}"
@@ -348,67 +420,77 @@ class PlayerViewModel @Inject constructor(
         clearSubtitle: Boolean = false,
         overrideSourceIndex: Int? = null,
     ) {
-        val activeDlna = dlnaCastManager.playbackState.value
-        val device = activeDlna.device
-        if (!activeDlna.isActive || device == null) return
+        val activeCast = unifiedCastManager.state.value
+        if (!activeCast.isConnected) return
 
         val cur = controller.state.value
+        val s = settingsRepository.settings.value
+        val subUrl = when {
+            clearSubtitle -> null
+            overrideSubtitleUrl != null -> overrideSubtitleUrl
+            else -> cur.externalSubtitleUrl ?: activeCast.subtitleUrl
+        }
+        val subLabel = when {
+            clearSubtitle -> null
+            overrideSubtitleLabel != null -> overrideSubtitleLabel
+            else -> cur.externalSubtitleLabel ?: activeCast.subtitleLabel
+        }
+
+        if (overrideSourceIndex == null && (overrideSubtitleUrl != null || clearSubtitle)) {
+            unifiedCastManager.updateSubtitleOnActiveCast(
+                subtitleUrl = subUrl,
+                subtitleLabel = subLabel,
+                subtitleColor = s.subtitleColor.name,
+                subtitleSize = s.subtitleSize.name,
+            )
+            return
+        }
+
         val candidate = overrideSourceIndex?.let { cur.availableSources.getOrNull(it) }
             ?: cur.availableSources.getOrNull(cur.activeSourceIndex)
         val streamUrl = candidate?.streamUrl?.takeIf { it.isNotBlank() } ?: cur.streamUrl
         if (streamUrl.isBlank()) return
         val headers = candidate?.headers.orEmpty()
-        val subUrl = when {
-            clearSubtitle -> null
-            overrideSubtitleUrl != null -> overrideSubtitleUrl
-            else -> cur.externalSubtitleUrl ?: activeDlna.subtitleUrl
-        }
-        val subLabel = when {
-            clearSubtitle -> null
-            overrideSubtitleLabel != null -> overrideSubtitleLabel
-            else -> cur.externalSubtitleLabel ?: activeDlna.subtitleLabel
-        }
-        val resumeMs = activeDlna.positionMs.coerceAtLeast(0L)
+        val resumeMs = activeCast.positionMs.coerceAtLeast(0L)
         viewModelScope.launch {
-            dlnaCastManager.castToDevice(
-                device = device,
-                title = cur.title.ifBlank { activeDlna.title.ifBlank { "Globe IPTV" } },
+            unifiedCastManager.castMediaToCurrentTarget(
+                title = cur.title.ifBlank { activeCast.title.ifBlank { "Globe IPTV" } },
                 streamUrl = streamUrl,
                 headers = headers,
                 isLive = cur.isLive,
                 startPositionMs = resumeMs,
                 subtitleUrl = subUrl,
                 subtitleLabel = subLabel,
-                artworkUrl = _artworkUrl.value ?: activeDlna.artworkUrl,
+                subtitleColor = s.subtitleColor.name,
+                subtitleSize = s.subtitleSize.name,
+                artworkUrl = _artworkUrl.value ?: activeCast.artworkUrl,
             )
-            if (controller.state.value.isPlaying) {
-                controller.togglePlayPause()
-            }
+            controller.pause()
         }
     }
 
-    fun dlnaTogglePlayPause() {
-        viewModelScope.launch { dlnaCastManager.togglePlayPause() }
-    }
+    fun dlnaTogglePlayPause() = unifiedCastManager.togglePlayPause()
 
-    fun dlnaSeekBy(deltaMs: Long) {
-        viewModelScope.launch { dlnaCastManager.seekBy(deltaMs) }
-    }
+    fun dlnaSeekBy(deltaMs: Long) = unifiedCastManager.seekBy(deltaMs)
 
-    fun dlnaSeekTo(positionMs: Long) {
-        viewModelScope.launch { dlnaCastManager.seekTo(positionMs) }
-    }
+    fun dlnaSeekTo(positionMs: Long) = unifiedCastManager.seekTo(positionMs)
 
-    fun dlnaAdjustVolume(delta: Int) {
-        viewModelScope.launch { dlnaCastManager.adjustVolume(delta) }
-    }
+    fun dlnaAdjustVolume(delta: Int) = unifiedCastManager.adjustVolume(delta)
 
-    fun dlnaToggleMute() {
-        viewModelScope.launch { dlnaCastManager.toggleMute() }
-    }
+    fun dlnaToggleMute() = unifiedCastManager.toggleMute()
+
+    fun remoteSetPlaybackSpeed(speed: Float) = unifiedCastManager.setPlaybackSpeed(speed)
 
     fun dlnaStopCasting() {
-        viewModelScope.launch { dlnaCastManager.stopCasting() }
+        viewModelScope.launch {
+            val lastPos = unifiedCastManager.disconnectAndStop()
+            val cur = controller.state.value
+            if (!cur.isLive && lastPos > 0L && cur.streamUrl.isNotBlank()) {
+                controller.seekTo(lastPos)
+                controller.pause()
+            }
+            _castStatus.value = null
+        }
     }
 
     fun castCurrentStreamTo(host: String, port: Int = GlobeCastConstants.CAST_PORT) {
@@ -417,30 +499,32 @@ class PlayerViewModel @Inject constructor(
             _castStatus.value = "No active video to cast"
             return
         }
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
         val s = settingsRepository.settings.value
         val subUrl = cur.externalSubtitleUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
         val subLabel = cur.externalSubtitleLabel
         viewModelScope.launch {
             _castStatus.value = "Connecting to TV ($host)..."
-            val req = CastPlayRequest(
-                title = cur.title,
+            unifiedCastManager.castToGlobeTv(
+                host = host,
+                port = port,
+                title = cur.title.ifBlank { "Globe IPTV" },
                 streamUrl = cur.streamUrl,
+                headers = activeHeaders,
                 isLive = cur.isLive,
-                positionMs = controller.currentPositionMs(),
+                startPositionMs = controller.currentPositionMs(),
                 subtitleUrl = subUrl,
                 subtitleLabel = subLabel,
                 subtitleColor = s.subtitleColor.name,
                 subtitleSize = s.subtitleSize.name,
-            )
-            castSender.castToDevice(host, port, req)
-                .onSuccess { devName ->
-                    if (cur.isPlaying) controller.togglePlayPause()
-                    val subNote = if (subUrl != null) " + Subtitles" else ""
-                    _castStatus.value = "✓ Casted to $devName$subNote"
-                }
-                .onFailure { err ->
-                    _castStatus.value = "Cast failed: ${err.message}"
-                }
+                artworkUrl = _artworkUrl.value,
+            ).onSuccess { devName ->
+                controller.pause()
+                val subNote = if (subUrl != null) " + Subtitles" else ""
+                _castStatus.value = "✓ Casted to $devName$subNote"
+            }.onFailure { err ->
+                _castStatus.value = "Cast failed: ${err.message}"
+            }
         }
     }
 
@@ -514,6 +598,21 @@ class PlayerViewModel @Inject constructor(
                     startIndex = 0,
                     isLive = false,
                 )
+                if (unifiedCastManager.state.value.isConnected && ranked.isNotEmpty()) {
+                    val first = ranked.first()
+                    val sNow = settingsRepository.settings.value
+                    unifiedCastManager.castMediaToCurrentTarget(
+                        title = nextTitle,
+                        streamUrl = first.streamUrl,
+                        headers = first.headers,
+                        isLive = false,
+                        startPositionMs = 0L,
+                        subtitleColor = sNow.subtitleColor.name,
+                        subtitleSize = sNow.subtitleSize.name,
+                        artworkUrl = _artworkUrl.value,
+                    )
+                    controller.pause()
+                }
                 fetchAndAutoApplyOnlineSubtitles(
                     title = ctx.seriesTitle,
                     year = ctx.year,
@@ -539,11 +638,15 @@ class PlayerViewModel @Inject constructor(
 
     fun selectOnlineSubtitle(sub: OnlineSubtitle) {
         viewModelScope.launch {
-            controller.selectOnlineSubtitleSmart(sub)
-            syncActiveDlnaSession(
-                overrideSubtitleUrl = controller.state.value.externalSubtitleUrl ?: sub.url,
-                overrideSubtitleLabel = controller.state.value.externalSubtitleLabel ?: sub.label,
-            )
+            if (unifiedCastManager.state.value.isConnected) {
+                syncActiveDlnaSession(
+                    overrideSubtitleUrl = sub.url,
+                    overrideSubtitleLabel = sub.label,
+                )
+                controller.pause()
+            } else {
+                controller.selectOnlineSubtitleSmart(sub)
+            }
         }
     }
 
@@ -566,8 +669,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun loadExternalSubtitle(uri: Uri, label: String) {
-        controller.loadExternalSubtitle(uri, label)
-        syncActiveDlnaSession(overrideSubtitleUrl = uri.toString(), overrideSubtitleLabel = label)
+        if (unifiedCastManager.state.value.isConnected) {
+            syncActiveDlnaSession(overrideSubtitleUrl = uri.toString(), overrideSubtitleLabel = label)
+            controller.pause()
+        } else {
+            controller.loadExternalSubtitle(uri, label)
+        }
     }
 
     fun setSubtitleSize(size: SubtitleSizeOption) {
@@ -593,6 +700,9 @@ class PlayerViewModel @Inject constructor(
     fun disableSubtitles() {
         controller.disableSubtitles()
         syncActiveDlnaSession(clearSubtitle = true)
+        if (unifiedCastManager.state.value.isConnected) {
+            controller.pause()
+        }
     }
 
     fun refreshPosition() = controller.refreshPosition()
@@ -600,22 +710,31 @@ class PlayerViewModel @Inject constructor(
     fun saveProgressAndStop() {
         autoSubtitleJob?.cancel()
         val entry = currentEntry
-        val pos = controller.currentPositionMs()
-        val dur = controller.state.value.durationMs
-        controller.stop()
-        if (entry != null) {
-            viewModelScope.launch {
-                val existing = userStateDao.getByKey(entry.contentKey)
-                userStateDao.upsert(
-                    UserMediaStateEntity(
-                        contentKey = entry.contentKey,
-                        isFavorite = existing?.isFavorite ?: false,
-                        lastWatchedAt = System.currentTimeMillis(),
-                        resumePositionMs = pos,
-                        durationMs = dur,
-                    ),
-                )
-                cloudSyncManager.schedulePushAsync()
+        val isOwner = isCurrentPlaybackOwner()
+        val castPos = unifiedCastManager.state.value.takeIf { it.isConnected }?.positionMs ?: 0L
+        val localPos = if (isOwner) controller.currentPositionMs() else 0L
+        val pos = if (castPos > 0L) castPos else localPos
+        val dur = if (castPos > 0L) {
+            unifiedCastManager.state.value.durationMs.takeIf { it > 0L } ?: controller.state.value.durationMs
+        } else {
+            controller.state.value.durationMs
+        }
+        controller.stopIfOwner(ownedSessionId)
+        if (entry != null && pos > 0L) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching {
+                    val existing = userStateDao.getByKey(entry.contentKey)
+                    userStateDao.upsert(
+                        UserMediaStateEntity(
+                            contentKey = entry.contentKey,
+                            isFavorite = existing?.isFavorite ?: false,
+                            lastWatchedAt = System.currentTimeMillis(),
+                            resumePositionMs = pos,
+                            durationMs = dur,
+                        ),
+                    )
+                    cloudSyncManager.schedulePushAsync()
+                }
             }
         }
     }

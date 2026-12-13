@@ -32,7 +32,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -56,15 +59,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonPin
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SpaceDashboard
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -121,6 +143,7 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -140,6 +163,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -223,12 +247,23 @@ class GlobeMobileApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var cloudSyncManager: com.globeiptv.feature.settings.CloudSyncManager
 
+    @Inject
+    lateinit var unifiedCastManager: com.globeiptv.core.pairing.UnifiedCastSessionManager
+
+    @Inject
+    lateinit var castNotificationManager: CastNotificationManager
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         appScope.launch {
             scraperRepository.autoSyncProvidersIfNeeded()
+        }
+        appScope.launch {
+            unifiedCastManager.state.collect { castState ->
+                castNotificationManager.update(castState)
+            }
         }
         cloudSyncManager.pullInBackground()
     }
@@ -270,19 +305,71 @@ private val GlobeMobileColorScheme = darkColorScheme(
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @Inject
+    lateinit var unifiedCastManager: com.globeiptv.core.pairing.UnifiedCastSessionManager
+
+    @Volatile
+    private var isOnPlayerRoute: Boolean = false
+
+    private val openRemoteSeq = mutableStateOf(0)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (intent?.getBooleanExtra(CastNotificationManager.EXTRA_OPEN_REMOTE, false) == true) {
+            openRemoteSeq.value += 1
+        }
         setContent {
             MaterialTheme(colorScheme = GlobeMobileColorScheme) {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    GlobeMobileRoot()
+                    GlobeMobileRoot(
+                        unifiedCastManager = unifiedCastManager,
+                        openRemoteSeq = openRemoteSeq.value,
+                        onPlayerRouteChanged = { isOnPlayerRoute = it },
+                    )
                     if (showSplash) {
                         GlobeMobileSplashOverlay(onFinished = { showSplash = false })
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(CastNotificationManager.EXTRA_OPEN_REMOTE, false)) {
+            openRemoteSeq.value += 1
+        }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (isOnPlayerRoute && unifiedCastManager.state.value.isConnected && event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
+                    unifiedCastManager.adjustVolume(+5)
+                    return true
+                }
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    unifiedCastManager.adjustVolume(-5)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 
@@ -489,6 +576,9 @@ private fun GlobeMobileSplashOverlay(onFinished: () -> Unit) {
 
 @Composable
 private fun GlobeMobileRoot(
+    unifiedCastManager: com.globeiptv.core.pairing.UnifiedCastSessionManager,
+    openRemoteSeq: Int = 0,
+    onPlayerRouteChanged: (Boolean) -> Unit = {},
     homeViewModel: HomeViewModel = hiltViewModel(),
     updateViewModel: UpdateViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel(),
@@ -496,12 +586,29 @@ private fun GlobeMobileRoot(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: "home"
+    val isPlayerRoute = currentRoute.startsWith("player")
+    val castState by unifiedCastManager.state.collectAsStateWithLifecycle()
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val appSettings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val showUpdateDialog by updateViewModel.showDialog.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isPlayerRoute) {
+        onPlayerRouteChanged(isPlayerRoute)
+    }
+
+    LaunchedEffect(openRemoteSeq) {
+        if (openRemoteSeq > 0 && castState.isConnected && !isPlayerRoute) {
+            val target = castState.activeMediaRoute
+            if (!target.isNullOrBlank()) {
+                navController.navigate(target) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = true)
@@ -656,7 +763,141 @@ private fun GlobeMobileRoot(
             }
         },
     ) {
-        Scaffold(containerColor = GlobeColors.NearBlack) { innerPadding ->
+        Scaffold(
+            containerColor = GlobeColors.NearBlack,
+            bottomBar = {
+                if (castState.isConnected && !isPlayerRoute) {
+                    Surface(
+                        color = Color(0xF5111622),
+                        tonalElevation = 8.dp,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .clickable {
+                                val target = castState.activeMediaRoute
+                                if (!target.isNullOrBlank()) {
+                                    navController.navigate(target) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                    ) {
+                        Column {
+                            // Subtle progress bar at top of Mini Bar
+                            if (!castState.isLive && castState.durationMs > 0L) {
+                                val prog = (castState.positionMs.toFloat() / castState.durationMs.toFloat()).coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.5.dp)
+                                        .background(GlobeColors.SurfaceContainerHigh),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(prog)
+                                            .background(GlobeColors.ElectricCyan),
+                                    )
+                                }
+                            } else {
+                                HorizontalDivider(color = GlobeColors.ElectricCyan.copy(alpha = 0.45f), thickness = 1.5.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(GlobeColors.SurfaceContainerHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!castState.artworkUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = castState.artworkUrl,
+                                            contentDescription = castState.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.CastConnected,
+                                            contentDescription = null,
+                                            tint = GlobeColors.ElectricCyan,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = castState.title.ifBlank { "Casting to TV" },
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CastConnected,
+                                            contentDescription = null,
+                                            tint = GlobeColors.ElectricCyan,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Playing on ${castState.deviceName}",
+                                            color = GlobeColors.ElectricCyan,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { unifiedCastManager.togglePlayPause() },
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(GlobeColors.ElectricCyan),
+                                ) {
+                                    Icon(
+                                        imageVector = if (castState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (castState.isPlaying) "Pause" else "Play",
+                                        tint = GlobeColors.OnPrimary,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch { unifiedCastManager.disconnectAndStop() }
+                                    },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(GlobeColors.Error.copy(alpha = 0.22f)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = "Stop Casting",
+                                        tint = GlobeColors.Error,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
             NavHost(
                 navController = navController,
                 startDestination = "home",
@@ -2733,8 +2974,10 @@ private fun MobilePlayerScreen(
 ) {
     LaunchedEffect(entryId, directUrl) {
         if (entryId != null) {
+            viewModel.setActiveMediaRoute("player/$entryId")
             viewModel.playEntry(entryId)
         } else if (!directUrl.isNullOrBlank()) {
+            viewModel.setActiveMediaRoute("player_url?title=${Uri.encode(directTitle.orEmpty())}&url=${Uri.encode(directUrl)}")
             viewModel.playDirectUrl(title = directTitle.orEmpty(), streamUrl = directUrl)
         }
     }
@@ -2751,10 +2994,11 @@ private fun MobilePlayerScreen(
         SubtitleSizeOption.EXTRA_LARGE -> 0.088f
     }
     val subColorArgb = appSettings.subtitleColor.argb
+    val chromecastDevices by viewModel.chromecastDevices.collectAsStateWithLifecycle()
     val castDevices by viewModel.castDevices.collectAsStateWithLifecycle()
     val dlnaDevices by viewModel.dlnaDevices.collectAsStateWithLifecycle()
     val isDlnaDiscovering by viewModel.isDlnaDiscovering.collectAsStateWithLifecycle()
-    val dlnaState by viewModel.dlnaPlaybackState.collectAsStateWithLifecycle()
+    val dlnaState by viewModel.unifiedCastState.collectAsStateWithLifecycle()
     val castStatus by viewModel.castStatus.collectAsStateWithLifecycle()
     val artworkUrl by viewModel.artworkUrl.collectAsStateWithLifecycle()
     val nextEpisodeContext by viewModel.nextEpisodeContext.collectAsStateWithLifecycle()
@@ -3100,7 +3344,7 @@ private fun MobilePlayerScreen(
     if (showCastDialog) {
         val activeSubLabel = state.externalSubtitleLabel
         val hasActiveSub = !state.externalSubtitleUrl.isNullOrBlank()
-        val hasAnyDevice = castDevices.isNotEmpty() || dlnaDevices.isNotEmpty()
+        val hasAnyDevice = chromecastDevices.isNotEmpty() || castDevices.isNotEmpty() || dlnaDevices.isNotEmpty()
 
         AlertDialog(
             onDismissRequest = { showCastDialog = false },
@@ -3111,7 +3355,22 @@ private fun MobilePlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Cast to TV", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (dlnaState.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                            contentDescription = null,
+                            tint = GlobeColors.ElectricCyan,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            if (dlnaState.isConnected) "Connected to TV" else "Cast to TV",
+                            color = GlobeColors.OnSurface,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     TextButton(onClick = { viewModel.startCastDiscovery() }) {
                         if (isDlnaDiscovering) {
                             CircularProgressIndicator(
@@ -3134,6 +3393,62 @@ private fun MobilePlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
+                    // Active Connection Card with Disconnect & Stop TV button
+                    if (dlnaState.isConnected) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(GlobeColors.PrimaryContainer.copy(alpha = 0.55f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CastConnected,
+                                    contentDescription = null,
+                                    tint = GlobeColors.ElectricCyan,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        dlnaState.deviceName,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Black,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "Active TV Session • ${dlnaState.targetType.name.replace('_', ' ')}",
+                                        color = GlobeColors.ElectricCyan,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.dlnaStopCasting()
+                                    showCastDialog = false
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GlobeColors.Error,
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Disconnect & Stop TV", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        HorizontalDivider(color = GlobeColors.SurfaceContainerHigh)
+                    }
+
                     if (!hasAnyDevice) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -3153,7 +3468,7 @@ private fun MobilePlayerScreen(
                             }
                             Text(
                                 if (isDlnaDiscovering) {
-                                    "Looking for TVs on your Wi-Fi..."
+                                    "Looking for Chromecast, Globe TV & DLNA on Wi-Fi..."
                                 } else {
                                     "No TV found yet — make sure your TV is ON and on the same Wi-Fi."
                                 },
@@ -3162,10 +3477,59 @@ private fun MobilePlayerScreen(
                             )
                         }
                     } else {
-                        // Unified Device List: Globe TV App devices first, then Direct DLNA TVs (both kept so user chooses)
+                        // 1. Chromecast (Google Cast)
+                        if (chromecastDevices.isNotEmpty()) {
+                            Text(
+                                "Chromecast (Google Cast • Auto-Switch TV)",
+                                color = Color(0xFF81C784),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            chromecastDevices.forEach { dev ->
+                                Button(
+                                    onClick = {
+                                        viewModel.castCurrentStreamToChromecast(dev)
+                                        showCastDialog = false
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1D3B2B),
+                                        contentColor = Color.White,
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.Start, modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Cast,
+                                                contentDescription = null,
+                                                tint = Color(0xFF81C784),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                dev.name,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            "Chromecast • ${dev.description}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF81C784),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Globe TV App
                         if (castDevices.isNotEmpty()) {
                             Text(
-                                "Globe TV App (Full Control & Auto-Open)",
+                                "Globe TV App (Full Control & Subtitles)",
                                 color = GlobeColors.ElectricCyan,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -3189,7 +3553,7 @@ private fun MobilePlayerScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Icon(
-                                                Icons.Default.Cast,
+                                                Icons.Rounded.Tv,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(16.dp),
                                             )
@@ -3201,7 +3565,7 @@ private fun MobilePlayerScreen(
                                             )
                                         }
                                         Text(
-                                            "Globe TV App • Subtitles & Full Control • ${dev.host}",
+                                            "Globe TV App • 2-Way Remote & Subtitles • ${dev.host}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = GlobeColors.OnPrimary.copy(alpha = 0.85f),
                                         )
@@ -3210,6 +3574,7 @@ private fun MobilePlayerScreen(
                             }
                         }
 
+                        // 3. Direct Cast (DLNA)
                         if (dlnaDevices.isNotEmpty()) {
                             Text(
                                 "Direct Cast (DLNA • Built-in TV Player)",
@@ -3436,36 +3801,23 @@ private fun MobilePlayerScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (state.availableSources.size > 1) {
-                            TextButton(
+                            IconButton(
                                 onClick = {
                                     controlsTouchSeq++
                                     showSourcesDialog = true
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Text(
-                                    "Sources (${state.availableSources.size})",
-                                    color = GlobeColors.ElectricCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
+                                Icon(Icons.Rounded.Layers, contentDescription = "Sources", tint = GlobeColors.ElectricCyan)
                             }
                         }
                         if (state.videoQualities.size > 1) {
-                            val activeQ = state.videoQualities.firstOrNull { it.isSelected }?.label ?: "Auto"
-                            TextButton(
+                            IconButton(
                                 onClick = {
                                     controlsTouchSeq++
                                     showQualityDialog = true
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Text(
-                                    activeQ,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
+                                Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", tint = Color.White)
                             }
                         }
                         IconButton(onClick = {
@@ -3477,18 +3829,30 @@ private fun MobilePlayerScreen(
                         }) {
                             Icon(Icons.Default.AspectRatio, contentDescription = "Aspect", tint = Color.White)
                         }
-                        TextButton(onClick = {
+                        IconButton(onClick = {
                             val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
                             val next = speeds[(speeds.indexOf(state.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
                             viewModel.setPlaybackSpeed(next)
                         }) {
-                            Text("${state.playbackSpeed}x", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Icon(
+                                Icons.Rounded.Speed,
+                                contentDescription = "Speed ${state.playbackSpeed}x",
+                                tint = if (state.playbackSpeed != 1.0f) GlobeColors.ElectricCyan else Color.White,
+                            )
                         }
                         IconButton(onClick = { showTracksDialog = true }) {
-                            Icon(Icons.Default.ClosedCaption, contentDescription = "Tracks", tint = Color.White)
+                            Icon(
+                                Icons.Rounded.ClosedCaption,
+                                contentDescription = "Tracks",
+                                tint = if (!state.externalSubtitleUrl.isNullOrBlank()) Color(0xFF81C784) else Color.White,
+                            )
                         }
                         IconButton(onClick = { showCastDialog = true }) {
-                            Icon(Icons.Default.Cast, contentDescription = "Cast to TV", tint = GlobeColors.ElectricCyan)
+                            Icon(
+                                imageVector = if (dlnaState.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                contentDescription = if (dlnaState.isConnected) "Connected to TV" else "Cast to TV",
+                                tint = if (dlnaState.isConnected) GlobeColors.ElectricCyan else Color.White,
+                            )
                         }
                         IconButton(onClick = {
                             if (state.streamUrl.isNotBlank()) {
@@ -3603,8 +3967,8 @@ private fun MobilePlayerScreen(
             }
         }
 
-        // Full-Screen Player-Style DLNA Remote Control Overlay (Artwork + Full Player Controls)
-        if (dlnaState.isActive) {
+        // Full-Screen Dedicated TV Remote Control UI (Unified for Chromecast, Globe TV App, and DLNA)
+        if (dlnaState.isConnected) {
             var dlnaScrubbing by remember { mutableStateOf(false) }
             var dlnaScrubPosMs by remember { mutableStateOf(0L) }
             val displayedPos = if (dlnaScrubbing) dlnaScrubPosMs else dlnaState.positionMs
@@ -3617,7 +3981,7 @@ private fun MobilePlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF0A0D14))
-                    .clickable(enabled = false) {},
+                    .pointerInput(Unit) {},
             ) {
                 if (!remoteArtwork.isNullOrBlank()) {
                     AsyncImage(
@@ -3633,21 +3997,22 @@ private fun MobilePlayerScreen(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color(0xCC07090F),
-                                    Color(0x9907090F),
-                                    Color(0xE607090F),
+                                    Color(0xD907090F),
+                                    Color(0xA607090F),
+                                    Color(0xEB07090F),
                                     Color(0xFA07090F),
                                 ),
                             ),
                         ),
                 )
 
-                // Top Player Bar (Back + Title + Sources + Quality + CC/Tracks + Switch TV)
+                // Top Remote Bar (Back to Mini Bar + Title/Device + Icon-First Sources/CC/CastConnected)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -3655,211 +4020,316 @@ private fun MobilePlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f),
                     ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f)),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Minimize to Mini Bar", tint = Color.White)
                         }
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = dlnaState.title.ifBlank { state.title },
                                 color = Color.White,
                                 fontWeight = FontWeight.Black,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = "Casting to ${dlnaState.device?.name ?: "Smart TV"}",
-                                color = GlobeColors.ElectricCyan,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CastConnected,
+                                    contentDescription = null,
+                                    tint = GlobeColors.ElectricCyan,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = dlnaState.deviceName.ifBlank { "Smart TV" },
+                                    color = GlobeColors.ElectricCyan,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (state.availableSources.size > 1) {
-                            TextButton(
+                            IconButton(
                                 onClick = { showSourcesDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.10f)),
                             ) {
-                                Text(
-                                    "Sources (${state.availableSources.size})",
-                                    color = GlobeColors.ElectricCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
+                                Icon(Icons.Rounded.Layers, contentDescription = "Sources", tint = GlobeColors.ElectricCyan)
                             }
                         }
-                        TextButton(
-                            onClick = { showQualityDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text("Quality", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        }
-                        TextButton(
+                        IconButton(
                             onClick = { showTracksDialog = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (hasSub) Color(0x3381C784) else Color.White.copy(alpha = 0.10f)),
                         ) {
-                            Text(
-                                "CC / Tracks",
-                                color = if (hasSub) Color(0xFF81C784) else Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                            Icon(
+                                Icons.Rounded.ClosedCaption,
+                                contentDescription = "Subtitles",
+                                tint = if (hasSub) Color(0xFF81C784) else Color.White,
                             )
                         }
-                        IconButton(onClick = { showCastDialog = true }) {
-                            Icon(Icons.Default.Cast, contentDescription = "Switch TV", tint = GlobeColors.ElectricCyan)
+                        IconButton(
+                            onClick = { showCastDialog = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(GlobeColors.ElectricCyan.copy(alpha = 0.22f)),
+                        ) {
+                            Icon(Icons.Rounded.CastConnected, contentDescription = "Cast Options / Disconnect", tint = GlobeColors.ElectricCyan)
                         }
                     }
                 }
 
-                // Center Transport Controls
+                // Center Sleek Circular Media Transport Controls
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedButton(
+                        IconButton(
                             onClick = { viewModel.dlnaSeekBy(-30_000L) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) { Text("-30s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
-
-                        OutlinedButton(
-                            onClick = { viewModel.dlnaSeekBy(-seekStepMs) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) { Text("-${appSettings.seekStepSeconds}s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
-
-                        Button(
-                            onClick = { viewModel.dlnaTogglePlayPause() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = GlobeColors.ElectricCyan,
-                                contentColor = GlobeColors.OnPrimary,
-                            ),
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f)),
                         ) {
-                            Text(
-                                if (dlnaState.isPlaying) "Pause" else "Play",
-                                fontWeight = FontWeight.Black,
-                                fontSize = 15.sp,
+                            Icon(Icons.Rounded.Replay30, contentDescription = "Rewind 30s", tint = Color.White, modifier = Modifier.size(26.dp))
+                        }
+
+                        IconButton(
+                            onClick = { viewModel.dlnaSeekBy(-seekStepMs) },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind ${appSettings.seekStepSeconds}s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+
+                        IconButton(
+                            onClick = { viewModel.dlnaTogglePlayPause() },
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(CircleShape)
+                                .background(GlobeColors.ElectricCyan),
+                        ) {
+                            Icon(
+                                imageVector = if (dlnaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (dlnaState.isPlaying) "Pause TV" else "Play TV",
+                                tint = GlobeColors.OnPrimary,
+                                modifier = Modifier.size(42.dp),
                             )
                         }
 
-                        OutlinedButton(
+                        IconButton(
                             onClick = { viewModel.dlnaSeekBy(seekStepMs) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) { Text("+${appSettings.seekStepSeconds}s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward ${appSettings.seekStepSeconds}s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
 
-                        OutlinedButton(
+                        IconButton(
                             onClick = { viewModel.dlnaSeekBy(30_000L) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) { Text("+30s", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f)),
+                        ) {
+                            Icon(Icons.Rounded.Forward30, contentDescription = "Forward 30s", tint = Color.White, modifier = Modifier.size(26.dp))
+                        }
+                    }
+
+                    // Next Episode pill if watching a series
+                    nextEpisodeContext?.let { nextCtx ->
+                        Button(
+                            onClick = { viewModel.playNextEpisode() },
+                            enabled = !isLoadingNextEpisode,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = GlobeColors.ElectricCyan, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (isLoadingNextEpisode) "Loading ${nextCtx.formattedNextCode()}..." else "Next Episode • ${nextCtx.formattedNextCode()}",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
 
-                // Bottom Bar: Seek Slider + Subtitle Status + Volume + Stop TV
+                // Bottom Bar: Synced Seek Slider + Sleek TV Volume + Speed + Stop TV
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (!dlnaState.isLive && dlnaState.durationMs > 0L) {
-                        Slider(
-                            value = (displayedPos.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f),
-                            onValueChange = { frac ->
-                                dlnaScrubbing = true
-                                dlnaScrubPosMs = (frac * totalDur).toLong()
-                            },
-                            onValueChangeFinished = {
-                                viewModel.dlnaSeekTo(dlnaScrubPosMs)
-                                dlnaScrubbing = false
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = GlobeColors.ElectricCyan,
-                                activeTrackColor = GlobeColors.ElectricCyan,
-                                inactiveTrackColor = GlobeColors.SurfaceContainerHigh,
-                            ),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(formatMs(displayedPos), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                            Text(formatMs(dlnaState.durationMs), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                        LtrTemporalBox(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Slider(
+                                    value = (displayedPos.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f),
+                                    onValueChange = { frac ->
+                                        dlnaScrubbing = true
+                                        dlnaScrubPosMs = (frac * totalDur).toLong()
+                                    },
+                                    onValueChangeFinished = {
+                                        viewModel.dlnaSeekTo(dlnaScrubPosMs)
+                                        dlnaScrubbing = false
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = GlobeColors.ElectricCyan,
+                                        activeTrackColor = GlobeColors.ElectricCyan,
+                                        inactiveTrackColor = GlobeColors.SurfaceContainerHigh,
+                                    ),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(formatMs(displayedPos), color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(formatMs(dlnaState.durationMs), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     } else {
-                        Text(
-                            if (dlnaState.isLive) "● LIVE on TV" else "Playing on TV (${dlnaState.transportState})",
-                            color = GlobeColors.ElectricCyan,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(GlobeColors.ElectricCyan),
+                            )
+                            Text(
+                                if (dlnaState.isLive) "LIVE on ${dlnaState.deviceName}" else "Playing on ${dlnaState.deviceName}",
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
 
+                    // Bottom Action Strip: TV Volume + Speed + Stop TV
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (hasSub) {
-                                "CC Active: ${activeSubLabel ?: "Subtitles"}"
-                            } else {
-                                "CC Off • Tap CC / Tracks to enable"
-                            },
-                            color = if (hasSub) Color(0xFF81C784) else GlobeColors.OnSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        // TV Volume Control Pill
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.dlnaAdjustVolume(-5) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.VolumeDown, contentDescription = "Volume Down", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { viewModel.dlnaToggleMute() },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (dlnaState.isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                    contentDescription = "Mute",
+                                    tint = if (dlnaState.isMuted) GlobeColors.Error else GlobeColors.ElectricCyan,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Text(
+                                text = if (dlnaState.isMuted) "0%" else "${dlnaState.volume}%",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            IconButton(
+                                onClick = { viewModel.dlnaAdjustVolume(+5) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.VolumeUp, contentDescription = "Volume Up", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (dlnaState.device?.renderingControlUrl != null) {
-                                OutlinedButton(
-                                    onClick = { viewModel.dlnaAdjustVolume(-5) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                ) { Text("Vol -", color = Color.White, fontSize = 11.sp) }
-                                OutlinedButton(
-                                    onClick = { viewModel.dlnaToggleMute() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            // Playback Speed Toggle (Globe TV & Chromecast)
+                            if (dlnaState.targetType != com.globeiptv.core.pairing.CastTargetType.DLNA) {
+                                IconButton(
+                                    onClick = {
+                                        val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                        val next = speeds[(speeds.indexOf(dlnaState.playbackSpeed).let { if (it < 0) 1 else it } + 1) % speeds.size]
+                                        viewModel.remoteSetPlaybackSpeed(next)
+                                    },
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f)),
                                 ) {
-                                    Text(
-                                        if (dlnaState.isMuted) "Muted" else "${dlnaState.volume}%",
-                                        color = GlobeColors.ElectricCyan,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
+                                    Icon(
+                                        Icons.Rounded.Speed,
+                                        contentDescription = "Speed ${dlnaState.playbackSpeed}x",
+                                        tint = if (dlnaState.playbackSpeed != 1.0f) GlobeColors.ElectricCyan else Color.White,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = { viewModel.dlnaAdjustVolume(+5) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                ) { Text("Vol +", color = Color.White, fontSize = 11.sp) }
                             }
+
+                            // Stop TV / Disconnect Button
                             Button(
                                 onClick = { viewModel.dlnaStopCasting() },
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.Error, contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             ) {
-                                Text("Stop TV", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Stop TV", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
                     }

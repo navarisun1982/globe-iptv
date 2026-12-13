@@ -49,47 +49,61 @@ abstract class GlobeDatabase : RoomDatabase() {
             }
         }
 
+        private fun ensureFts5Schema(connection: SQLiteConnection) {
+            // External-content FTS5 virtual table: avoids duplicating 1M titles on 8GB TV flash.
+            connection.execSQL(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS media_entries_fts USING fts5(
+                    search_title,
+                    group_name,
+                    content='media_entries',
+                    content_rowid='id',
+                    tokenize='unicode61 remove_diacritics 2'
+                )
+                """.trimIndent(),
+            )
+            connection.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS media_entries_ai AFTER INSERT ON media_entries BEGIN
+                    INSERT INTO media_entries_fts(rowid, search_title, group_name)
+                    VALUES (new.id, new.search_title, new.group_name);
+                END
+                """.trimIndent(),
+            )
+            connection.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS media_entries_ad AFTER DELETE ON media_entries BEGIN
+                    INSERT INTO media_entries_fts(media_entries_fts, rowid, search_title, group_name)
+                    VALUES ('delete', old.id, old.search_title, old.group_name);
+                END
+                """.trimIndent(),
+            )
+            connection.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS media_entries_au AFTER UPDATE ON media_entries BEGIN
+                    INSERT INTO media_entries_fts(media_entries_fts, rowid, search_title, group_name)
+                    VALUES ('delete', old.id, old.search_title, old.group_name);
+                    INSERT INTO media_entries_fts(rowid, search_title, group_name)
+                    VALUES (new.id, new.search_title, new.group_name);
+                END
+                """.trimIndent(),
+            )
+        }
+
         val FTS5_CALLBACK = object : Callback() {
             override fun onCreate(connection: SQLiteConnection) {
                 super.onCreate(connection)
-                // External-content FTS5 virtual table: avoids duplicating 1M titles on 8GB TV flash.
-                connection.execSQL(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS media_entries_fts USING fts5(
-                        search_title,
-                        group_name,
-                        content='media_entries',
-                        content_rowid='id',
-                        tokenize='unicode61 remove_diacritics 2'
-                    )
-                    """.trimIndent(),
-                )
-                connection.execSQL(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS media_entries_ai AFTER INSERT ON media_entries BEGIN
-                        INSERT INTO media_entries_fts(rowid, search_title, group_name)
-                        VALUES (new.id, new.search_title, new.group_name);
-                    END
-                    """.trimIndent(),
-                )
-                connection.execSQL(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS media_entries_ad AFTER DELETE ON media_entries BEGIN
-                        INSERT INTO media_entries_fts(media_entries_fts, rowid, search_title, group_name)
-                        VALUES ('delete', old.id, old.search_title, old.group_name);
-                    END
-                    """.trimIndent(),
-                )
-                connection.execSQL(
-                    """
-                    CREATE TRIGGER IF NOT EXISTS media_entries_au AFTER UPDATE ON media_entries BEGIN
-                        INSERT INTO media_entries_fts(media_entries_fts, rowid, search_title, group_name)
-                        VALUES ('delete', old.id, old.search_title, old.group_name);
-                        INSERT INTO media_entries_fts(rowid, search_title, group_name)
-                        VALUES (new.id, new.search_title, new.group_name);
-                    END
-                    """.trimIndent(),
-                )
+                ensureFts5Schema(connection)
+            }
+
+            override fun onDestructiveMigration(connection: SQLiteConnection) {
+                super.onDestructiveMigration(connection)
+                ensureFts5Schema(connection)
+            }
+
+            override fun onOpen(connection: SQLiteConnection) {
+                super.onOpen(connection)
+                ensureFts5Schema(connection)
             }
         }
     }

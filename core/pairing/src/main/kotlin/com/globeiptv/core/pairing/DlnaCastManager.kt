@@ -95,16 +95,10 @@ class DlnaCastManager @Inject constructor(
     @Volatile private var proxyTargetUrl: String = ""
     @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
     @Volatile private var proxySubtitleUrl: String? = null
+    private val proxySegmentMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val proxySegmentCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
-    fun getLocalIpAddress(): String {
-        return runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList() }
-                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                ?.hostAddress
-        }.getOrNull() ?: "127.0.0.1"
-    }
+    fun getLocalIpAddress(): String = CastNetworkUtils.findWifiLanIpv4(context)
 
     fun startDiscovery() {
         discoveryJob?.cancel()
@@ -241,21 +235,30 @@ class DlnaCastManager @Inject constructor(
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
         proxyToken = token
         proxyTargetUrl = targetUrl
-        proxyHeaders = headers
+        proxyHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
         proxySubtitleUrl = subtitleUrl?.takeIf { it.isNotBlank() }
+        proxySegmentMap.clear()
+        proxySegmentCounter.set(0L)
 
         if (proxyServer == null) {
             val srv = embeddedServer(CIO, port = proxyPort, host = "0.0.0.0") {
                 routing {
                     head("/subtitle.srt") {
                         val reqToken = call.request.queryParameters["t"].orEmpty()
-                        if (reqToken != proxyToken || proxySubtitleUrl.isNullOrBlank()) {
+                        val subSrc = proxySubtitleUrl
+                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
+                            call.respondText("Not found", status = HttpStatusCode.NotFound)
+                            return@head
+                        }
+                        val srtText = withContext(Dispatchers.IO) { loadSubtitleAsSrt(subSrc) }
+                        if (srtText.isNullOrBlank()) {
                             call.respondText("Not found", status = HttpStatusCode.NotFound)
                             return@head
                         }
                         call.response.header("transferMode.dlna.org", "Background")
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
                         call.response.header(HttpHeaders.ContentType, "text/srt; charset=utf-8")
+                        call.response.header(HttpHeaders.ContentLength, srtText.toByteArray(Charsets.UTF_8).size.toString())
                         call.respondText("", status = HttpStatusCode.OK)
                     }
                     get("/subtitle.srt") {
@@ -265,7 +268,7 @@ class DlnaCastManager @Inject constructor(
                             call.respondText("Not found", status = HttpStatusCode.NotFound)
                             return@get
                         }
-                        val srtText = loadSubtitleAsSrt(subSrc)
+                        val srtText = withContext(Dispatchers.IO) { loadSubtitleAsSrt(subSrc) }
                         if (srtText.isNullOrBlank()) {
                             call.respondText("Subtitle unavailable", status = HttpStatusCode.NotFound)
                             return@get
@@ -284,21 +287,36 @@ class DlnaCastManager @Inject constructor(
                             call.respondText("Invalid token", status = HttpStatusCode.Forbidden)
                             return@head
                         }
-                        val target = call.request.queryParameters["u"]
-                            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
-                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
-                            ?: proxyTargetUrl
-                        val isHls = target.contains(".m3u8", ignoreCase = true)
+                        val segId = call.request.queryParameters["id"]
+                        val target = if (segId != null) {
+                            proxySegmentMap[segId] ?: run {
+                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
+                                return@head
+                            }
+                        } else {
+                            proxyTargetUrl
+                        }
                         call.response.header(HttpHeaders.AcceptRanges, "bytes")
                         call.response.header("transferMode.dlna.org", "Streaming")
                         if (!proxySubtitleUrl.isNullOrBlank()) {
                             val subProxy = "http://${getLocalIpAddress()}:$proxyPort/subtitle.srt?t=$reqToken"
                             call.response.header("CaptionInfo.sec", subProxy)
                         }
-                        call.response.header(
-                            HttpHeaders.ContentType,
-                            if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
-                        )
+                        val upstreamMeta = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val reqBuilder = Request.Builder().url(target).head()
+                                proxyHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                    Pair(resp.header("Content-Type"), resp.header("Content-Length"))
+                                }
+                            }.getOrNull()
+                        }
+                        val ct = upstreamMeta?.first?.takeIf { it.isNotBlank() }
+                            ?: detectVideoMime(target, _playbackState.value.isLive)
+                        call.response.header(HttpHeaders.ContentType, ct)
+                        upstreamMeta?.second?.takeIf { it.isNotBlank() }?.let {
+                            call.response.header(HttpHeaders.ContentLength, it)
+                        }
                         call.respondText("", status = HttpStatusCode.OK)
                     }
                     get("/stream") {
@@ -307,10 +325,15 @@ class DlnaCastManager @Inject constructor(
                             call.respondText("Invalid token", status = HttpStatusCode.Forbidden)
                             return@get
                         }
-                        val target = call.request.queryParameters["u"]
-                            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
-                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
-                            ?: proxyTargetUrl
+                        val segId = call.request.queryParameters["id"]
+                        val target = if (segId != null) {
+                            proxySegmentMap[segId] ?: run {
+                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
+                                return@get
+                            }
+                        } else {
+                            proxyTargetUrl
+                        }
 
                         val reqBuilder = Request.Builder().url(target).get()
                         proxyHeaders.forEach { (k, v) ->
@@ -320,48 +343,62 @@ class DlnaCastManager @Inject constructor(
                             reqBuilder.header("Range", range)
                         }
 
-                        runCatching {
-                            okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
-                                val ct = upstream.header("Content-Type").orEmpty()
-                                val isPlaylist = target.contains(".m3u8", ignoreCase = true) ||
-                                    ct.contains("mpegurl", ignoreCase = true)
+                        val ok = runCatching {
+                            withContext(Dispatchers.IO) {
+                                okHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
+                                    val ct = upstream.header("Content-Type").orEmpty()
+                                    val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                                        ct.contains("mpegurl", ignoreCase = true)
 
-                                if (!proxySubtitleUrl.isNullOrBlank()) {
-                                    val subProxy = "http://${getLocalIpAddress()}:$proxyPort/subtitle.srt?t=$reqToken"
-                                    call.response.header("CaptionInfo.sec", subProxy)
-                                }
+                                    if (!proxySubtitleUrl.isNullOrBlank()) {
+                                        val subProxy = "http://${getLocalIpAddress()}:$proxyPort/subtitle.srt?t=$reqToken"
+                                        call.response.header("CaptionInfo.sec", subProxy)
+                                    }
 
-                                if (isPlaylist) {
-                                    val rawText = upstream.body?.string().orEmpty()
-                                    val rewritten = rewriteHlsPlaylist(rawText, target, reqToken)
-                                    call.response.header("transferMode.dlna.org", "Streaming")
-                                    call.respondText(
-                                        rewritten,
-                                        ContentType.parse("application/vnd.apple.mpegurl"),
-                                        HttpStatusCode.fromValue(upstream.code),
-                                    )
-                                } else {
-                                    val body = upstream.body ?: return@use
-                                    call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                                    call.response.header("transferMode.dlna.org", "Streaming")
-                                    upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
-                                    upstream.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
-                                    val outCt = if (ct.isNotBlank()) ContentType.parse(ct.substringBefore(";").trim())
-                                    else ContentType.Video.MP4
-                                    call.respondBytesWriter(
-                                        contentType = outCt,
-                                        status = HttpStatusCode.fromValue(upstream.code),
-                                    ) {
-                                        val buf = ByteArray(32 * 1024)
-                                        body.byteStream().use { input ->
-                                            while (true) {
-                                                val read = input.read(buf)
-                                                if (read <= 0) break
-                                                writeFully(buf, 0, read)
+                                    if (isPlaylist) {
+                                        val rawText = upstream.body?.string().orEmpty()
+                                        val rewritten = rewriteHlsPlaylist(rawText, target, reqToken)
+                                        call.response.header("transferMode.dlna.org", "Streaming")
+                                        call.respondText(
+                                            rewritten,
+                                            ContentType.parse("application/vnd.apple.mpegurl"),
+                                            HttpStatusCode.fromValue(upstream.code),
+                                        )
+                                    } else {
+                                        val body = upstream.body ?: run {
+                                            call.respondText("Empty upstream", status = HttpStatusCode.BadGateway)
+                                            return@use
+                                        }
+                                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                                        call.response.header("transferMode.dlna.org", "Streaming")
+                                        upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
+                                        upstream.header("Content-Length")?.let { call.response.header(HttpHeaders.ContentLength, it) }
+                                        val outCt = if (ct.isNotBlank()) {
+                                            runCatching { ContentType.parse(ct.substringBefore(";").trim()) }
+                                                .getOrDefault(ContentType.Video.MP4)
+                                        } else {
+                                            ContentType.Video.MP4
+                                        }
+                                        call.respondBytesWriter(
+                                            contentType = outCt,
+                                            status = HttpStatusCode.fromValue(upstream.code),
+                                        ) {
+                                            val buf = ByteArray(32 * 1024)
+                                            body.byteStream().use { input ->
+                                                while (true) {
+                                                    val read = input.read(buf)
+                                                    if (read <= 0) break
+                                                    writeFully(buf, 0, read)
+                                                }
                                             }
                                         }
                                     }
                                 }
+                            }
+                        }
+                        if (ok.isFailure) {
+                            runCatching {
+                                call.respondText("Upstream error", status = HttpStatusCode.BadGateway)
                             }
                         }
                     }
@@ -372,7 +409,7 @@ class DlnaCastManager @Inject constructor(
         }
 
         val ip = getLocalIpAddress()
-        val extHint = if (targetUrl.contains(".m3u8", ignoreCase = true)) "&ext=.m3u8" else "&ext=.mp4"
+        val extHint = if (CastNetworkUtils.isHlsPlaylistUrl(targetUrl)) "&ext=.m3u8" else "&ext=.mp4"
         val streamProxyUrl = "http://$ip:$proxyPort/stream?t=$token$extHint"
         val subProxyUrl = if (!proxySubtitleUrl.isNullOrBlank()) {
             "http://$ip:$proxyPort/subtitle.srt?t=$token"
@@ -441,6 +478,12 @@ class DlnaCastManager @Inject constructor(
         return out.toString()
     }
 
+    private fun registerSegmentUrl(resolvedUrl: String): String {
+        val id = proxySegmentCounter.incrementAndGet().toString(36)
+        proxySegmentMap[id] = resolvedUrl
+        return id
+    }
+
     private fun rewriteHlsPlaylist(raw: String, baseUrl: String, token: String): String {
         val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return raw
         val ip = getLocalIpAddress()
@@ -452,13 +495,13 @@ class DlnaCastManager @Inject constructor(
                 // Rewrite URI="..." inside #EXT-X-KEY or #EXT-X-MEDIA
                 Regex("""URI="([^"]+)"""").replace(line) { m ->
                     val resolved = runCatching { baseUri.resolve(m.groupValues[1]).toString() }.getOrDefault(m.groupValues[1])
-                    val enc = URLEncoder.encode(resolved, "UTF-8")
-                    """URI="http://$ip:$proxyPort/stream?t=$token&u=$enc""""
+                    val segId = registerSegmentUrl(resolved)
+                    """URI="http://$ip:$proxyPort/stream?t=$token&id=$segId""""
                 }
             } else {
                 val resolved = runCatching { baseUri.resolve(trimmed).toString() }.getOrDefault(trimmed)
-                val enc = URLEncoder.encode(resolved, "UTF-8")
-                "http://$ip:$proxyPort/stream?t=$token&u=$enc"
+                val segId = registerSegmentUrl(resolved)
+                "http://$ip:$proxyPort/stream?t=$token&id=$segId"
             }
         }
     }
@@ -678,6 +721,13 @@ class DlnaCastManager @Inject constructor(
         val dev = _playbackState.value.device
         pollJob?.cancel()
         pollJob = null
+        proxyToken = ""
+        proxyTargetUrl = ""
+        proxyHeaders = emptyMap()
+        proxySubtitleUrl = null
+        proxySegmentMap.clear()
+        runCatching { proxyServer?.stop(200, 500) }
+        proxyServer = null
         if (dev != null) {
             runCatching {
                 sendSoap(
