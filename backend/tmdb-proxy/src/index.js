@@ -4,7 +4,38 @@
  * 2. Cloud Accounts & Admin User Management powered by Cloudflare D1 (SQLite)
  */
 
+import { renderAdminDashboardHtml } from "./dashboard.js";
+
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
+
+let planSchemaEnsured = false;
+
+async function ensurePlanColumns(db) {
+  if (planSchemaEnsured || !db) return;
+  try {
+    await db.prepare("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'").run();
+  } catch { /* column already exists */ }
+  try {
+    await db.prepare("ALTER TABLE users ADD COLUMN plan_expires_at INTEGER NOT NULL DEFAULT 0").run();
+  } catch { /* column already exists */ }
+  planSchemaEnsured = true;
+}
+
+const PLAN_LIMITS = {
+  free: { maxProviders: 2, canCast: false, canDownload: false, canLiveTv: false },
+  pro: { maxProviders: 15, canCast: true, canDownload: false, canLiveTv: false },
+  ultra: { maxProviders: -1, canCast: true, canDownload: true, canLiveTv: true },
+};
+
+async function expireOutdatedPlans(db) {
+  if (!db) return;
+  try {
+    await db
+      .prepare("UPDATE users SET plan = 'free', plan_expires_at = 0 WHERE role != 'admin' AND plan != 'free' AND plan_expires_at > 0 AND plan_expires_at <= ?")
+      .bind(Date.now())
+      .run();
+  } catch { /* ignore */ }
+}
 
 const ALLOWED_TMDB_PATHS = [
   /^\/discover\/(movie|tv)$/,
@@ -163,18 +194,33 @@ function getJwtSecret(env) {
 }
 
 function formatUserRow(row) {
+  const rawPlan = String(row.plan || "free").toLowerCase();
+  const expiresAt = Number(row.plan_expires_at || 0);
+  const now = Date.now();
+  let effectivePlan = row.role === "admin" ? "ultra" : (PLAN_LIMITS[rawPlan] ? rawPlan : "free");
+  if (row.role !== "admin" && effectivePlan !== "free" && expiresAt > 0 && now > expiresAt) {
+    effectivePlan = "free";
+  }
+  const limits = PLAN_LIMITS[effectivePlan] || PLAN_LIMITS.free;
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name || row.username,
     role: row.role,
     isActive: row.is_active === 1,
+    plan: effectivePlan,
+    planExpiresAt: effectivePlan === "free" ? 0 : expiresAt,
+    maxProviders: limits.maxProviders,
+    canCast: limits.canCast,
+    canDownload: limits.canDownload,
+    canLiveTv: limits.canLiveTv,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
   };
 }
 
 async function authenticateRequest(request, env) {
+  await ensurePlanColumns(env.DB);
   const authHeader = request.headers.get("Authorization") || "";
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match) return { error: "Missing Authorization token", status: 401 };
@@ -183,7 +229,7 @@ async function authenticateRequest(request, env) {
   if (!claims || !claims.uid) return { error: "Invalid or expired session token", status: 401 };
 
   const row = await env.DB.prepare(
-    "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE id = ?",
+    "SELECT id, username, display_name, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users WHERE id = ?",
   )
     .bind(claims.uid)
     .first();
@@ -207,6 +253,7 @@ async function handleAuthAndAdmin(request, env, pathname) {
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding is not configured" }, 500);
   }
+  await ensurePlanColumns(env.DB);
 
   // One-time safe bootstrap for initial admin (navarisun) gated behind ADMIN_BOOTSTRAP_SECRET
   if (pathname === "/auth/bootstrap-admin" && request.method === "POST") {
@@ -251,8 +298,8 @@ async function handleAuthAndAdmin(request, env, pathname) {
     const password = String(body?.password || "");
     const displayName = String(body?.displayName || username).trim();
 
-    if (username.length < 3 || username.length > 40) {
-      return jsonResponse({ error: "Username must be between 3 and 40 characters" }, 400);
+    if (!/^[A-Za-z0-9_.-]{3,40}$/.test(username)) {
+      return jsonResponse({ error: "Username must be 3-40 letters, numbers, or _ . -" }, 400);
     }
     if (password.length < 4) {
       return jsonResponse({ error: "Password must be at least 4 characters" }, 400);
@@ -274,7 +321,7 @@ async function handleAuthAndAdmin(request, env, pathname) {
 
     const userId = insertRes.meta?.last_row_id;
     const row = await env.DB.prepare(
-      "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE id = ?",
+      "SELECT id, username, display_name, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users WHERE id = ?",
     )
       .bind(userId)
       .first();
@@ -296,7 +343,7 @@ async function handleAuthAndAdmin(request, env, pathname) {
     }
 
     const row = await env.DB.prepare(
-      "SELECT id, username, display_name, password_hash, salt, role, is_active, created_at, last_login_at FROM users WHERE username = ?",
+      "SELECT id, username, display_name, password_hash, salt, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users WHERE username = ?",
     )
       .bind(username)
       .first();
@@ -368,25 +415,65 @@ async function handleAuthAndAdmin(request, env, pathname) {
     }
 
     if (pathname === "/admin/users" && request.method === "GET") {
+      await expireOutdatedPlans(env.DB);
       const url = new URL(request.url);
       const q = (url.searchParams.get("q") || "").trim();
       const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "100", 10) || 100, 1), 200);
       const rows = q
         ? await env.DB.prepare(
-            "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users WHERE username LIKE ? OR display_name LIKE ? ORDER BY id DESC LIMIT ?",
+            "SELECT id, username, display_name, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users WHERE username LIKE ? OR display_name LIKE ? ORDER BY id DESC LIMIT ?",
           )
             .bind(`%${q}%`, `%${q}%`, limit)
             .all()
         : await env.DB.prepare(
-            "SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY id DESC LIMIT ?",
+            "SELECT id, username, display_name, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users ORDER BY id DESC LIMIT ?",
           )
             .bind(limit)
             .all();
-      const countRow = await env.DB.prepare("SELECT COUNT(*) as total FROM users").first();
+      const formatted = (rows.results || []).map(formatUserRow);
+      const agg = await env.DB.prepare(
+        "SELECT COUNT(*) as total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active, SUM(CASE WHEN role = 'admin' OR plan = 'ultra' THEN 1 ELSE 0 END) as ultra, SUM(CASE WHEN role != 'admin' AND plan = 'pro' THEN 1 ELSE 0 END) as pro, SUM(CASE WHEN role != 'admin' AND (plan IS NULL OR plan = 'free' OR plan NOT IN ('pro','ultra')) THEN 1 ELSE 0 END) as free FROM users",
+      ).first();
       return jsonResponse({
-        total: countRow?.total || 0,
-        users: (rows.results || []).map(formatUserRow),
+        total: agg?.total || 0,
+        stats: {
+          total: agg?.total || 0,
+          active: agg?.active || 0,
+          free: agg?.free || 0,
+          pro: agg?.pro || 0,
+          ultra: agg?.ultra || 0,
+        },
+        users: formatted,
       });
+    }
+
+    if (pathname === "/admin/users/plan" && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const targetId = Number(body?.userId);
+      const plan = String(body?.plan || "").trim().toLowerCase();
+      const durationDays = Number(body?.durationDays ?? 0);
+      if (!Number.isInteger(targetId) || targetId <= 0) return jsonResponse({ error: "Valid userId is required" }, 400);
+      if (!Number.isFinite(durationDays) || durationDays < 0) return jsonResponse({ error: "Invalid durationDays" }, 400);
+      if (!PLAN_LIMITS[plan]) {
+        return jsonResponse({ error: "plan must be one of: free, pro, ultra" }, 400);
+      }
+      const targetRow = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?").bind(targetId).first();
+      if (!targetRow) return jsonResponse({ error: "User not found" }, 404);
+      if (targetRow.role === "admin") {
+        return jsonResponse({ error: "Admin accounts always have Lifetime Ultra access" }, 400);
+      }
+      const expiresAt = plan === "free" || durationDays <= 0
+        ? 0
+        : Date.now() + Math.floor(durationDays) * 86400 * 1000;
+      await env.DB.prepare("UPDATE users SET plan = ?, plan_expires_at = ? WHERE id = ?")
+        .bind(plan, expiresAt, targetId)
+        .run();
+      const updated = await env.DB.prepare(
+        "SELECT id, username, display_name, role, is_active, plan, plan_expires_at, created_at, last_login_at FROM users WHERE id = ?",
+      )
+        .bind(targetId)
+        .first();
+      return jsonResponse({ ok: true, user: formatUserRow(updated) });
     }
 
     if (pathname === "/admin/users/status" && request.method === "POST") {
@@ -570,6 +657,20 @@ export default {
           service: "globe-iptv-tmdb-proxy",
           configured: Boolean(env.TMDB_API_KEY),
           d1Connected: Boolean(env.DB),
+        });
+      }
+
+      // Online Admin Subscriptions Dashboard (HTML)
+      if ((pathname === "/dashboard" || pathname === "/admin") && request.method === "GET") {
+        return new Response(renderAdminDashboardHtml(), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+          },
         });
       }
 

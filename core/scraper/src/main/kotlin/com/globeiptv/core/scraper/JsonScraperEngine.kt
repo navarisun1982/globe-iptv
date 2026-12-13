@@ -228,14 +228,16 @@ class JsonScraperEngine @Inject constructor(
         season: Int? = null,
         episode: Int? = null,
         category: DiscoveryCategory? = null,
+        maxProviders: Int = -1,
     ): List<ProviderResult> = coroutineScope {
+        if (maxProviders == 0) return@coroutineScope emptyList()
         val typeKey = when (metadata.contentType) {
             ContentType.MOVIE -> "movie"
             ContentType.SERIES_EPISODE -> "series"
             ContentType.LIVE -> "live"
         }
 
-        providers
+        val sorted = providers
             .mapNotNull { provider ->
                 if (!provider.enabled || provider.supports.none { s -> s.equals(typeKey, ignoreCase = true) }) {
                     return@mapNotNull null
@@ -243,7 +245,9 @@ class JsonScraperEngine @Inject constructor(
                 val offset = categoryPriorityOffset(provider, category, metadata) ?: return@mapNotNull null
                 provider to (provider.priority + offset)
             }
-            .sortedWith(compareBy({ it.second }, { it.first.priority }))
+            .sortedWith(compareBy({ it.second }, { it.first.priority }, { it.first.id }))
+        val capped = if (maxProviders > 0) sorted.take(maxProviders) else sorted
+        capped
             .map { (provider, _) ->
                 async(Dispatchers.IO) {
                     val gate = if (isWebViewMode(provider)) snifferConcurrencyGate else httpConcurrencyGate
@@ -268,14 +272,16 @@ class JsonScraperEngine @Inject constructor(
         episode: Int? = null,
         validateLinks: Boolean = true,
         category: DiscoveryCategory? = null,
+        maxProviders: Int = -1,
     ): Flow<ProviderResult> = channelFlow {
+        if (maxProviders == 0) return@channelFlow
         val typeKey = when (metadata.contentType) {
             ContentType.MOVIE -> "movie"
             ContentType.SERIES_EPISODE -> "series"
             ContentType.LIVE -> "live"
         }
 
-        val matching = providers
+        val sorted = providers
             .mapNotNull { provider ->
                 if (!provider.enabled || provider.supports.none { s -> s.equals(typeKey, ignoreCase = true) }) {
                     return@mapNotNull null
@@ -283,8 +289,9 @@ class JsonScraperEngine @Inject constructor(
                 val offset = categoryPriorityOffset(provider, category, metadata) ?: return@mapNotNull null
                 provider to (provider.priority + offset)
             }
-            .sortedWith(compareBy({ it.second }, { it.first.priority }))
+            .sortedWith(compareBy({ it.second }, { it.first.priority }, { it.first.id }))
             .map { it.first }
+        val matching = if (maxProviders > 0) sorted.take(maxProviders) else sorted
 
         for (provider in matching) {
             launch(Dispatchers.IO) {
@@ -2496,12 +2503,14 @@ class ScraperRepository(
         season: Int? = null,
         episode: Int? = null,
         category: DiscoveryCategory? = null,
+        maxProviders: Int = -1,
     ): List<ProviderResult> {
-        val enabledConfigs = dao.getEnabled().mapNotNull { entity ->
+        if (maxProviders == 0) return emptyList()
+        val allEnabled = dao.getEnabled().mapNotNull { entity ->
             runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
-                ?.copy(enabled = true)
+                ?.copy(enabled = true, priority = entity.priority)
         }
-        return engine.resolveStreams(enabledConfigs, metadata, season, episode, category = category)
+        return engine.resolveStreams(allEnabled, metadata, season, episode, category = category, maxProviders = maxProviders)
     }
 
     fun resolveForMetadataFlow(
@@ -2510,19 +2519,22 @@ class ScraperRepository(
         episode: Int? = null,
         validateLinks: Boolean = true,
         category: DiscoveryCategory? = null,
+        maxProviders: Int = -1,
     ): Flow<ProviderResult> = flow {
-        val enabledConfigs = dao.getEnabled().mapNotNull { entity ->
+        if (maxProviders == 0) return@flow
+        val allEnabled = dao.getEnabled().mapNotNull { entity ->
             runCatching { json.decodeFromString<ScraperProviderConfig>(entity.configJson) }.getOrNull()
-                ?.copy(enabled = true)
+                ?.copy(enabled = true, priority = entity.priority)
         }
-        if (enabledConfigs.isEmpty()) return@flow
+        if (allEnabled.isEmpty()) return@flow
         engine.resolveStreamsFlow(
-            providers = enabledConfigs,
+            providers = allEnabled,
             metadata = metadata,
             season = season,
             episode = episode,
             validateLinks = validateLinks,
             category = category,
+            maxProviders = maxProviders,
         ).collect { emit(it) }
     }
 }

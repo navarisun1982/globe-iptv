@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -26,6 +27,12 @@ data class CloudUser(
     val displayName: String,
     val role: String,
     val isActive: Boolean,
+    val plan: String = "free",
+    val planExpiresAt: Long = 0L,
+    val maxProviders: Int = 2,
+    val canCast: Boolean = false,
+    val canDownload: Boolean = false,
+    val canLiveTv: Boolean = false,
     val createdAt: Long = 0L,
     val lastLoginAt: Long = 0L,
 ) {
@@ -222,6 +229,22 @@ class CloudAuthClient @Inject constructor(
         }
     }
 
+    suspend fun adminSetUserPlan(
+        token: String,
+        userId: Long,
+        plan: String,
+        durationDays: Int = 0,
+    ): Result<Unit> =
+        postAdminAction(
+            token = token,
+            path = "/admin/users/plan",
+            body = buildJsonObject {
+                put("userId", userId)
+                put("plan", plan.lowercase())
+                put("durationDays", durationDays)
+            }.toString(),
+        )
+
     private fun executeAuthRequest(req: Request, fallbackToken: String): CloudAuthResult {
         return runCatching {
             okHttpClient.newCall(req).execute().use { resp ->
@@ -250,16 +273,22 @@ class CloudAuthClient @Inject constructor(
 
     private fun parseUser(obj: JsonObject): CloudUser = CloudUser(
         id = obj["id"]?.jsonPrimitive?.longOrNull ?: 0L,
-        username = obj["username"]?.jsonPrimitive?.content.orEmpty(),
-        displayName = obj["displayName"]?.jsonPrimitive?.content.orEmpty(),
-        role = obj["role"]?.jsonPrimitive?.content ?: "user",
+        username = obj["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        role = obj["role"]?.jsonPrimitive?.contentOrNull ?: "user",
         isActive = obj["isActive"]?.jsonPrimitive?.booleanOrNull ?: true,
+        plan = obj["plan"]?.jsonPrimitive?.contentOrNull ?: "free",
+        planExpiresAt = obj["planExpiresAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+        maxProviders = obj["maxProviders"]?.jsonPrimitive?.intOrNull ?: 2,
+        canCast = obj["canCast"]?.jsonPrimitive?.booleanOrNull ?: false,
+        canDownload = obj["canDownload"]?.jsonPrimitive?.booleanOrNull ?: false,
+        canLiveTv = obj["canLiveTv"]?.jsonPrimitive?.booleanOrNull ?: false,
         createdAt = obj["createdAt"]?.jsonPrimitive?.longOrNull ?: 0L,
         lastLoginAt = obj["lastLoginAt"]?.jsonPrimitive?.longOrNull ?: 0L,
     )
 
     private fun extractError(raw: String): String? = runCatching {
-        json.parseToJsonElement(raw).jsonObject["error"]?.jsonPrimitive?.content
+        json.parseToJsonElement(raw).jsonObject["error"]?.jsonPrimitive?.contentOrNull
     }.getOrNull()
 
     companion object {

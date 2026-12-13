@@ -6,11 +6,14 @@ CREATE TABLE IF NOT EXISTS users (
   salt TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
   is_active INTEGER NOT NULL DEFAULT 1,
+  plan TEXT NOT NULL DEFAULT 'free',
+  plan_expires_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   last_login_at INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active);
+CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan, plan_expires_at);
 
 CREATE TABLE IF NOT EXISTS user_sync_state (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

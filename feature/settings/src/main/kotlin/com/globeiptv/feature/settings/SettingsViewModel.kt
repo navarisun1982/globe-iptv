@@ -53,6 +53,11 @@ class AppSettingsRepository @Inject constructor(
         val subColor = runCatching {
             SubtitleColorOption.valueOf(prefs.getString(KEY_SUB_COLOR, SubtitleColorOption.WHITE.name)!!)
         }.getOrDefault(SubtitleColorOption.WHITE)
+        val plan = runCatching {
+            com.globeiptv.core.model.SubscriptionPlan.valueOf(
+                prefs.getString(KEY_SUBSCRIPTION_PLAN, com.globeiptv.core.model.SubscriptionPlan.GUEST.name).orEmpty(),
+            )
+        }.getOrDefault(com.globeiptv.core.model.SubscriptionPlan.GUEST)
 
         return AppSettings(
             language = lang,
@@ -75,6 +80,9 @@ class AppSettingsRepository @Inject constructor(
             signedInUserName = prefs.getString(KEY_SIGNED_IN_USER, "").orEmpty(),
             isAdminSignedIn = prefs.getBoolean(KEY_IS_ADMIN, false),
             authToken = prefs.getString(KEY_AUTH_TOKEN, "").orEmpty(),
+            subscriptionPlan = plan,
+            planExpiresAt = prefs.getLong(KEY_PLAN_EXPIRES_AT, 0L),
+            hasSeenAuthGate = prefs.getBoolean(KEY_HAS_SEEN_AUTH_GATE, false),
             optionalTmdbApiKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             optionalOmdbApiKey = prefs.getString(KEY_OMDB_KEY, "").orEmpty(),
             updateManifestUrl = prefs.getString(KEY_UPDATE_URL, "").orEmpty(),
@@ -105,6 +113,9 @@ class AppSettingsRepository @Inject constructor(
             .putString(KEY_SIGNED_IN_USER, updated.signedInUserName)
             .putBoolean(KEY_IS_ADMIN, updated.isAdminSignedIn)
             .putString(KEY_AUTH_TOKEN, updated.authToken)
+            .putString(KEY_SUBSCRIPTION_PLAN, updated.subscriptionPlan.name)
+            .putLong(KEY_PLAN_EXPIRES_AT, updated.planExpiresAt)
+            .putBoolean(KEY_HAS_SEEN_AUTH_GATE, updated.hasSeenAuthGate)
             .putString(KEY_TMDB_KEY, updated.optionalTmdbApiKey)
             .putString(KEY_OMDB_KEY, updated.optionalOmdbApiKey)
             .putString(KEY_UPDATE_URL, updated.updateManifestUrl)
@@ -137,6 +148,9 @@ class AppSettingsRepository @Inject constructor(
         private const val KEY_SIGNED_IN_USER = "signed_in_user"
         private const val KEY_IS_ADMIN = "is_admin_signed_in"
         private const val KEY_AUTH_TOKEN = "auth_jwt_token"
+        private const val KEY_SUBSCRIPTION_PLAN = "subscription_plan"
+        private const val KEY_PLAN_EXPIRES_AT = "plan_expires_at"
+        private const val KEY_HAS_SEEN_AUTH_GATE = "has_seen_auth_gate"
         private const val KEY_TMDB_KEY = "tmdb_api_key"
         private const val KEY_OMDB_KEY = "omdb_api_key"
         private const val KEY_UPDATE_URL = "update_manifest_url"
@@ -332,6 +346,9 @@ class SettingsViewModel @Inject constructor(
                         signedInUserName = res.user.username,
                         isAdminSignedIn = res.user.isAdmin,
                         authToken = res.token,
+                        subscriptionPlan = com.globeiptv.core.model.SubscriptionPlan.fromRemote(res.user.plan),
+                        planExpiresAt = res.user.planExpiresAt,
+                        hasSeenAuthGate = true,
                     )
                 }
                 val note = if (res.user.isAdmin) {
@@ -364,6 +381,9 @@ class SettingsViewModel @Inject constructor(
                         signedInUserName = res.user.username,
                         isAdminSignedIn = res.user.isAdmin,
                         authToken = res.token,
+                        subscriptionPlan = com.globeiptv.core.model.SubscriptionPlan.fromRemote(res.user.plan),
+                        planExpiresAt = res.user.planExpiresAt,
+                        hasSeenAuthGate = true,
                     )
                 }
                 val note = "✓ Account created & signed in as ${res.user.username}"
@@ -387,13 +407,21 @@ class SettingsViewModel @Inject constructor(
                     it.copy(
                         signedInUserName = res.user.username,
                         isAdminSignedIn = res.user.isAdmin,
+                        subscriptionPlan = com.globeiptv.core.model.SubscriptionPlan.fromRemote(res.user.plan),
+                        planExpiresAt = res.user.planExpiresAt,
                     )
                 }
                 cloudSyncManager.pullInBackground()
                 if (res.user.isAdmin) loadAdminUsers(_adminUsersState.value.query)
             } else if (res.statusCode == 401 || res.statusCode == 403) {
                 settingsRepository.update {
-                    it.copy(signedInUserName = "", isAdminSignedIn = false, authToken = "")
+                    it.copy(
+                        signedInUserName = "",
+                        isAdminSignedIn = false,
+                        authToken = "",
+                        subscriptionPlan = com.globeiptv.core.model.SubscriptionPlan.GUEST,
+                        planExpiresAt = 0L,
+                    )
                 }
                 _providerLab.value = _providerLab.value.copy(isOpen = false)
                 _adminUsersState.value = AdminUsersUiState()
@@ -506,9 +534,36 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun markAuthGateSeen() {
+        settingsRepository.update { it.copy(hasSeenAuthGate = true) }
+    }
+
+    fun adminSetUserPlan(userId: Long, plan: String, durationDays: Int = 30) {
+        val token = settings.value.authToken
+        if (token.isBlank() || !settings.value.isAdminSignedIn) return
+        viewModelScope.launch {
+            cloudAuthClient.adminSetUserPlan(token, userId, plan, durationDays)
+                .onSuccess {
+                    _statusMessage.value = "✓ Plan updated to ${plan.uppercase()}"
+                    loadAdminUsers(_adminUsersState.value.query)
+                }
+                .onFailure { err ->
+                    _adminUsersState.value = _adminUsersState.value.copy(error = err.message)
+                }
+        }
+    }
+
     fun signOut() {
         cloudSyncManager.cancelPending()
-        settingsRepository.update { it.copy(signedInUserName = "", isAdminSignedIn = false, authToken = "") }
+        settingsRepository.update {
+            it.copy(
+                signedInUserName = "",
+                isAdminSignedIn = false,
+                authToken = "",
+                subscriptionPlan = com.globeiptv.core.model.SubscriptionPlan.GUEST,
+                planExpiresAt = 0L,
+            )
+        }
         _providerLab.value = _providerLab.value.copy(isOpen = false)
         _adminUsersState.value = AdminUsersUiState()
         _authUiState.value = AccountAuthUiState(info = "Signed out")

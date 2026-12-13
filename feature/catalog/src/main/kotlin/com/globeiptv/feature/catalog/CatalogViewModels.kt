@@ -1050,6 +1050,14 @@ class DetailViewModel @Inject constructor(
         episode: Int? = null,
         clearExistingScrapers: Boolean = false,
     ) {
+        val currentSettings = settingsRepository.settings.value
+        if (!currentSettings.canWatchStreams) {
+            _uiState.value = _uiState.value.copy(
+                isResolvingScrapers = false,
+                providerStatusNotes = listOf("Sign in or create a free account to watch streams"),
+            )
+            return
+        }
         val current = _uiState.value
         val entry = current.entry
         val disc = current.discoveryItem
@@ -1125,12 +1133,14 @@ class DetailViewModel @Inject constructor(
                         "START title='${resolvedMeta.displayTitle}' type=${resolvedMeta.contentType} cat=${disc?.category} year=${resolvedMeta.year} imdb=${resolvedMeta.imdbId} tmdb=${resolvedMeta.tmdbId} S${effectiveSeason}E${effectiveEpisode}",
                     )
                 }
+                val maxProv = settingsRepository.settings.value.maxAllowedProviders
                 scraperRepository.resolveForMetadataFlow(
                     metadata = resolvedMeta,
                     season = effectiveSeason,
                     episode = effectiveEpisode,
                     validateLinks = true,
                     category = disc?.category,
+                    maxProviders = maxProv,
                 ).collect { res ->
                     val curState = _uiState.value
                     when (res) {

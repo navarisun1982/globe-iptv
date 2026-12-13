@@ -1,11 +1,11 @@
 {
-  "versionCode": 34,
-  "versionName": "1.3.5.9",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.9/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.5.9/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.5.9: Official Chromecast (Google Cast) support alongside 2-way Globe TV App & DLNA in a Unified Cast Remote (Dedicated Full TV Remote UI with sleek circular player icons on Mobile/TV/Remote, Sticky Cast Mini Bar while browsing, hardware volume button control, auto-cast on new selection, lock-screen media controls, and resume on disconnect), plus full code-audit hardening across ExoPlayer session ownership, Cast HTTP headers & allowlisted proxies, Wi-Fi IP detection, FTS5 migration safety, HTTPS+SHA-256 updater enforcement, Scraper/Metadata resilience, and Samsung Tizen RTL/seek fixes.",
-  "changelogAr": "الإصدار 1.3.5.9: إضافة دعم Chromecast الرسمي جنب تطبيق Globe TV وDLNA في ريموت كاست موحّد (واجهة ريموت كاملة بأيقونات مشغل دائرية شيك على الموبايل والتلفزيون، شريط مصغّر Sticky Mini Bar أثناء التصفح، التحكم بصوت التلفزيون من أزرار الموبايل الجانبية، تشغيل تلقائي لأي فيلم جديد على التلفزيون، وإشعار تحكم من شاشة القفل)، مع إصلاحات شاملة لمراجعة الكود في ثبات المشغل وتمرير الهيدرز وتأمين البروكسي والتحديثات وقاعدة البيانات والسكرابر وتايزن.",
+  "versionCode": 35,
+  "versionName": "1.3.6.0",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.0/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.0/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.6.0: User Subscription Tiers (Guest posters-only, Free 2 providers, Pro 15 providers + Cast to TV, Ultra Unlimited providers + Cast + Offline Downloads + Live TV), Mandatory Sign-In Gate on first launch across Mobile, Android TV & Samsung Tizen, Online Admin Dashboard (with Lifetime & 30d/90d/365d durations, search, pagination, and auto-expiry), plus in-app Admin plan controls and full code-audit security hardening.",
+  "changelogAr": "الإصدار 1.3.6.0: نظام باقات واشتراكات المستخدمين (زائر لتصفح البوسترات فقط، باقة Free مجانية بـ 2 بروفايدر، باقة Pro بـ 15 بروفايدر + Cast للتلفزيون، وباقة Ultra مفتوحة بالكامل + Cast + تحميل أوفلاين + قنوات Live TV حصرياً)، بوابة تسجيل دخول إجبارية عند أول تشغيل على الموبايل والتلفزيون وتايزن، لوحة تحكم أونلاين للأدمن لإدارة المستخدمين والاشتراكات (بما في ذلك مدة مدى الحياة و30/90/365 يوم)، بالإضافة إلى تحكم سريع بالباقات داخل التطبيق ومراجعة وتحصين أمني شامل.",
   "forceUpdate": false,
-  "sha256Mobile": "56fd6cb645c6c071417822ffd9e0ad08c3d5133dbc0d2767479c008b0bf2fd62",
-  "sha256Tv": "8b411550864a6552797cf64a7e0f753e3394b5eedfafd0f1bdbe70ed3f5568da"
+  "sha256Mobile": "663633cb16c6ab70ee21916bf9f5468d8dbdbfb961d343f5b79c77641412391b",
+  "sha256Tv": "3c62176843665066122e508cf60fb5b2503eba6e29813fd328921562cec7d21e"
 }

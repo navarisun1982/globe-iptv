@@ -217,6 +217,29 @@ enum class SubtitleColorOption(val label: String, val argb: Int) {
 }
 
 @Serializable
+enum class SubscriptionPlan(
+    val label: String,
+    val maxProviders: Int,
+    val canCast: Boolean,
+    val canDownload: Boolean,
+    val canLiveTv: Boolean,
+) {
+    GUEST("Guest (Posters Only)", maxProviders = 0, canCast = false, canDownload = false, canLiveTv = false),
+    FREE("Free", maxProviders = 2, canCast = false, canDownload = false, canLiveTv = false),
+    PRO("Pro", maxProviders = 15, canCast = true, canDownload = false, canLiveTv = false),
+    ULTRA("Ultra", maxProviders = -1, canCast = true, canDownload = true, canLiveTv = true);
+
+    companion object {
+        fun fromRemote(raw: String?): SubscriptionPlan = when (raw?.trim()?.lowercase()) {
+            "ultra" -> ULTRA
+            "pro" -> PRO
+            "free" -> FREE
+            else -> FREE
+        }
+    }
+}
+
+@Serializable
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val hdPostersOnly: Boolean = true,
@@ -238,10 +261,33 @@ data class AppSettings(
     val signedInUserName: String = "",
     val isAdminSignedIn: Boolean = false,
     val authToken: String = "",
+    val subscriptionPlan: SubscriptionPlan = SubscriptionPlan.GUEST,
+    val planExpiresAt: Long = 0L,
+    val hasSeenAuthGate: Boolean = false,
     val optionalTmdbApiKey: String = "",
     val optionalOmdbApiKey: String = "",
     val updateManifestUrl: String = "",
-)
+) {
+    val isSignedIn: Boolean
+        get() = authToken.isNotBlank()
+
+    val effectivePlan: SubscriptionPlan
+        get() {
+            if (!isSignedIn) return SubscriptionPlan.GUEST
+            if (isAdminSignedIn) return SubscriptionPlan.ULTRA
+            val base = if (subscriptionPlan == SubscriptionPlan.GUEST) SubscriptionPlan.FREE else subscriptionPlan
+            if (base != SubscriptionPlan.FREE && planExpiresAt > 0L && System.currentTimeMillis() > planExpiresAt) {
+                return SubscriptionPlan.FREE
+            }
+            return base
+        }
+
+    val canWatchStreams: Boolean get() = isSignedIn
+    val maxAllowedProviders: Int get() = effectivePlan.maxProviders
+    val canUseCast: Boolean get() = effectivePlan.canCast
+    val canUseDownloads: Boolean get() = effectivePlan.canDownload
+    val canUseLiveTv: Boolean get() = effectivePlan.canLiveTv
+}
 
 @Serializable
 data class ScraperSearchConfig(

@@ -93,10 +93,20 @@ class PlayerViewModel @Inject constructor(
     fun isCurrentPlaybackOwner(): Boolean = controller.isActiveSession(ownedSessionId)
 
     fun playEntry(entryId: Long, overrideUrl: String? = null) {
+        val currentSettings = settingsRepository.settings.value
+        if (!currentSettings.canWatchStreams) {
+            _castStatus.value = "Sign in required to watch streams"
+            return
+        }
         ownedSessionId = controller.claimSession()
         viewModelScope.launch {
             val flag = if (adultPinManager.isAdultUnlocked.value) 1 else 0
             val entry = catalogDao.getById(entryId, flag) ?: return@launch
+            val isLive = entry.contentType == ContentType.LIVE.name
+            if (isLive && !settingsRepository.settings.value.canUseLiveTv) {
+                _castStatus.value = "Live TV channels require Ultra plan"
+                return@launch
+            }
             currentEntry = entry
             _artworkUrl.value = entry.logoUrl?.takeIf { it.isNotBlank() }
             val savedState = userStateDao.getByKey(entry.contentKey)
@@ -104,7 +114,6 @@ class PlayerViewModel @Inject constructor(
                 entry.httpUserAgent?.let { put("User-Agent", it) }
                 entry.httpReferrer?.let { put("Referer", it) }
             }
-            val isLive = entry.contentType == ContentType.LIVE.name
             val s = settingsRepository.settings.value
             controller.applySubtitleSettings(s.autoEnableSubtitles, s.subtitleLanguage)
             val targetUrl = overrideUrl ?: entry.streamUrl
@@ -152,6 +161,15 @@ class PlayerViewModel @Inject constructor(
         isLive: Boolean = false,
         headers: Map<String, String> = emptyMap(),
     ) {
+        val currentSettings = settingsRepository.settings.value
+        if (!currentSettings.canWatchStreams) {
+            _castStatus.value = "Sign in required to watch streams"
+            return
+        }
+        if (isLive && !currentSettings.canUseLiveTv) {
+            _castStatus.value = "Live TV channels require Ultra plan"
+            return
+        }
         ownedSessionId = controller.claimSession()
         currentEntry = null
         val s = settingsRepository.settings.value
@@ -322,6 +340,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playCastRequest(req: CastPlayRequest) {
+        val currentSettings = settingsRepository.settings.value
+        if (!currentSettings.canWatchStreams) return
+        if (req.isLive && !currentSettings.canUseLiveTv) return
         ownedSessionId = controller.claimSession()
         currentEntry = null
         req.subtitleColor?.let { colorName ->
@@ -561,6 +582,7 @@ class PlayerViewModel @Inject constructor(
                     episode = ctx.nextEpisode,
                     validateLinks = true,
                     category = ctx.category,
+                    maxProviders = settingsRepository.settings.value.maxAllowedProviders,
                 ).collect { res ->
                     if (res is ProviderResult.Success) {
                         res.candidates.forEach { c ->

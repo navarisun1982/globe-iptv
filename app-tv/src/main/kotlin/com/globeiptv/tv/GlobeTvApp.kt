@@ -522,28 +522,62 @@ private fun GlobeTvRoot(
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val appSettings by settingsViewModel.settings.collectAsStateWithLifecycle()
+    val authUiState by settingsViewModel.authUiState.collectAsStateWithLifecycle()
     var activeCastRequest by remember { mutableStateOf<CastPlayRequest?>(null) }
+    var showTvAuthGate by remember { mutableStateOf(false) }
+    var pendingTvPlayerRoute by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         updateViewModel.checkForUpdate(AppPlatform.TV, silentOnError = true)
+        settingsViewModel.refreshOnlineSession()
+    }
+
+    LaunchedEffect(appSettings.isSignedIn, appSettings.hasSeenAuthGate) {
+        if (!appSettings.isSignedIn && !appSettings.hasSeenAuthGate) {
+            showTvAuthGate = true
+        } else if (appSettings.isSignedIn) {
+            showTvAuthGate = false
+            pendingTvPlayerRoute?.let { r ->
+                pendingTvPlayerRoute = null
+                navController.navigate(r)
+            }
+        }
+    }
+
+    fun guardedTvPlayer(route: String) {
+        if (appSettings.canWatchStreams) {
+            navController.navigate(route)
+        } else {
+            pendingTvPlayerRoute = route
+            showTvAuthGate = true
+        }
     }
 
     LaunchedEffect(castReceiver) {
         castReceiver.consumePendingCast()?.let { pending ->
-            activeCastRequest = pending
-            navController.navigate("player_cast") {
-                launchSingleTop = true
+            if (appSettings.canWatchStreams && (!pending.isLive || appSettings.canUseLiveTv)) {
+                activeCastRequest = pending
+                navController.navigate("player_cast") {
+                    launchSingleTop = true
+                }
+            } else {
+                showTvAuthGate = true
             }
         }
         castReceiver.incomingCast.collect { req ->
             castReceiver.consumePendingCast()
-            activeCastRequest = req
-            navController.navigate("player_cast") {
-                launchSingleTop = true
+            if (appSettings.canWatchStreams && (!req.isLive || appSettings.canUseLiveTv)) {
+                activeCastRequest = req
+                navController.navigate("player_cast") {
+                    launchSingleTop = true
+                }
+            } else {
+                showTvAuthGate = true
             }
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -582,7 +616,7 @@ private fun GlobeTvRoot(
                         onInstallUpdate = updateViewModel::installDownloadedApk,
                         onOpenDetail = { id -> navController.navigate("detail/$id") },
                         onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
-                        onOpenPlayer = { id -> navController.navigate("player/$id") },
+                        onOpenPlayer = { id -> guardedTvPlayer("player/$id") },
                         onOpenPlaylists = { navController.navigate("playlists") },
                     )
                 }
@@ -625,9 +659,11 @@ private fun GlobeTvRoot(
                         entryId = id,
                         discoveryId = null,
                         isAdminSignedIn = appSettings.isAdminSignedIn,
-                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        canWatchStreams = appSettings.canWatchStreams,
+                        onRequireAuth = { showTvAuthGate = true },
+                        onPlayEntry = { playId -> guardedTvPlayer("player/$playId") },
                         onPlayDirectUrl = { title, url ->
-                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                            guardedTvPlayer("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
                         onPlayTrailer = { ytId, title ->
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
@@ -645,9 +681,11 @@ private fun GlobeTvRoot(
                         entryId = null,
                         discoveryId = discId,
                         isAdminSignedIn = appSettings.isAdminSignedIn,
-                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        canWatchStreams = appSettings.canWatchStreams,
+                        onRequireAuth = { showTvAuthGate = true },
+                        onPlayEntry = { playId -> guardedTvPlayer("player/$playId") },
                         onPlayDirectUrl = { title, url ->
-                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                            guardedTvPlayer("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
                         onPlayTrailer = { ytId, title ->
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
@@ -701,6 +739,76 @@ private fun GlobeTvRoot(
                 }
             }
         }
+    }
+
+    if (showTvAuthGate && !appSettings.isSignedIn) {
+        val signInFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(80L)
+            runCatching { signInFocusRequester.requestFocus() }
+        }
+        BackHandler {
+            settingsViewModel.markAuthGateSeen()
+            pendingTvPlayerRoute = null
+            showTvAuthGate = false
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.88f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(540.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(GlobeColors.SurfaceContainer)
+                    .padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    "Sign In Required to Watch",
+                    color = GlobeColors.ElectricCyan,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    "Sign in or create a free account (2 providers) from the Account menu to watch streams. Guests can browse posters only.",
+                    color = GlobeColors.OnSurfaceVariant,
+                    fontSize = 15.sp,
+                )
+                authUiState.error?.let { err ->
+                    Text(err, color = GlobeColors.Error, fontSize = 13.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = {
+                            settingsViewModel.markAuthGateSeen()
+                            pendingTvPlayerRoute = null
+                            showTvAuthGate = false
+                            navController.navigate("account") { launchSingleTop = true }
+                        },
+                        modifier = Modifier.focusRequester(signInFocusRequester),
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                        ),
+                    ) {
+                        Text("Open Account / Sign In", fontWeight = FontWeight.Black)
+                    }
+                    Button(
+                        onClick = {
+                            settingsViewModel.markAuthGateSeen()
+                            pendingTvPlayerRoute = null
+                            showTvAuthGate = false
+                        },
+                    ) {
+                        Text("Browse Posters Only")
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -1709,6 +1817,8 @@ private fun TvDetailScreen(
     entryId: Long?,
     discoveryId: String?,
     isAdminSignedIn: Boolean = false,
+    canWatchStreams: Boolean = false,
+    onRequireAuth: () -> Unit = {},
     onPlayEntry: (Long) -> Unit,
     onPlayDirectUrl: (String, String) -> Unit,
     onPlayTrailer: (String?, String) -> Unit,
@@ -1918,7 +2028,9 @@ private fun TvDetailScreen(
                         item {
                             Button(
                                 onClick = {
-                                    if (entry != null) {
+                                    if (!canWatchStreams) {
+                                        onRequireAuth()
+                                    } else if (entry != null) {
                                         onPlayEntry(entry.id)
                                     } else {
                                         showSourcesScreen = true
@@ -2005,13 +2117,17 @@ private fun TvDetailScreen(
                                 val isSelectedEp = ep.episodeNumber == state.selectedEpisode
                                 Surface(
                                     onClick = {
-                                        viewModel.selectEpisode(ep.episodeNumber)
-                                        showSourcesScreen = true
-                                        viewModel.resolveScraperSources(
-                                            season = ep.seasonNumber,
-                                            episode = ep.episodeNumber,
-                                            clearExistingScrapers = true,
-                                        )
+                                        if (!canWatchStreams) {
+                                            onRequireAuth()
+                                        } else {
+                                            viewModel.selectEpisode(ep.episodeNumber)
+                                            showSourcesScreen = true
+                                            viewModel.resolveScraperSources(
+                                                season = ep.seasonNumber,
+                                                episode = ep.episodeNumber,
+                                                clearExistingScrapers = true,
+                                            )
+                                        }
                                     },
                                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
                                     colors = ClickableSurfaceDefaults.colors(
@@ -2099,13 +2215,17 @@ private fun TvDetailScreen(
                                 val isSelectedEp = epNum == state.selectedEpisode
                                 Button(
                                     onClick = {
-                                        viewModel.selectEpisode(epNum)
-                                        showSourcesScreen = true
-                                        viewModel.resolveScraperSources(
-                                            season = state.selectedSeason,
-                                            episode = epNum,
-                                            clearExistingScrapers = true,
-                                        )
+                                        if (!canWatchStreams) {
+                                            onRequireAuth()
+                                        } else {
+                                            viewModel.selectEpisode(epNum)
+                                            showSourcesScreen = true
+                                            viewModel.resolveScraperSources(
+                                                season = state.selectedSeason,
+                                                episode = epNum,
+                                                clearExistingScrapers = true,
+                                            )
+                                        }
                                     },
                                     colors = ButtonDefaults.colors(
                                         containerColor = if (isSelectedEp) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
@@ -3744,10 +3864,24 @@ private fun TvAccountScreen(
                             )
                             Column {
                                 Text(settings.signedInUserName, color = GlobeColors.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                val plan = settings.effectivePlan
+                                val expLabel = when {
+                                    settings.isAdminSignedIn -> "Admin • All Features"
+                                    settings.planExpiresAt <= 0L -> "Lifetime"
+                                    else -> "Exp: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(settings.planExpiresAt))}"
+                                }
+                                val provLabel = if (plan.maxProviders < 0) "Unlimited providers" else "${plan.maxProviders} providers"
+                                val perks = buildList {
+                                    add(provLabel)
+                                    if (plan.canCast) add("Cast")
+                                    if (plan.canDownload) add("Downloads")
+                                    if (plan.canLiveTv) add("Live TV")
+                                }.joinToString(" • ")
                                 Text(
-                                    text = if (settings.isAdminSignedIn) "Cloud Admin • Users & Provider Lab Unlocked" else "Cloud Personal Account • Active",
-                                    color = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                    text = "${plan.label.uppercase()} ($expLabel) • $perks",
+                                    color = if (settings.isAdminSignedIn || plan == com.globeiptv.core.model.SubscriptionPlan.ULTRA) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
                                     fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
@@ -3973,26 +4107,30 @@ private fun TvAccountScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = "${u.username} (${u.role.uppercase()})",
+                                    text = "${u.username} (${u.role.uppercase()}) • ${u.plan.uppercase()}",
                                     color = if (u.isAdmin) Color(0xFFF5C518) else GlobeColors.OnSurface,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = if (u.isActive) "Active" else "Suspended",
+                                    text = (if (u.isActive) "Active" else "Suspended") +
+                                        if (u.planExpiresAt > 0L) " • Expires ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(u.planExpiresAt))}" else " • Lifetime",
                                     color = if (u.isActive) Color(0xFF4ADE80) else GlobeColors.Error,
                                     fontSize = 12.sp,
                                 )
                             }
-                            if (!isSelf) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!isSelf && !u.isAdmin) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(onClick = { viewModel.adminSetUserPlan(u.id, "free", 0) }) { Text("Free") }
+                                    Button(onClick = { viewModel.adminSetUserPlan(u.id, "pro", 30) }) { Text("Pro 30d") }
+                                    Button(onClick = { viewModel.adminSetUserPlan(u.id, "ultra", 30) }) { Text("Ultra 30d") }
+                                    Button(onClick = { viewModel.adminSetUserPlan(u.id, "ultra", 0) }) { Text("Ultra ∞") }
                                     Button(onClick = { viewModel.setAdminUserActive(u.id, !u.isActive) }) {
                                         Text(if (u.isActive) "Suspend" else "Activate")
                                     }
-                                    Button(onClick = { viewModel.setAdminUserRole(u.id, !u.isAdmin) }) {
-                                        Text(if (u.isAdmin) "Set User" else "Make Admin")
-                                    }
                                 }
+                            } else if (!isSelf) {
+                                Text("Admin (Ultra ∞)", color = Color(0xFFF5C518), fontSize = 12.sp)
                             } else {
                                 Text("(You)", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                             }

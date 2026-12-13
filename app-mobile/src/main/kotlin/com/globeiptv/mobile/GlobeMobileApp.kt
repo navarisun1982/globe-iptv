@@ -610,8 +610,112 @@ private fun GlobeMobileRoot(
         }
     }
 
+    val authUiState by settingsViewModel.authUiState.collectAsStateWithLifecycle()
+    var showAuthGateDialog by remember { mutableStateOf(false) }
+    var pendingPlayerRoute by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = true)
+        settingsViewModel.refreshOnlineSession()
+    }
+
+    LaunchedEffect(appSettings.isSignedIn, appSettings.hasSeenAuthGate) {
+        if (!appSettings.isSignedIn && !appSettings.hasSeenAuthGate) {
+            showAuthGateDialog = true
+        } else if (appSettings.isSignedIn) {
+            showAuthGateDialog = false
+            pendingPlayerRoute?.let { route ->
+                pendingPlayerRoute = null
+                navController.navigate(route)
+            }
+        }
+    }
+
+    fun guardedNavigatePlayer(route: String) {
+        if (appSettings.canWatchStreams) {
+            navController.navigate(route)
+        } else {
+            pendingPlayerRoute = route
+            showAuthGateDialog = true
+        }
+    }
+
+    if (showAuthGateDialog && !appSettings.isSignedIn) {
+        var gateUser by remember { mutableStateOf("") }
+        var gatePass by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = {
+                settingsViewModel.markAuthGateSeen()
+                pendingPlayerRoute = null
+                showAuthGateDialog = false
+            },
+            containerColor = GlobeColors.SurfaceContainer,
+            title = {
+                Text(
+                    "Sign In Required to Watch",
+                    color = GlobeColors.ElectricCyan,
+                    fontWeight = FontWeight.Black,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Create a free account (2 providers) or sign in to watch movies, series & live TV. Guests can browse posters only.",
+                        color = GlobeColors.OnSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = gateUser,
+                        onValueChange = { gateUser = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = gatePass,
+                        onValueChange = { gatePass = it },
+                        label = { Text("Password") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    authUiState.error?.let { err ->
+                        Text(err, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { settingsViewModel.loginOnline(gateUser, gatePass) },
+                            enabled = !authUiState.isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (authUiState.isBusy) "..." else "Sign In", fontWeight = FontWeight.Black)
+                        }
+                        OutlinedButton(
+                            onClick = { settingsViewModel.registerOnline(gateUser, gatePass) },
+                            enabled = !authUiState.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Register Free", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        settingsViewModel.markAuthGateSeen()
+                        pendingPlayerRoute = null
+                        showAuthGateDialog = false
+                    },
+                ) {
+                    Text("Browse Posters Only", color = GlobeColors.OnSurfaceVariant)
+                }
+            },
+        )
     }
 
     if (showUpdateDialog) {
@@ -913,7 +1017,7 @@ private fun GlobeMobileRoot(
                         onOpenUpdateDialog = updateViewModel::openUpdateDialog,
                         onOpenDetail = { id -> navController.navigate("detail/$id") },
                         onOpenDiscoveryDetail = { discId -> navController.navigate("discover_detail/${Uri.encode(discId)}") },
-                        onOpenPlayer = { id -> navController.navigate("player/$id") },
+                        onOpenPlayer = { id -> guardedNavigatePlayer("player/$id") },
                         onOpenPlaylists = { navController.navigate("playlists") },
                     )
                 }
@@ -942,7 +1046,7 @@ private fun GlobeMobileRoot(
                 composable("downloads") {
                     MobileDownloadsScreen(
                         onPlayLocal = { title, uri ->
-                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(uri)}")
+                            guardedNavigatePlayer("player_url?title=${Uri.encode(title)}&url=${Uri.encode(uri)}")
                         },
                     )
                 }
@@ -963,9 +1067,11 @@ private fun GlobeMobileRoot(
                         entryId = id,
                         discoveryId = null,
                         isAdminSignedIn = appSettings.isAdminSignedIn,
-                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        canWatchStreams = appSettings.canWatchStreams,
+                        onRequireAuth = { showAuthGateDialog = true },
+                        onPlayEntry = { playId -> guardedNavigatePlayer("player/$playId") },
                         onPlayDirectUrl = { title, url ->
-                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                            guardedNavigatePlayer("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
                         onPlayTrailer = { ytId, title ->
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
@@ -983,9 +1089,11 @@ private fun GlobeMobileRoot(
                         entryId = null,
                         discoveryId = discId,
                         isAdminSignedIn = appSettings.isAdminSignedIn,
-                        onPlayEntry = { playId -> navController.navigate("player/$playId") },
+                        canWatchStreams = appSettings.canWatchStreams,
+                        onRequireAuth = { showAuthGateDialog = true },
+                        onPlayEntry = { playId -> guardedNavigatePlayer("player/$playId") },
                         onPlayDirectUrl = { title, url ->
-                            navController.navigate("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+                            guardedNavigatePlayer("player_url?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
                         },
                         onPlayTrailer = { ytId, title ->
                             navController.navigate("trailer?ytId=${Uri.encode(ytId.orEmpty())}&title=${Uri.encode(title)}")
@@ -2102,6 +2210,8 @@ private fun MobileDetailScreen(
     entryId: Long?,
     discoveryId: String?,
     isAdminSignedIn: Boolean = false,
+    canWatchStreams: Boolean = false,
+    onRequireAuth: () -> Unit = {},
     onPlayEntry: (Long) -> Unit,
     onPlayDirectUrl: (String, String) -> Unit,
     onPlayTrailer: (String?, String) -> Unit,
@@ -2208,12 +2318,17 @@ private fun MobileDetailScreen(
                 } else {
                     title
                 }
-                downloadsViewModel.startDownload(
+                val result = downloadsViewModel.startDownload(
                     title = dlTitle,
                     streamUrl = candidate.streamUrl,
                     headers = candidate.headers,
                     posterUrl = posterUrl,
                 )
+                if (result.contains("Ultra", ignoreCase = true)) {
+                    "🔒 $result"
+                } else {
+                    "⬇ Download started — check Downloads in the menu"
+                }
             },
         )
         return
@@ -2388,13 +2503,17 @@ private fun MobileDetailScreen(
                                 shape = RoundedCornerShape(12.dp),
                             )
                             .clickable {
-                                viewModel.selectEpisode(ep.episodeNumber)
-                                showSourcesScreen = true
-                                viewModel.resolveScraperSources(
-                                    season = ep.seasonNumber,
-                                    episode = ep.episodeNumber,
-                                    clearExistingScrapers = true,
-                                )
+                                if (!canWatchStreams) {
+                                    onRequireAuth()
+                                } else {
+                                    viewModel.selectEpisode(ep.episodeNumber)
+                                    showSourcesScreen = true
+                                    viewModel.resolveScraperSources(
+                                        season = ep.seasonNumber,
+                                        episode = ep.episodeNumber,
+                                        clearExistingScrapers = true,
+                                    )
+                                }
                             },
                     ) {
                         Row(
@@ -2529,13 +2648,17 @@ private fun MobileDetailScreen(
                             val isSelectedEp = epNum == state.selectedEpisode
                             Button(
                                 onClick = {
-                                    viewModel.selectEpisode(epNum)
-                                    showSourcesScreen = true
-                                    viewModel.resolveScraperSources(
-                                        season = state.selectedSeason,
-                                        episode = epNum,
-                                        clearExistingScrapers = true,
-                                    )
+                                    if (!canWatchStreams) {
+                                        onRequireAuth()
+                                    } else {
+                                        viewModel.selectEpisode(epNum)
+                                        showSourcesScreen = true
+                                        viewModel.resolveScraperSources(
+                                            season = state.selectedSeason,
+                                            episode = epNum,
+                                            clearExistingScrapers = true,
+                                        )
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isSelectedEp) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
@@ -2560,7 +2683,9 @@ private fun MobileDetailScreen(
                 item {
                     Button(
                         onClick = {
-                            if (entry != null) {
+                            if (!canWatchStreams) {
+                                onRequireAuth()
+                            } else if (entry != null) {
                                 onPlayEntry(entry.id)
                             } else {
                                 showSourcesScreen = true
@@ -2654,7 +2779,7 @@ private fun MobileSourcesScreen(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelectCandidate: (Int, com.globeiptv.core.model.StreamCandidate) -> Unit,
-    onDownloadCandidate: (com.globeiptv.core.model.StreamCandidate) -> Unit = {},
+    onDownloadCandidate: (com.globeiptv.core.model.StreamCandidate) -> String = { "" },
 ) {
     var downloadToast by remember { mutableStateOf<String?>(null) }
     Box(
@@ -2839,8 +2964,7 @@ private fun MobileSourcesScreen(
                             )
                             IconButton(
                                 onClick = {
-                                    onDownloadCandidate(candidate)
-                                    downloadToast = "⬇ Download started — check Downloads in the menu"
+                                    downloadToast = onDownloadCandidate(candidate)
                                 },
                             ) {
                                 Icon(
@@ -3033,8 +3157,12 @@ private fun MobilePlayerScreen(
             )
         }
     }
-    LaunchedEffect(showCastDialog) {
-        if (showCastDialog) viewModel.startCastDiscovery() else viewModel.stopCastDiscovery()
+    LaunchedEffect(showCastDialog, appSettings.canUseCast, dlnaState.isConnected) {
+        if (showCastDialog && (appSettings.canUseCast || dlnaState.isConnected)) {
+            viewModel.startCastDiscovery()
+        } else {
+            viewModel.stopCastDiscovery()
+        }
     }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableStateOf(0L) }
@@ -3342,6 +3470,26 @@ private fun MobilePlayerScreen(
     }
 
     if (showCastDialog) {
+        if (!appSettings.canUseCast && !dlnaState.isConnected) {
+            AlertDialog(
+                onDismissRequest = { showCastDialog = false },
+                containerColor = GlobeColors.SurfaceContainer,
+                title = {
+                    Text("Pro / Ultra Feature", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                },
+                text = {
+                    Text(
+                        "Cast to TV (Chromecast, Globe TV & DLNA) is available on Pro (15 Providers) and Ultra plans. Current plan: ${appSettings.effectivePlan.label}.",
+                        color = GlobeColors.OnSurfaceVariant,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showCastDialog = false }) {
+                        Text("OK", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                    }
+                },
+            )
+        } else {
         val activeSubLabel = state.externalSubtitleLabel
         val hasActiveSub = !state.externalSubtitleUrl.isNullOrBlank()
         val hasAnyDevice = chromecastDevices.isNotEmpty() || castDevices.isNotEmpty() || dlnaDevices.isNotEmpty()
@@ -3658,6 +3806,7 @@ private fun MobilePlayerScreen(
                 }
             },
         )
+        }
     }
 
     Box(
@@ -5424,14 +5573,24 @@ private fun MobileAccountScreen(
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.titleMedium,
                                     )
+                                    val plan = settings.effectivePlan
+                                    val expLabel = when {
+                                        settings.isAdminSignedIn -> "Admin • All Features"
+                                        settings.planExpiresAt <= 0L -> "Lifetime"
+                                        else -> "Exp: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(settings.planExpiresAt))}"
+                                    }
+                                    val provLabel = if (plan.maxProviders < 0) "Unlimited providers" else "${plan.maxProviders} providers"
+                                    val perks = buildList {
+                                        add(provLabel)
+                                        if (plan.canCast) add("Cast")
+                                        if (plan.canDownload) add("Downloads")
+                                        if (plan.canLiveTv) add("Live TV")
+                                    }.joinToString(" • ")
                                     Text(
-                                        text = if (settings.isAdminSignedIn) {
-                                            "Cloud Admin • Users & Provider Lab Unlocked"
-                                        } else {
-                                            "Cloud Personal Account • Active"
-                                        },
-                                        color = if (settings.isAdminSignedIn) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                        text = "${plan.label.uppercase()} ($expLabel) • $perks",
+                                        color = if (settings.isAdminSignedIn || plan == com.globeiptv.core.model.SubscriptionPlan.ULTRA) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
@@ -5659,14 +5818,24 @@ private fun MobileAccountScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(u.username, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                                         Text(
-                                            text = if (u.isAdmin) "ADMIN" else "USER",
-                                            color = if (u.isAdmin) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                            text = if (u.isAdmin) "ADMIN" else u.plan.uppercase(),
+                                            color = when {
+                                                u.isAdmin || u.plan.equals("ultra", ignoreCase = true) -> Color(0xFFF5C518)
+                                                u.plan.equals("pro", ignoreCase = true) -> GlobeColors.ElectricCyan
+                                                else -> GlobeColors.OnSurfaceVariant
+                                            },
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Black,
                                         )
                                     }
+                                    val expText = when {
+                                        u.isAdmin -> "All Features"
+                                        u.plan.equals("free", ignoreCase = true) -> "2 Providers"
+                                        u.planExpiresAt <= 0L -> "Lifetime"
+                                        else -> "Exp: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(u.planExpiresAt))}"
+                                    }
                                     Text(
-                                        text = if (u.isActive) "Active" else "Suspended",
+                                        text = "${if (u.isActive) "Active" else "Suspended"} • $expText",
                                         color = if (u.isActive) Color(0xFF4ADE80) else GlobeColors.Error,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -5696,6 +5865,34 @@ private fun MobileAccountScreen(
                                     }
                                 } else {
                                     Text("(You)", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                                }
+                            }
+                            if (!isSelf && !u.isAdmin) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    listOf(
+                                        Triple("Free", "free", 0),
+                                        Triple("Pro 30d", "pro", 30),
+                                        Triple("Ultra 30d", "ultra", 30),
+                                        Triple("Ultra ∞", "ultra", 0),
+                                    ).forEach { (btnLabel, planCode, days) ->
+                                        val isCurrent = u.plan.equals(planCode, ignoreCase = true) &&
+                                            (planCode == "free" || (days == 0 && u.planExpiresAt <= 0L) || (days > 0 && u.planExpiresAt > 0L))
+                                        OutlinedButton(
+                                            onClick = { viewModel.adminSetUserPlan(u.id, planCode, days) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp),
+                                        ) {
+                                            Text(
+                                                text = btnLabel,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (isCurrent) FontWeight.Black else FontWeight.SemiBold,
+                                                color = if (isCurrent) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
