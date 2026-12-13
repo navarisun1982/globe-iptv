@@ -329,7 +329,7 @@ class PlayerViewModel @Inject constructor(
                                 overrideSubtitleUrl = bestPreferred.url,
                                 overrideSubtitleLabel = bestPreferred.label,
                             )
-                            controller.pause()
+                            controller.suspendForCast()
                         } else {
                             controller.selectOnlineSubtitleSmart(bestPreferred, preloadedUtf8Text = bestSynced?.second)
                         }
@@ -352,16 +352,26 @@ class PlayerViewModel @Inject constructor(
             runCatching { SubtitleSizeOption.valueOf(sizeName) }.getOrNull()?.let(::setSubtitleSize)
         }
         val s = settingsRepository.settings.value
-        controller.applySubtitleSettings(s.autoEnableSubtitles || !req.subtitleUrl.isNullOrBlank(), s.subtitleLanguage)
-        controller.playStream(
-            title = req.title,
-            streamUrl = req.streamUrl,
-            isLive = req.isLive,
-            headers = req.headers,
-            resumePositionMs = req.positionMs,
-            subtitleUri = req.subtitleUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse),
-            subtitleLabel = req.subtitleLabel,
-        )
+        val rawSubUrl = req.subtitleUrl?.takeIf { it.isNotBlank() }
+        controller.applySubtitleSettings(s.autoEnableSubtitles || rawSubUrl != null, s.subtitleLanguage)
+        viewModelScope.launch {
+            val resolvedSubUri = if (rawSubUrl != null && rawSubUrl.startsWith("http", ignoreCase = true)) {
+                kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                    controller.prepareRemoteSubtitleUri(rawSubUrl)
+                } ?: Uri.parse(rawSubUrl)
+            } else {
+                rawSubUrl?.let(Uri::parse)
+            }
+            controller.playStream(
+                title = req.title,
+                streamUrl = req.streamUrl,
+                isLive = req.isLive,
+                headers = req.headers,
+                resumePositionMs = req.positionMs,
+                subtitleUri = resolvedSubUri,
+                subtitleLabel = req.subtitleLabel,
+            )
+        }
     }
 
     fun setActiveMediaRoute(route: String?) {
@@ -523,7 +533,7 @@ class PlayerViewModel @Inject constructor(
         }
         val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
         val s = settingsRepository.settings.value
-        val subUrl = cur.externalSubtitleUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val subUrl = cur.externalSubtitleUrl?.takeIf { it.isNotBlank() }
         val subLabel = cur.externalSubtitleLabel
         viewModelScope.launch {
             _castStatus.value = "Connecting to TV ($host)..."
@@ -666,7 +676,7 @@ class PlayerViewModel @Inject constructor(
                     overrideSubtitleUrl = sub.url,
                     overrideSubtitleLabel = sub.label,
                 )
-                controller.pause()
+                controller.suspendForCast()
             } else {
                 controller.selectOnlineSubtitleSmart(sub)
             }
@@ -694,9 +704,19 @@ class PlayerViewModel @Inject constructor(
     fun loadExternalSubtitle(uri: Uri, label: String) {
         if (unifiedCastManager.state.value.isConnected) {
             syncActiveDlnaSession(overrideSubtitleUrl = uri.toString(), overrideSubtitleLabel = label)
-            controller.pause()
+            controller.suspendForCast()
         } else {
-            controller.loadExternalSubtitle(uri, label)
+            val raw = uri.toString()
+            if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                viewModelScope.launch {
+                    val cleanUri = kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                        controller.prepareRemoteSubtitleUri(raw)
+                    } ?: uri
+                    controller.loadExternalSubtitle(cleanUri, label)
+                }
+            } else {
+                controller.loadExternalSubtitle(uri, label)
+            }
         }
     }
 

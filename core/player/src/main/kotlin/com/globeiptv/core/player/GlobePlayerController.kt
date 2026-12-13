@@ -1030,6 +1030,16 @@ class GlobePlayerController @Inject constructor(
         player.playWhenReady = true
     }
 
+    suspend fun prepareRemoteSubtitleUri(url: String): Uri? {
+        val rawText = withContext(Dispatchers.IO) { downloadSubtitleUtf8(url) } ?: return null
+        val isVtt = rawText.trimStart().startsWith("WEBVTT", ignoreCase = true) ||
+            url.substringBefore("?").lowercase(Locale.US).endsWith(".vtt")
+        activeRawSubtitleText = rawText
+        activeSubtitleIsVtt = isVtt
+        activeSubtitleOffsetMs = 0L
+        return withContext(Dispatchers.IO) { writeLocalSubtitleFile(rawText, isVtt, 0L) }
+    }
+
     fun loadExternalSubtitle(uri: Uri, label: String) {
         val cur = _state.value
         if (cur.streamUrl.isBlank()) return

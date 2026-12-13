@@ -1,6 +1,7 @@
 package com.globeiptv.core.pairing
 
 import android.content.Context
+import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -12,12 +13,14 @@ import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.MediaTrack
+import com.google.android.gms.cast.TextTrackStyle
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.CastMediaOptions
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.ContentType
@@ -27,6 +30,7 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.header
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -237,15 +241,11 @@ class GoogleCastManager @Inject constructor(
         val session = connectSession(deviceId) ?: error("Could not connect to Chromecast")
         val cleanSub = subtitleUrl?.takeIf { it.isNotBlank() }
         val sanitizedHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
-        val isHlsOrLive = isLive || CastNetworkUtils.isHlsPlaylistUrl(streamUrl)
-        // Bypass phone proxy for direct progressive streams (MP4/MKV/WebM) with no custom headers
-        // to avoid double Wi-Fi hops, jitter, and A/V desync; proxy only when CORS (HLS/VTT) or custom headers are needed.
-        val (playableUrl, vttSubUrl) = if (!isHlsOrLive && sanitizedHeaders.isEmpty()) {
-            val subOnly = if (cleanSub != null) ensureCorsProxy(streamUrl, emptyMap(), cleanSub).second else null
-            streamUrl to subOnly
-        } else {
-            ensureCorsProxy(streamUrl, sanitizedHeaders, cleanSub)
-        }
+        // Always proxy through the phone's zero-timeout 64 KB CORS proxy for Chromecast:
+        // Google Cast Default Media Receiver (Chrome/Shaka) strictly enforces CORS (especially when
+        // WebVTT subtitles are attached or streams redirect/HLS without .m3u8 extension), so direct
+        // CDN URLs without Access-Control-Allow-Origin fail and stall on the Cast logo screen.
+        val (playableUrl, vttSubUrl) = ensureCorsProxy(streamUrl, sanitizedHeaders, cleanSub)
         val mime = detectMime(streamUrl, isLive)
 
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
@@ -256,17 +256,29 @@ class GoogleCastManager @Inject constructor(
         }
 
         val tracks = if (vttSubUrl != null) {
+            val subLang = if (subtitleLabel?.contains("arab", ignoreCase = true) == true ||
+                subtitleLabel?.contains("عرب") == true ||
+                subtitleLabel?.contains("ar", ignoreCase = true) == true
+            ) "ar" else "en"
             listOf(
                 MediaTrack.Builder(1L, MediaTrack.TYPE_TEXT)
                     .setName(subtitleLabel ?: "Subtitles")
                     .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
                     .setContentId(vttSubUrl)
                     .setContentType("text/vtt")
-                    .setLanguage("en")
+                    .setLanguage(subLang)
                     .build(),
             )
         } else {
             emptyList()
+        }
+
+        val textStyle = TextTrackStyle().apply {
+            foregroundColor = Color.WHITE
+            backgroundColor = Color.argb(165, 0, 0, 0)
+            edgeType = TextTrackStyle.EDGE_TYPE_DROP_SHADOW
+            edgeColor = Color.BLACK
+            fontScale = 1.15f
         }
 
         val mediaInfo = MediaInfo.Builder(playableUrl)
@@ -274,7 +286,10 @@ class GoogleCastManager @Inject constructor(
             .setContentType(mime)
             .setMetadata(metadata)
             .apply {
-                if (tracks.isNotEmpty()) setMediaTracks(tracks)
+                if (tracks.isNotEmpty()) {
+                    setMediaTracks(tracks)
+                    setTextTrackStyle(textStyle)
+                }
             }
             .build()
 
@@ -288,7 +303,32 @@ class GoogleCastManager @Inject constructor(
             .build()
 
         withContext(Dispatchers.Main) {
-            session.remoteMediaClient?.load(loadReq)
+            val rmc = session.remoteMediaClient
+            rmc?.load(loadReq)
+            // Google Cast Default Media Receiver frequently ignores activeTrackIds in MediaLoadRequestData
+            // for sideloaded WebVTT tracks; explicitly activate track 1L once the receiver reports media loaded.
+            if (rmc != null && tracks.isNotEmpty()) {
+                val cb = object : RemoteMediaClient.Callback() {
+                    private var applied = false
+                    override fun onStatusUpdated() {
+                        if (applied) return
+                        val hasMedia = rmc.mediaInfo != null
+                        val activeIds = rmc.mediaStatus?.activeTrackIds
+                        if (hasMedia) {
+                            applied = true
+                            if (activeIds == null || !activeIds.contains(1L)) {
+                                runCatching {
+                                    rmc.setActiveMediaTracks(longArrayOf(1L))
+                                    rmc.setTextTrackStyle(textStyle)
+                                }
+                            }
+                            rmc.unregisterCallback(this)
+                        }
+                    }
+                }
+                rmc.registerCallback(cb)
+                mainHandler.postDelayed({ runCatching { rmc.unregisterCallback(cb) } }, 15_000L)
+            }
         }
         startStatusPolling(session)
         session.castDevice?.friendlyName ?: _devices.value.firstOrNull { it.id == deviceId }?.name ?: "Chromecast"
@@ -433,10 +473,24 @@ class GoogleCastManager @Inject constructor(
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
                         call.response.header(HttpHeaders.AccessControlAllowMethods, "GET, HEAD, OPTIONS")
                         call.response.header(HttpHeaders.AccessControlAllowHeaders, "*")
-                        call.respondText("", status = HttpStatusCode.NoContent)
+                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+                        call.respond(HttpStatusCode.NoContent)
+                    }
+                    head("/subtitle.vtt") {
+                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Type")
+                        val reqToken = call.request.queryParameters["t"].orEmpty()
+                        val subSrc = proxySubtitleUrl
+                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
+                            call.respond(HttpStatusCode.NotFound)
+                            return@head
+                        }
+                        call.response.header(HttpHeaders.ContentType, "text/vtt; charset=utf-8")
+                        call.respond(HttpStatusCode.OK)
                     }
                     get("/subtitle.vtt") {
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Type")
                         val reqToken = call.request.queryParameters["t"].orEmpty()
                         val subSrc = proxySubtitleUrl
                         if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
@@ -452,30 +506,48 @@ class GoogleCastManager @Inject constructor(
                     }
                     head("/stream") {
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
                         val reqToken = call.request.queryParameters["t"].orEmpty()
                         if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
-                            call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
+                            call.respond(HttpStatusCode.Forbidden)
                             return@head
                         }
                         val segId = call.request.queryParameters["id"]
                         val target = if (segId != null) {
                             proxySegmentMap[segId] ?: run {
-                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
+                                call.respond(HttpStatusCode.Forbidden)
                                 return@head
                             }
                         } else {
                             proxyTargetUrl
                         }
-                        val isHls = CastNetworkUtils.isHlsPlaylistUrl(target)
+                        val upstreamMeta = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val reqBuilder = Request.Builder().url(target).head()
+                                proxyHeaders.forEach { (k, v) ->
+                                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                                }
+                                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                                    Pair(resp.header("Content-Type"), resp.header("Content-Length"))
+                                }
+                            }.getOrNull()
+                        }
+                        val isHls = CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                            upstreamMeta?.first?.contains("mpegurl", ignoreCase = true) == true
                         call.response.header(HttpHeaders.AcceptRanges, "bytes")
                         call.response.header(
                             HttpHeaders.ContentType,
-                            if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+                            upstreamMeta?.first?.takeIf { it.isNotBlank() }
+                                ?: if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
                         )
-                        call.respondText("", status = HttpStatusCode.OK)
+                        upstreamMeta?.second?.takeIf { it.isNotBlank() }?.let {
+                            call.response.header(HttpHeaders.ContentLength, it)
+                        }
+                        call.respond(HttpStatusCode.OK)
                     }
                     get("/stream") {
                         call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
                         val reqToken = call.request.queryParameters["t"].orEmpty()
                         if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
                             call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
@@ -585,27 +657,31 @@ class GoogleCastManager @Inject constructor(
     }
 
     private fun loadSubtitleAsVtt(source: String): String? = runCatching {
-        val raw = when {
+        val rawBytes = when {
             source.startsWith("http://", ignoreCase = true) || source.startsWith("https://", ignoreCase = true) -> {
-                okHttpClient.newCall(Request.Builder().url(source).get().build()).execute().use { resp ->
+                val req = Request.Builder()
+                    .url(source)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                    .get()
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@runCatching null
-                    resp.body?.string()
+                    resp.body?.bytes()
                 }
             }
-            source.startsWith("content://", ignoreCase = true) || source.startsWith("file://", ignoreCase = true) -> {
-                context.contentResolver.openInputStream(Uri.parse(source))?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            source.startsWith("content://", ignoreCase = true) -> {
+                context.contentResolver.openInputStream(Uri.parse(source))?.use { it.readBytes() }
             }
-            else -> java.io.File(source).takeIf { it.exists() }?.readText(Charsets.UTF_8)
-        }?.trimStart('\uFEFF')?.trim() ?: return@runCatching null
+            source.startsWith("file://", ignoreCase = true) -> {
+                val path = Uri.parse(source).path ?: return@runCatching null
+                java.io.File(path).takeIf { it.exists() }?.readBytes()
+            }
+            else -> java.io.File(source).takeIf { it.exists() }?.readBytes()
+        } ?: return@runCatching null
 
-        if (raw.startsWith("WEBVTT", ignoreCase = true)) {
-            raw
-        } else {
-            val body = raw
-                .replace("\r\n", "\n")
-                .replace(Regex("""(\d{2}:\d{2}:\d{2}),(\d{3})"""), "$1.$2")
-            "WEBVTT\n\n$body"
-        }
+        val decoded = CastNetworkUtils.decodeSubtitleBytesToUtf8(rawBytes)
+        if (decoded.isBlank()) return@runCatching null
+        CastNetworkUtils.convertSrtToWebVtt(decoded)
     }.getOrNull()
 
     private fun detectMime(url: String, isLive: Boolean): String {

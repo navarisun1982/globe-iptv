@@ -2,19 +2,23 @@ package com.globeiptv.core.pairing
 
 import android.content.Context
 import android.media.AudioManager
+import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
@@ -419,6 +423,90 @@ class GlobeCastSender @Inject constructor(
     private val _devices = MutableStateFlow<List<CastDevice>>(emptyList())
     val devices: StateFlow<List<CastDevice>> = _devices.asStateFlow()
 
+    private var subtitleServer: EmbeddedServer<*, *>? = null
+    private val subtitlePort = 8799
+    @Volatile private var hostedSubtitleToken: String = ""
+    @Volatile private var hostedSubtitleText: String? = null
+    @Volatile private var hostedSubtitleIsVtt: Boolean = false
+
+    private fun prepareSubtitleUrlForTv(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        val rawBytes = runCatching {
+            when {
+                trimmed.startsWith("content://", ignoreCase = true) -> {
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() }
+                }
+                trimmed.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(trimmed).path ?: return@runCatching null
+                    java.io.File(path).takeIf { it.exists() }?.readBytes()
+                }
+                else -> java.io.File(trimmed).takeIf { it.exists() }?.readBytes()
+            }
+        }.getOrNull() ?: return null
+        val text = CastNetworkUtils.decodeSubtitleBytesToUtf8(rawBytes).trim()
+        if (text.isBlank()) return null
+        val isVtt = text.startsWith("WEBVTT", ignoreCase = true) || trimmed.lowercase().endsWith(".vtt")
+        val token = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+        hostedSubtitleToken = token
+        hostedSubtitleText = text
+        hostedSubtitleIsVtt = isVtt
+
+        synchronized(this) {
+            if (subtitleServer == null) {
+                val srv = embeddedServer(CIO, port = subtitlePort, host = "0.0.0.0") {
+                    routing {
+                        head("/subtitle.srt") {
+                            call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                            call.respondText("", status = HttpStatusCode.OK)
+                        }
+                        head("/subtitle.vtt") {
+                            call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                            call.respondText("", status = HttpStatusCode.OK)
+                        }
+                        get("/subtitle.srt") {
+                            call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                            val reqToken = call.request.queryParameters["t"].orEmpty()
+                            val body = hostedSubtitleText
+                            if (reqToken != hostedSubtitleToken || body.isNullOrBlank()) {
+                                call.respondText("Not found", status = HttpStatusCode.NotFound)
+                                return@get
+                            }
+                            call.respondText(body, ContentType.parse("application/x-subrip; charset=utf-8"), HttpStatusCode.OK)
+                        }
+                        get("/subtitle.vtt") {
+                            call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
+                            val reqToken = call.request.queryParameters["t"].orEmpty()
+                            val body = hostedSubtitleText
+                            if (reqToken != hostedSubtitleToken || body.isNullOrBlank()) {
+                                call.respondText("Not found", status = HttpStatusCode.NotFound)
+                                return@get
+                            }
+                            call.respondText(body, ContentType.parse("text/vtt; charset=utf-8"), HttpStatusCode.OK)
+                        }
+                    }
+                }
+                srv.start(wait = false)
+                subtitleServer = srv
+            }
+        }
+        val ip = CastNetworkUtils.findWifiLanIpv4(context)
+        val ext = if (isVtt) "vtt" else "srt"
+        return "http://$ip:$subtitlePort/subtitle.$ext?t=$token"
+    }
+
+    fun stopSubtitleServer() {
+        hostedSubtitleToken = ""
+        hostedSubtitleText = null
+        synchronized(this) {
+            runCatching { subtitleServer?.stop(200, 500) }
+            subtitleServer = null
+        }
+    }
+
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var udpDiscoveryJob: Job? = null
@@ -625,13 +713,14 @@ class GlobeCastSender @Inject constructor(
                     if (k.isNotBlank() && v.isNotBlank()) put(k, v)
                 }
             }
+            val tvSubtitleUrl = prepareSubtitleUrlForTv(request.subtitleUrl)
             val payload = JSONObject()
                 .put("title", request.title)
                 .put("streamUrl", request.streamUrl)
                 .put("headers", headersJson)
                 .put("isLive", request.isLive)
                 .put("positionMs", request.positionMs)
-                .put("subtitleUrl", request.subtitleUrl ?: "")
+                .put("subtitleUrl", tvSubtitleUrl ?: "")
                 .put("subtitleLabel", request.subtitleLabel ?: "")
                 .put("subtitleColor", request.subtitleColor ?: "")
                 .put("subtitleSize", request.subtitleSize ?: "")
@@ -686,12 +775,20 @@ class GlobeCastSender @Inject constructor(
         command: CastRemoteCommand,
     ): Result<Pair<Int, Boolean>> = withContext(Dispatchers.IO) {
         runCatching {
+            val resolvedString1 = if (command.action == "subtitle") {
+                prepareSubtitleUrlForTv(command.string1) ?: ""
+            } else {
+                command.string1 ?: ""
+            }
+            if (command.action == "stop") {
+                stopSubtitleServer()
+            }
             val payload = JSONObject()
                 .put("action", command.action)
                 .put("valueLong", command.valueLong)
                 .put("valueInt", command.valueInt)
                 .put("valueFloat", command.valueFloat.toDouble())
-                .put("string1", command.string1 ?: "")
+                .put("string1", resolvedString1)
                 .put("string2", command.string2 ?: "")
                 .toString()
             val req = Request.Builder()
