@@ -1,11 +1,11 @@
 {
-  "versionCode": 38,
-  "versionName": "1.3.6.3",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.3/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.3/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.6.3: Fixed 5 root Chromecast playback/WiFi/crackling bugs (RFC-7230 WriteChannelContent without duplicate Content-Length+chunked, post-redirect HLS URL rewriting, browser User-Agent, smart CDN direct-vs-proxy probe, low-latency phone WifiLock while proxying, and real Cast load error reporting) + complete Android TV D-Pad UX overhaul: unmistakable glowing cyan + thick white border focus rings, fixed lost focus when controls are visible, TV popup selection menus for Subtitles/Speed/Aspect/Audio/Sources/Quality/Size/Color & Settings, and automatic Settings-language subtitle loading on TV.",
-  "changelogAr": "الإصدار 1.3.6.3: إصلاح 5 أسباب جذرية لمشاكل Chromecast والبطء والشرشرة ورسالة WiFi not connected (إصلاح رد HTTP غير القانوني في البروكسي، حل روابط HLS بعد الـ Redirect، إضافة User-Agent للمتصفح، فحص ذكي للتشغيل المباشر من السيرفر، قفل WifiLock منخفض التأخير أثناء البروكسي، وعرض أخطاء الكروم كاست الحقيقية) + تطوير كامل لتجربة ريموت التلفزيون: فوكس مضيء واضح جداً ببرواز أبيض وتكبير، منع ضياع الفوكس، قوائم منبثقة لكل الاختيارات (الترجمة، السرعة، الأبعاد، الصوت، السيرفرات، الجودة، الحجم، اللون، والإعدادات)، وتفعيل التحميل التلقائي للترجمة حسب الإعدادات على التلفزيون.",
+  "versionCode": 39,
+  "versionName": "1.3.6.4",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.4/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.6.4/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.6.4: Replaced Ktor CIO Chromecast streaming proxy with a dedicated high-speed ServerSocket thread-per-connection proxy (TCP_NODELAY, 256KB send buffer, instant OkHttp upstreamCall.cancel() on aborted Range probes to prevent Wi-Fi saturation and TV WiFi disconnected errors, plus RAM-cached WebVTT subtitle responses).",
+  "changelogAr": "الإصدار 1.3.6.4: استبدال بروكسي Ktor CIO للـ Chromecast بسيرفر ServerSocket مخصص فائق السرعة (TCP_NODELAY وبافر إرسال 256KB مع إلغاء فوري لطلبات السيرفر القديمة upstreamCall.cancel() عند إغلاق طلبات Range لمنع تشبّع الواي فاي ورسالة WiFi disconnected، وتخزين ترجمة WebVTT في الذاكرة لسرعة استجابة فورية).",
   "forceUpdate": false,
-  "sha256Mobile": "28b9cf24555965ffb33f5c84fe8b9476967d1b87ba5e44a8864542aca19f88db",
-  "sha256Tv": "e7c0d029470a468d619aae2d87aa118a1d5638075f21edfb01c4c4ddcbebf0dc"
+  "sha256Mobile": "59ec44249caad3da2d5b4182613ba200fabbed59fd55121c5609901011bd18d4",
+  "sha256Tv": "0de63d1558deef63ef88a8fdd4dde0c5c0e9ad520bf3aa16336ce58c0d1a21a8"
 }

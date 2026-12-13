@@ -25,22 +25,6 @@ import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.OutgoingContent
-import io.ktor.server.cio.CIO
-import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.response.header
-import io.ktor.server.response.respond
-import io.ktor.server.response.respondText
-import io.ktor.server.routing.get
-import io.ktor.server.routing.head
-import io.ktor.server.routing.options
-import io.ktor.server.routing.routing
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,12 +40,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.net.Inet4Address
-import java.net.NetworkInterface
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -127,13 +117,17 @@ class GoogleCastManager @Inject constructor(
     private var pendingSessionReady: CompletableDeferred<CastSession?>? = null
     private var pollJob: Job? = null
 
-    private var proxyServer: EmbeddedServer<*, *>? = null
+    private var proxyServerSocket: ServerSocket? = null
+    private var proxyAcceptThread: Thread? = null
+    private var proxyExecutor: ExecutorService? = null
+    private val activeUpstreamCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
     private var proxyWifiLock: WifiManager.WifiLock? = null
     private val proxyPort = 8798
     @Volatile private var proxyToken = ""
     @Volatile private var proxyTargetUrl = ""
     @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
     @Volatile private var proxySubtitleUrl: String? = null
+    @Volatile private var proxySubtitleVttCache: String? = null
     private val proxySegmentMap = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val proxySegmentCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
@@ -577,12 +571,29 @@ class GoogleCastManager @Inject constructor(
             proxyTargetUrl = ""
             proxyHeaders = emptyMap()
             proxySubtitleUrl = null
+            proxySubtitleVttCache = null
             proxySegmentMap.clear()
-            runCatching { proxyServer?.stop(200, 500) }
-            proxyServer = null
+            cancelAllActiveUpstreamCalls()
+            stopSocketProxy()
             releaseProxyWifiLock()
         }
         _status.value = GoogleCastStatus()
+    }
+
+    private fun cancelAllActiveUpstreamCalls() {
+        val snapshot = activeUpstreamCalls.toList()
+        activeUpstreamCalls.clear()
+        snapshot.forEach { runCatching { it.cancel() } }
+    }
+
+    @Synchronized
+    private fun stopSocketProxy() {
+        runCatching { proxyServerSocket?.close() }
+        proxyServerSocket = null
+        runCatching { proxyAcceptThread?.interrupt() }
+        proxyAcceptThread = null
+        runCatching { proxyExecutor?.shutdownNow() }
+        proxyExecutor = null
     }
 
     private fun getLocalIpAddress(): String = CastNetworkUtils.findWifiLanIpv4(context)
@@ -593,182 +604,38 @@ class GoogleCastManager @Inject constructor(
         subtitleUrl: String?,
         isHlsHint: Boolean = false,
     ): Pair<String, String?> {
+        cancelAllActiveUpstreamCalls()
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
         proxyToken = token
         proxyTargetUrl = targetUrl
         proxyHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
         proxySubtitleUrl = subtitleUrl
+        proxySubtitleVttCache = if (!subtitleUrl.isNullOrBlank()) loadSubtitleAsVtt(subtitleUrl) else null
         proxySegmentMap.clear()
         proxySegmentCounter.set(0L)
         acquireProxyWifiLock()
 
-        if (proxyServer == null) {
-            val srv = embeddedServer(CIO, port = proxyPort, host = "0.0.0.0") {
-                routing {
-                    options("{...}") {
-                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
-                        call.response.header(HttpHeaders.AccessControlAllowMethods, "GET, HEAD, OPTIONS")
-                        call.response.header(HttpHeaders.AccessControlAllowHeaders, "*")
-                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
-                        call.respond(HttpStatusCode.NoContent)
-                    }
-                    head("/subtitle.vtt") {
-                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
-                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Type")
-                        val reqToken = call.request.queryParameters["t"].orEmpty()
-                        val subSrc = proxySubtitleUrl
-                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
-                            call.respond(HttpStatusCode.NotFound)
-                            return@head
-                        }
-                        call.response.header(HttpHeaders.ContentType, "text/vtt; charset=utf-8")
-                        call.respond(HttpStatusCode.OK)
-                    }
-                    get("/subtitle.vtt") {
-                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
-                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Type")
-                        val reqToken = call.request.queryParameters["t"].orEmpty()
-                        val subSrc = proxySubtitleUrl
-                        if (reqToken != proxyToken || subSrc.isNullOrBlank()) {
-                            call.respondText("Not found", status = HttpStatusCode.NotFound)
-                            return@get
-                        }
-                        val vtt = withContext(Dispatchers.IO) { loadSubtitleAsVtt(subSrc) }
-                        if (vtt.isNullOrBlank()) {
-                            call.respondText("Subtitle unavailable", status = HttpStatusCode.NotFound)
-                            return@get
-                        }
-                        call.respondText(vtt, ContentType.parse("text/vtt; charset=utf-8"), HttpStatusCode.OK)
-                    }
-                    head("/stream") {
-                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
-                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
-                        val reqToken = call.request.queryParameters["t"].orEmpty()
-                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
-                            call.respond(HttpStatusCode.Forbidden)
-                            return@head
-                        }
-                        val segId = call.request.queryParameters["id"]
-                        val target = if (segId != null) {
-                            proxySegmentMap[segId] ?: run {
-                                call.respond(HttpStatusCode.Forbidden)
-                                return@head
-                            }
-                        } else {
-                            proxyTargetUrl
-                        }
-                        val upstreamMeta = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val reqBuilder = Request.Builder().url(target).head()
-                                var hasUa = false
-                                proxyHeaders.forEach { (k, v) ->
-                                    if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
-                                }
-                                if (!hasUa) reqBuilder.header("User-Agent", DEFAULT_BROWSER_UA)
-                                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                                    Pair(resp.header("Content-Type"), resp.header("Content-Length"))
-                                }
-                            }.getOrNull()
-                        }
-                        val isHls = CastNetworkUtils.isHlsPlaylistUrl(target) ||
-                            upstreamMeta?.first?.contains("mpegurl", ignoreCase = true) == true
-                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                        call.response.header(
-                            HttpHeaders.ContentType,
-                            upstreamMeta?.first?.takeIf { it.isNotBlank() }
-                                ?: if (isHls) "application/vnd.apple.mpegurl" else "video/mp4",
-                        )
-                        upstreamMeta?.second?.takeIf { it.isNotBlank() }?.let {
-                            call.response.header(HttpHeaders.ContentLength, it)
-                        }
-                        call.respond(HttpStatusCode.OK)
-                    }
-                    get("/stream") {
-                        call.response.header(HttpHeaders.AccessControlAllowOrigin, "*")
-                        call.response.header(HttpHeaders.AccessControlExposeHeaders, "Content-Length, Content-Range, Accept-Ranges, Content-Type")
-                        val reqToken = call.request.queryParameters["t"].orEmpty()
-                        if (reqToken != proxyToken || proxyTargetUrl.isBlank()) {
-                            call.respondText("Forbidden", status = HttpStatusCode.Forbidden)
-                            return@get
-                        }
-                        val segId = call.request.queryParameters["id"]
-                        val target = if (segId != null) {
-                            proxySegmentMap[segId] ?: run {
-                                call.respondText("Unknown segment", status = HttpStatusCode.Forbidden)
-                                return@get
-                            }
-                        } else {
-                            proxyTargetUrl
-                        }
-
-                        val reqBuilder = Request.Builder().url(target).get()
-                        var hasUa = false
-                        proxyHeaders.forEach { (k, v) ->
-                            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                            if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
-                        }
-                        if (!hasUa) reqBuilder.header("User-Agent", DEFAULT_BROWSER_UA)
-                        call.request.headers[HttpHeaders.Range]?.let { reqBuilder.header("Range", it) }
-
-                        val ok = runCatching {
-                            withContext(Dispatchers.IO) {
-                                streamOkHttpClient.newCall(reqBuilder.build()).execute().use { upstream ->
-                                    val finalTarget = upstream.request.url.toString()
-                                    val ct = upstream.header("Content-Type").orEmpty()
-                                    val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
-                                        CastNetworkUtils.isHlsPlaylistUrl(target) ||
-                                        ct.contains("mpegurl", ignoreCase = true)
-                                    if (isPlaylist) {
-                                        val rewritten = rewriteHls(upstream.body?.string().orEmpty(), finalTarget, reqToken)
-                                        call.respondText(
-                                            rewritten,
-                                            ContentType.parse("application/vnd.apple.mpegurl"),
-                                            HttpStatusCode.fromValue(upstream.code),
-                                        )
-                                    } else {
-                                        val body = upstream.body ?: run {
-                                            call.respondText("Empty upstream", status = HttpStatusCode.BadGateway)
-                                            return@use
-                                        }
-                                        call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                                        upstream.header("Content-Range")?.let { call.response.header(HttpHeaders.ContentRange, it) }
-                                        val parsedContentLength = upstream.header("Content-Length")?.trim()?.toLongOrNull()
-                                        val outCt = if (ct.isNotBlank()) {
-                                            runCatching { ContentType.parse(ct.substringBefore(";").trim()) }.getOrDefault(ContentType.Video.MP4)
-                                        } else ContentType.Video.MP4
-                                        val outStatus = HttpStatusCode.fromValue(upstream.code)
-                                        // Use OutgoingContent.WriteChannelContent with explicit contentLength so Ktor CIO
-                                        // sends RFC-7230-compliant Content-Length WITHOUT duplicate Transfer-Encoding: chunked.
-                                        call.respond(object : OutgoingContent.WriteChannelContent() {
-                                            override val contentType: ContentType = outCt
-                                            override val status: HttpStatusCode = outStatus
-                                            override val contentLength: Long? = parsedContentLength
-                                            override suspend fun writeTo(channel: ByteWriteChannel) {
-                                                val buf = ByteArray(64 * 1024)
-                                                body.byteStream().use { input ->
-                                                    while (true) {
-                                                        val read = input.read(buf)
-                                                        if (read <= 0) break
-                                                        channel.writeFully(buf, 0, read)
-                                                    }
-                                                }
-                                            }
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                        if (ok.isFailure) {
-                            runCatching {
-                                call.respondText("Upstream error", status = HttpStatusCode.BadGateway)
-                            }
-                        }
-                    }
+        synchronized(this) {
+            if (proxyServerSocket == null || proxyServerSocket?.isClosed == true) {
+                val ss = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress("0.0.0.0", proxyPort), 64)
                 }
+                val exec = Executors.newCachedThreadPool()
+                proxyServerSocket = ss
+                proxyExecutor = exec
+                val acceptThread = Thread {
+                    while (!ss.isClosed && !Thread.currentThread().isInterrupted) {
+                        val client = runCatching { ss.accept() }.getOrNull() ?: break
+                        exec.execute { handleProxyClient(client) }
+                    }
+                }.apply {
+                    name = "globe-cast-proxy-accept"
+                    isDaemon = true
+                    start()
+                }
+                proxyAcceptThread = acceptThread
             }
-            srv.start(wait = false)
-            proxyServer = srv
         }
 
         val ip = getLocalIpAddress()
@@ -776,6 +643,204 @@ class GoogleCastManager @Inject constructor(
         val streamProxy = "http://$ip:$proxyPort/stream?t=$token$extHint"
         val subProxy = if (!subtitleUrl.isNullOrBlank()) "http://$ip:$proxyPort/subtitle.vtt?t=$token" else null
         return streamProxy to subProxy
+    }
+
+    private fun parseQueryParams(rawQuery: String): Map<String, String> {
+        if (rawQuery.isBlank()) return emptyMap()
+        return buildMap {
+            rawQuery.split('&').forEach { pair ->
+                val idx = pair.indexOf('=')
+                if (idx > 0) {
+                    val k = runCatching { URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrDefault(pair.substring(0, idx))
+                    val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrDefault(pair.substring(idx + 1))
+                    put(k, v)
+                }
+            }
+        }
+    }
+
+    private fun writeSimpleResponse(
+        out: BufferedOutputStream,
+        statusLine: String,
+        contentType: String = "text/plain; charset=utf-8",
+        bodyBytes: ByteArray = ByteArray(0),
+        extraHeaders: List<Pair<String, String>> = emptyList(),
+        omitBody: Boolean = false,
+    ) {
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 ").append(statusLine).append("\r\n")
+        sb.append("Access-Control-Allow-Origin: *\r\n")
+        sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
+        sb.append("Access-Control-Allow-Headers: *\r\n")
+        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
+        if (contentType.isNotBlank()) {
+            sb.append("Content-Type: ").append(contentType).append("\r\n")
+        }
+        extraHeaders.forEach { (k, v) -> sb.append(k).append(": ").append(v).append("\r\n") }
+        sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+        if (!omitBody && bodyBytes.isNotEmpty()) {
+            out.write(bodyBytes)
+        }
+        out.flush()
+    }
+
+    private fun handleProxyClient(socket: Socket) {
+        socket.use { sock ->
+            runCatching {
+                sock.tcpNoDelay = true
+                sock.soTimeout = 15_000
+                runCatching { sock.sendBufferSize = 256 * 1024 }
+                val reader = BufferedReader(InputStreamReader(BufferedInputStream(sock.getInputStream()), Charsets.ISO_8859_1))
+                val out = BufferedOutputStream(sock.getOutputStream(), 64 * 1024)
+
+                val requestLine = reader.readLine()?.trim() ?: return
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) return
+                val method = parts[0].uppercase()
+                val rawTarget = parts[1]
+                val path = rawTarget.substringBefore('?')
+                val query = parseQueryParams(rawTarget.substringAfter('?', ""))
+
+                var rangeHeader: String? = null
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Range:", ignoreCase = true)) {
+                        rangeHeader = line.substringAfter(':').trim()
+                    }
+                }
+
+                if (method == "OPTIONS") {
+                    writeSimpleResponse(out, "204 No Content", contentType = "")
+                    return
+                }
+
+                val reqToken = query["t"].orEmpty()
+                if (reqToken != proxyToken) {
+                    writeSimpleResponse(out, "403 Forbidden", bodyBytes = "Forbidden".toByteArray())
+                    return
+                }
+
+                if (path == "/subtitle.vtt") {
+                    val vtt = proxySubtitleVttCache ?: proxySubtitleUrl?.let { loadSubtitleAsVtt(it) }
+                    if (vtt.isNullOrBlank()) {
+                        writeSimpleResponse(out, "404 Not Found", bodyBytes = "Not found".toByteArray())
+                        return
+                    }
+                    val bytes = vtt.toByteArray(Charsets.UTF_8)
+                    writeSimpleResponse(
+                        out = out,
+                        statusLine = "200 OK",
+                        contentType = "text/vtt; charset=utf-8",
+                        bodyBytes = bytes,
+                        omitBody = method == "HEAD",
+                    )
+                    return
+                }
+
+                if (path != "/stream" || proxyTargetUrl.isBlank()) {
+                    writeSimpleResponse(out, "404 Not Found", bodyBytes = "Not found".toByteArray())
+                    return
+                }
+
+                val segId = query["id"]
+                val target = if (segId != null) {
+                    proxySegmentMap[segId] ?: run {
+                        writeSimpleResponse(out, "403 Forbidden", bodyBytes = "Unknown segment".toByteArray())
+                        return
+                    }
+                } else {
+                    proxyTargetUrl
+                }
+
+                val reqBuilder = Request.Builder().url(target)
+                if (method == "HEAD") reqBuilder.head() else reqBuilder.get()
+                var hasUa = false
+                proxyHeaders.forEach { (k, v) ->
+                    if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                }
+                if (!hasUa) reqBuilder.header("User-Agent", DEFAULT_BROWSER_UA)
+                if (!rangeHeader.isNullOrBlank() && method != "HEAD") {
+                    reqBuilder.header("Range", rangeHeader)
+                }
+
+                val upstreamCall = streamOkHttpClient.newCall(reqBuilder.build())
+                activeUpstreamCalls.add(upstreamCall)
+                try {
+                    upstreamCall.execute().use { upstream ->
+                        val finalTarget = upstream.request.url.toString()
+                        val ct = upstream.header("Content-Type").orEmpty()
+                        val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
+                            CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                            ct.contains("mpegurl", ignoreCase = true)
+
+                        if (method == "HEAD") {
+                            val outCt = ct.takeIf { it.isNotBlank() }
+                                ?: if (isPlaylist) "application/vnd.apple.mpegurl" else "video/mp4"
+                            val len = upstream.header("Content-Length")?.trim()?.toLongOrNull()
+                            val sb = StringBuilder()
+                            sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(upstream.message.ifBlank { "OK" }).append("\r\n")
+                            sb.append("Access-Control-Allow-Origin: *\r\n")
+                            sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
+                            sb.append("Accept-Ranges: bytes\r\n")
+                            sb.append("Content-Type: ").append(outCt).append("\r\n")
+                            if (len != null) sb.append("Content-Length: ").append(len).append("\r\n")
+                            sb.append("Connection: close\r\n\r\n")
+                            out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                            out.flush()
+                            return
+                        }
+
+                        if (isPlaylist) {
+                            val rewritten = rewriteHls(upstream.body?.string().orEmpty(), finalTarget, reqToken)
+                            val bytes = rewritten.toByteArray(Charsets.UTF_8)
+                            writeSimpleResponse(
+                                out = out,
+                                statusLine = "${upstream.code} ${upstream.message.ifBlank { "OK" }}",
+                                contentType = "application/vnd.apple.mpegurl",
+                                bodyBytes = bytes,
+                            )
+                            return
+                        }
+
+                        val body = upstream.body ?: run {
+                            writeSimpleResponse(out, "502 Bad Gateway", bodyBytes = "Empty upstream".toByteArray())
+                            return
+                        }
+                        val outCt = ct.substringBefore(";").trim().ifBlank { "video/mp4" }
+                        val sb = StringBuilder()
+                        sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(upstream.message.ifBlank { "OK" }).append("\r\n")
+                        sb.append("Access-Control-Allow-Origin: *\r\n")
+                        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
+                        sb.append("Accept-Ranges: bytes\r\n")
+                        sb.append("Content-Type: ").append(outCt).append("\r\n")
+                        upstream.header("Content-Range")?.let { sb.append("Content-Range: ").append(it).append("\r\n") }
+                        upstream.header("Content-Length")?.trim()?.toLongOrNull()?.let {
+                            sb.append("Content-Length: ").append(it).append("\r\n")
+                        }
+                        sb.append("Connection: close\r\n\r\n")
+                        out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                        out.flush()
+
+                        val buf = ByteArray(64 * 1024)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                            }
+                        }
+                        out.flush()
+                    }
+                } finally {
+                    activeUpstreamCalls.remove(upstreamCall)
+                    runCatching { upstreamCall.cancel() }
+                }
+            }
+        }
     }
 
     private fun registerSegmentUrl(resolvedUrl: String): String {
