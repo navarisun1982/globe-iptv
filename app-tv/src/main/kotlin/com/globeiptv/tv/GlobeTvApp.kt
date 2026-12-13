@@ -3598,6 +3598,8 @@ private fun TvPlayerScreen(
                 val opts = buildList {
                     add(TvMenuOption("off", "Off (Disable Subtitles)", isSelected = !hasActiveSub))
                     state.subtitleTracks.forEachIndexed { idx, t ->
+                        val ext = state.externalSubtitleLabel
+                        if (ext != null && t.label.equals(ext, ignoreCase = true)) return@forEachIndexed
                         add(
                             TvMenuOption(
                                 id = "emb:$idx",

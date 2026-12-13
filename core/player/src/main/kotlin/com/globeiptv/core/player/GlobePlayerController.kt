@@ -399,7 +399,9 @@ class GlobePlayerController @Inject constructor(
                         )
                     }
 
-                    // Guarantee auto-selection when Auto-Enable Subtitles is ON (or an external subtitle was attached)
+                    // Guarantee auto-selection when Auto-Enable Subtitles is ON (or an external subtitle was attached).
+                    // Always apply an explicit TrackSelectionOverride once the target track appears so Media3
+                    // TextRenderer binds immediately instead of staying silent until a manual re-tap.
                     if (!userManuallyDisabledSubs &&
                         !autoSelectedTrackForCurrentMedia &&
                         subs.isNotEmpty() &&
@@ -410,7 +412,6 @@ class GlobePlayerController @Inject constructor(
                         val targetSub = when {
                             extLabel != null ->
                                 subs.lastOrNull { it.label.equals(extLabel, ignoreCase = true) }
-                                    ?: subs.lastOrNull()
                             else ->
                                 subs.firstOrNull { tr ->
                                     val l = tr.language?.lowercase(Locale.US).orEmpty()
@@ -420,9 +421,7 @@ class GlobePlayerController @Inject constructor(
                         }
                         if (targetSub != null) {
                             autoSelectedTrackForCurrentMedia = true
-                            if (!targetSub.isSelected) {
-                                selectTrack(targetSub)
-                            }
+                            selectTrack(targetSub)
                         }
                     }
                 }
@@ -551,9 +550,27 @@ class GlobePlayerController @Inject constructor(
             sourcePrefix = "OpenSubtitles",
         )
 
-        // 2. Automatic Open-Source Fallback: OpenSubtitles Open REST API (if primary fails or has no preferred-lang match)
+        // 2. Secondary Open-Source mirror: Stremio OpenSubtitles v1 addon (different backend/cache from v3)
         val hasPreferredInPrimary = primaryParsed.any { it.matchesPreferredLang }
-        val fallbackParsed = if (primaryParsed.isEmpty() || !hasPreferredInPrimary) {
+        val v1MirrorParsed = if (primaryParsed.isEmpty() || !hasPreferredInPrimary) {
+            val v1Endpoint = if (isSeries && season != null && episode != null) {
+                "https://opensubtitles.strem.io/stremio/v1/subtitles/series/$imdbId:$season:$episode.json"
+            } else {
+                "https://opensubtitles.strem.io/stremio/v1/subtitles/movie/$imdbId.json"
+            }
+            fetchStremioSubtitleAddon(
+                endpoint = v1Endpoint,
+                prefCodes = prefCodes,
+                streamHint = streamHint,
+                sourcePrefix = "OpenSubtitles v1",
+            )
+        } else {
+            emptyList()
+        }
+
+        // 3. Tertiary Fallback: OpenSubtitles Open REST API (if both Stremio mirrors lack preferred-lang match)
+        val hasPreferredSoFar = hasPreferredInPrimary || v1MirrorParsed.any { it.matchesPreferredLang }
+        val fallbackParsed = if ((primaryParsed.isEmpty() && v1MirrorParsed.isEmpty()) || !hasPreferredSoFar) {
             fetchOpenSubtitlesRestFallback(
                 imdbId = imdbId,
                 isSeries = isSeries,
@@ -566,7 +583,7 @@ class GlobePlayerController @Inject constructor(
             emptyList()
         }
 
-        val combined = (primaryParsed + fallbackParsed).distinctBy { it.url }
+        val combined = (primaryParsed + v1MirrorParsed + fallbackParsed).distinctBy { it.url }
         val preferred = combined
             .filter { it.matchesPreferredLang }
             .sortedByDescending { it.syncScore }
@@ -651,7 +668,7 @@ class GlobePlayerController @Inject constructor(
         val preferred = subs.filter { it.matchesPreferredLang }
         if (preferred.isEmpty()) return@coroutineScope subs to null
 
-        val topCandidates = preferred.take(4)
+        val topCandidates = preferred.take(6)
         val evaluated = topCandidates.map { sub ->
             async(Dispatchers.IO) {
                 val rawText = downloadSubtitleUtf8(sub.url)
@@ -659,13 +676,17 @@ class GlobePlayerController @Inject constructor(
                     Triple(sub.copy(syncScore = sub.syncScore - 60, syncBadge = "Unavailable"), null as String?, -100)
                 } else {
                     val timing = SubtitleSyncEngine.inspectTiming(rawText)
-                    val (durScore, durNote) = SubtitleSyncEngine.scoreDurationAlignment(timing, videoDurationMs)
-                    val total = sub.syncScore + durScore
-                    val updated = sub.copy(
-                        syncScore = total,
-                        syncBadge = durNote,
-                    )
-                    Triple(updated, rawText, total)
+                    if (timing == null || timing.cueCount < 5) {
+                        Triple(sub.copy(syncScore = sub.syncScore - 55, syncBadge = "Empty/invalid"), null as String?, -90)
+                    } else {
+                        val (durScore, durNote) = SubtitleSyncEngine.scoreDurationAlignment(timing, videoDurationMs)
+                        val total = sub.syncScore + durScore
+                        val updated = sub.copy(
+                            syncScore = total,
+                            syncBadge = durNote,
+                        )
+                        Triple(updated, rawText, total)
+                    }
                 }
             }
         }.awaitAll().sortedByDescending { it.third }
@@ -700,12 +721,26 @@ class GlobePlayerController @Inject constructor(
     private fun writeLocalSubtitleFile(rawUtf8Text: String, isVtt: Boolean, offsetMs: Long): Uri? {
         return runCatching {
             val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
+            // Prune older cached subtitle files so we always write a fresh unique URI without leaking storage
+            dir.listFiles()?.forEach { old ->
+                if (old.name.startsWith("active_sub_")) runCatching { old.delete() }
+            }
             val ext = if (isVtt) "vtt" else "srt"
-            val file = File(dir, "active_sub_${offsetMs}.$ext")
-            // Strip ASS/SSA override tags like {\an8\fad(500,500)} and <font ...> wrappers for crisp Arabic rendering
-            val cleaned = rawUtf8Text
+            val file = File(dir, "active_sub_${System.nanoTime()}_${offsetMs}.$ext")
+            // Normalize BOM/line-endings and strip ASS/SSA override tags & <font> wrappers for crisp Arabic rendering
+            var cleaned = rawUtf8Text
+                .trimStart('\uFEFF')
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
                 .replace(Regex("""\{\\[^}]*\}"""), "")
                 .replace(Regex("""</?font[^>]*>""", RegexOption.IGNORE_CASE), "")
+            if (!isVtt) {
+                // Ensure SRT timestamps use comma decimals (some OpenSubtitles SRTs use dots like 00:01:02.500)
+                cleaned = cleaned.replace(
+                    Regex("""(\d{1,2}:\d{2}:\d{2})\.(\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})\.(\d{1,3})"""),
+                    "$1,$2 --> $3,$4",
+                )
+            }
             val content = SubtitleSyncEngine.shiftTimestamps(cleaned, offsetMs)
             file.writeText(content, StandardCharsets.UTF_8)
             Uri.fromFile(file)
@@ -714,6 +749,16 @@ class GlobePlayerController @Inject constructor(
 
     fun setOnlineSubtitles(subs: List<OnlineSubtitle>, status: String? = null) {
         _state.update { it.copy(onlineSubtitles = subs, subtitleStatus = status) }
+    }
+
+    fun setCastSubtitleState(subtitleUrl: String?, subtitleLabel: String?, status: String? = null) {
+        _state.update {
+            it.copy(
+                externalSubtitleUrl = subtitleUrl,
+                externalSubtitleLabel = subtitleLabel,
+                subtitleStatus = status ?: it.subtitleStatus,
+            )
+        }
     }
 
     suspend fun selectOnlineSubtitleSmart(sub: OnlineSubtitle, preloadedUtf8Text: String? = null) {
@@ -983,6 +1028,7 @@ class GlobePlayerController @Inject constructor(
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
+            .experimentalSetTextTrackTranscodingEnabled(false)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(streamUrl)
         if (subtitleUri != null) {
             // Check actual URI path extension first (e.g. active_sub_0.vtt vs .srt), falling back to label
@@ -997,7 +1043,11 @@ class GlobePlayerController @Inject constructor(
                 .build()
             mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
+        // Use render-time subtitle decoding (SingleSampleMediaSource -> TextRenderer) instead of
+        // Media3 1.5's experimental extraction-time transcoding, which can drop sideloaded cues
+        // after seek-before-prepare until a manual track re-selection forces a renderer reset.
         val mediaSource = DefaultMediaSourceFactory(dsFactory, extractorsFactory)
+            .experimentalParseSubtitlesDuringExtraction(false)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
             .createMediaSource(mediaItemBuilder.build())
 
@@ -1043,6 +1093,7 @@ class GlobePlayerController @Inject constructor(
     fun loadExternalSubtitle(uri: Uri, label: String) {
         val cur = _state.value
         if (cur.streamUrl.isBlank()) return
+        userManuallyDisabledSubs = false
         val resumeAt = currentPositionMs()
         playStream(
             title = cur.title,
@@ -1130,6 +1181,9 @@ class GlobePlayerController @Inject constructor(
     fun selectTrack(option: TrackOption) {
         val p = exoPlayer ?: return
         val group = p.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        if (group.type == C.TRACK_TYPE_TEXT) {
+            userManuallyDisabledSubs = false
+        }
         val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
         p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()

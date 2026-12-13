@@ -219,22 +219,47 @@ class PlayerViewModel @Inject constructor(
             }
         }
         if (!isLive && title.isNotBlank()) {
-            val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(title)
-            val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
-            val cleanTitle = title
-                .replace(Regex("""\s*-\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
-                .trim()
+            val parsed = parseTitleForSubtitles(title)
             fetchAndAutoApplyOnlineSubtitles(
-                title = cleanTitle.ifBlank { title },
-                year = null,
-                isSeries = season != null && episode != null,
-                season = season,
-                episode = episode,
+                title = parsed.cleanTitle,
+                year = parsed.year,
+                isSeries = parsed.isSeries,
+                season = parsed.season,
+                episode = parsed.episode,
                 knownImdbId = knownImdbId,
             )
         }
+    }
+
+    private data class ParsedSubtitleQuery(
+        val cleanTitle: String,
+        val year: Int?,
+        val isSeries: Boolean,
+        val season: Int?,
+        val episode: Int?,
+    )
+
+    private fun parseTitleForSubtitles(rawTitle: String): ParsedSubtitleQuery {
+        val seMatch = Regex("""\bS(\d{1,2})\s*E(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(rawTitle)
+            ?: Regex("""\bSeason\s*(\d{1,2})\s*Episode\s*(\d{1,2})\b""", RegexOption.IGNORE_CASE).find(rawTitle)
+        val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val year = Regex("""[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]""").find(rawTitle)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val cleanTitle = rawTitle
+            .replace(Regex("""\s*[-–|:]?\s*\bS\d{1,2}\s*E\d{1,2}\b.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[-–|:]?\s*\bSeason\s*\d{1,2}\s*Episode\s*\d{1,2}\b.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]"""), "")
+            .replace(Regex("""\s*[\(\[](?:4K|2160p|1080p|720p|480p|HD|FHD|UHD|WEB-?DL|WEBRip|BluRay|AR|EN)[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { rawTitle.trim() }
+        return ParsedSubtitleQuery(
+            cleanTitle = cleanTitle,
+            year = year,
+            isSeries = season != null && episode != null,
+            season = season,
+            episode = episode,
+        )
     }
 
     private fun fetchAndAutoApplyOnlineSubtitles(
@@ -253,14 +278,25 @@ class PlayerViewModel @Inject constructor(
             controller.setOnlineSubtitles(emptyList(), "Searching ${s.subtitleLanguage} subtitles...")
 
             val imdbId = knownImdbId?.takeIf { it.startsWith("tt") } ?: run {
+                val primaryType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE
                 val meta = runCatching {
                     metadataRepository.resolveMetadata(
                         normalizedTitle = normalized,
                         displayTitle = title,
                         year = year,
-                        contentType = if (isSeries) ContentType.SERIES_EPISODE else ContentType.MOVIE,
+                        contentType = primaryType,
                     )
-                }.getOrNull()
+                }.getOrNull() ?: run {
+                    // Retry without year or with alternate type if initial lookup missed
+                    runCatching {
+                        metadataRepository.resolveMetadata(
+                            normalizedTitle = normalized,
+                            displayTitle = title,
+                            year = null,
+                            contentType = if (isSeries) ContentType.MOVIE else ContentType.SERIES_EPISODE,
+                        )
+                    }.getOrNull()
+                }
                 if (_artworkUrl.value.isNullOrBlank()) {
                     _artworkUrl.value = meta?.backdropUrl?.takeIf { it.isNotBlank() }
                         ?: meta?.posterUrl?.takeIf { it.isNotBlank() }
@@ -288,17 +324,26 @@ class PlayerViewModel @Inject constructor(
             }
 
             // Wait briefly (up to 3s) for ExoPlayer to report real video duration so we can detect best sync!
-            var videoDurationMs = controller.state.value.durationMs
-            var waited = 0
-            while (videoDurationMs <= 60_000L && waited < 3000) {
-                delay(250)
-                waited += 250
-                videoDurationMs = controller.state.value.durationMs
+            // When casting, skip waiting on suspended local ExoPlayer and use cast duration if available.
+            var videoDurationMs = if (unifiedCastManager.state.value.isConnected) {
+                unifiedCastManager.state.value.durationMs
+            } else {
+                controller.state.value.durationMs
+            }
+            if (!unifiedCastManager.state.value.isConnected) {
+                var waited = 0
+                while (videoDurationMs <= 60_000L && waited < 3000) {
+                    delay(250)
+                    waited += 250
+                    videoDurationMs = controller.state.value.durationMs
+                }
             }
 
             controller.setOnlineSubtitles(rawSubs, "Checking subtitle sync...")
             val (rankedSubs, bestSynced) = controller.rankOnlineSubtitlesBySync(rawSubs, videoDurationMs)
-            val bestPreferred = bestSynced?.first ?: rankedSubs.firstOrNull { it.matchesPreferredLang }
+            val bestPreferred = bestSynced?.first ?: rankedSubs.firstOrNull {
+                it.matchesPreferredLang && it.syncBadge != "Unavailable" && it.syncBadge != "Empty/invalid"
+            }
 
             controller.setOnlineSubtitles(
                 subs = rankedSubs,
@@ -319,12 +364,16 @@ class PlayerViewModel @Inject constructor(
             if (s.autoEnableSubtitles && currentState.externalSubtitleLabel == null) {
                 when {
                     embeddedPreferred != null -> {
-                        if (!embeddedPreferred.isSelected) {
-                            controller.selectTrack(embeddedPreferred)
-                        }
+                        // Always apply explicit override so Media3 TextRenderer binds immediately
+                        controller.selectTrack(embeddedPreferred)
                     }
                     bestPreferred != null -> {
                         if (unifiedCastManager.state.value.isConnected) {
+                            controller.setCastSubtitleState(
+                                subtitleUrl = bestPreferred.url,
+                                subtitleLabel = bestPreferred.label,
+                                status = "✓ Cast subtitle: ${bestPreferred.label}",
+                            )
                             syncActiveDlnaSession(
                                 overrideSubtitleUrl = bestPreferred.url,
                                 overrideSubtitleLabel = bestPreferred.label,
@@ -356,9 +405,9 @@ class PlayerViewModel @Inject constructor(
         controller.applySubtitleSettings(s.autoEnableSubtitles || rawSubUrl != null, s.subtitleLanguage)
         viewModelScope.launch {
             val resolvedSubUri = if (rawSubUrl != null && rawSubUrl.startsWith("http", ignoreCase = true)) {
-                kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                     controller.prepareRemoteSubtitleUri(rawSubUrl)
-                } ?: Uri.parse(rawSubUrl)
+                }
             } else {
                 rawSubUrl?.let(Uri::parse)
             }
@@ -369,23 +418,17 @@ class PlayerViewModel @Inject constructor(
                 headers = req.headers,
                 resumePositionMs = req.positionMs,
                 subtitleUri = resolvedSubUri,
-                subtitleLabel = req.subtitleLabel,
+                subtitleLabel = if (resolvedSubUri != null) req.subtitleLabel else null,
             )
-            // If no subtitle was attached by the sender, auto-search & apply the TV's Settings subtitle language
+            // If no subtitle was attached (or phone subtitle URL was unreachable), auto-search & apply on TV
             if (resolvedSubUri == null && !req.isLive && req.title.isNotBlank()) {
-                val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(req.title)
-                val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
-                val cleanTitle = req.title
-                    .replace(Regex("""\s*-\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
-                    .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
-                    .trim()
+                val parsed = parseTitleForSubtitles(req.title)
                 fetchAndAutoApplyOnlineSubtitles(
-                    title = cleanTitle.ifBlank { req.title },
-                    year = null,
-                    isSeries = season != null && episode != null,
-                    season = season,
-                    episode = episode,
+                    title = parsed.cleanTitle,
+                    year = parsed.year,
+                    isSeries = parsed.isSeries,
+                    season = parsed.season,
+                    episode = parsed.episode,
                     knownImdbId = null,
                 )
             }
@@ -395,19 +438,13 @@ class PlayerViewModel @Inject constructor(
     fun refreshAutoSubtitles() {
         val cur = controller.state.value
         if (cur.isLive || cur.title.isBlank()) return
-        val seMatch = Regex("""S(\d{1,2})\s*E(\d{1,2})""", RegexOption.IGNORE_CASE).find(cur.title)
-        val season = seMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val episode = seMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
-        val cleanTitle = cur.title
-            .replace(Regex("""\s*-\s*S\d{1,2}E\d{1,2}.*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*\(\d{4}\)\s*$"""), "")
-            .trim()
+        val parsed = parseTitleForSubtitles(cur.title)
         fetchAndAutoApplyOnlineSubtitles(
-            title = cleanTitle.ifBlank { cur.title },
-            year = null,
-            isSeries = season != null && episode != null,
-            season = season,
-            episode = episode,
+            title = parsed.cleanTitle,
+            year = parsed.year,
+            isSeries = parsed.isSeries,
+            season = parsed.season,
+            episode = parsed.episode,
             knownImdbId = StreamFailoverQueue.peekImdbId(),
         )
     }
@@ -710,6 +747,11 @@ class PlayerViewModel @Inject constructor(
     fun selectOnlineSubtitle(sub: OnlineSubtitle) {
         viewModelScope.launch {
             if (unifiedCastManager.state.value.isConnected) {
+                controller.setCastSubtitleState(
+                    subtitleUrl = sub.url,
+                    subtitleLabel = sub.label,
+                    status = "✓ Cast subtitle: ${sub.label}",
+                )
                 syncActiveDlnaSession(
                     overrideSubtitleUrl = sub.url,
                     overrideSubtitleLabel = sub.label,

@@ -370,7 +370,7 @@ class GoogleCastManager @Inject constructor(
         val tracks = if (vttSubUrl != null) {
             val subLang = if (subtitleLabel?.contains("arab", ignoreCase = true) == true ||
                 subtitleLabel?.contains("عرب") == true ||
-                subtitleLabel?.contains("ar", ignoreCase = true) == true
+                Regex("""\bar\b""", RegexOption.IGNORE_CASE).containsMatchIn(subtitleLabel.orEmpty())
             ) "ar" else "en"
             listOf(
                 MediaTrack.Builder(1L, MediaTrack.TYPE_TEXT)
@@ -422,31 +422,51 @@ class GoogleCastManager @Inject constructor(
                     val msg = result.status.statusMessage?.takeIf { it.isNotBlank() }
                         ?: "Chromecast failed to load stream (code $code) — try Globe TV App"
                     _status.value = _status.value.copy(errorMessage = msg)
+                } else if (tracks.isNotEmpty()) {
+                    // Explicitly activate track 1L as soon as load succeeds
+                    runCatching {
+                        rmc.setActiveMediaTracks(longArrayOf(1L))
+                        rmc.setTextTrackStyle(textStyle)
+                    }
                 }
             }
             // Google Cast Default Media Receiver frequently ignores activeTrackIds in MediaLoadRequestData
-            // for sideloaded WebVTT tracks; explicitly activate track 1L once the receiver reports media loaded.
+            // for sideloaded WebVTT tracks, or drops them if applied before the new contentId is playing.
+            // Watch status updates until THIS playableUrl is active and track 1L is confirmed enabled.
             if (rmc != null && tracks.isNotEmpty()) {
                 val cb = object : RemoteMediaClient.Callback() {
-                    private var applied = false
+                    private var attempts = 0
+                    private var lastAttemptAt = 0L
                     override fun onStatusUpdated() {
-                        if (applied) return
-                        val hasMedia = rmc.mediaInfo != null
+                        val curContentId = rmc.mediaInfo?.contentId
+                        if (curContentId != playableUrl) return
+                        val pState = rmc.playerState
+                        if (pState != MediaStatus.PLAYER_STATE_PLAYING &&
+                            pState != MediaStatus.PLAYER_STATE_PAUSED &&
+                            pState != MediaStatus.PLAYER_STATE_BUFFERING
+                        ) {
+                            return
+                        }
                         val activeIds = rmc.mediaStatus?.activeTrackIds
-                        if (hasMedia) {
-                            applied = true
-                            if (activeIds == null || !activeIds.contains(1L)) {
-                                runCatching {
-                                    rmc.setActiveMediaTracks(longArrayOf(1L))
-                                    rmc.setTextTrackStyle(textStyle)
-                                }
+                        if (activeIds != null && activeIds.contains(1L)) {
+                            runCatching { rmc.unregisterCallback(this) }
+                            return
+                        }
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (attempts < 4 && now - lastAttemptAt >= 900L) {
+                            attempts++
+                            lastAttemptAt = now
+                            runCatching {
+                                rmc.setActiveMediaTracks(longArrayOf(1L))
+                                rmc.setTextTrackStyle(textStyle)
                             }
-                            rmc.unregisterCallback(this)
+                        } else if (attempts >= 4) {
+                            runCatching { rmc.unregisterCallback(this) }
                         }
                     }
                 }
                 rmc.registerCallback(cb)
-                mainHandler.postDelayed({ runCatching { rmc.unregisterCallback(cb) } }, 15_000L)
+                mainHandler.postDelayed({ runCatching { rmc.unregisterCallback(cb) } }, 20_000L)
             }
         }
         startStatusPolling(session)
@@ -641,7 +661,7 @@ class GoogleCastManager @Inject constructor(
         val ip = getLocalIpAddress()
         val extHint = if (isHlsHint || CastNetworkUtils.isHlsPlaylistUrl(targetUrl)) "&ext=.m3u8" else "&ext=.mp4"
         val streamProxy = "http://$ip:$proxyPort/stream?t=$token$extHint"
-        val subProxy = if (!subtitleUrl.isNullOrBlank()) "http://$ip:$proxyPort/subtitle.vtt?t=$token" else null
+        val subProxy = if (!proxySubtitleVttCache.isNullOrBlank()) "http://$ip:$proxyPort/subtitle.vtt?t=$token" else null
         return streamProxy to subProxy
     }
 

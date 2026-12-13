@@ -3451,7 +3451,11 @@ private fun MobilePlayerScreen(
                             )
                         }
                     }
-                    items(state.subtitleTracks) { track ->
+                    val embeddedTracks = state.subtitleTracks.filterNot { tr ->
+                        val ext = state.externalSubtitleLabel
+                        ext != null && tr.label.equals(ext, ignoreCase = true)
+                    }
+                    items(embeddedTracks) { track ->
                         TextButton(onClick = { viewModel.selectTrack(track); showTracksDialog = false }) {
                             Text(
                                 text = if (track.isSelected) "✓ ${track.label}" else track.label,
