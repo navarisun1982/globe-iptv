@@ -27,3 +27,13 @@ cmd /c ".\gradlew.bat :app-mobile:assembleDebug :app-tv:assembleDebug"
 # Run Unit Tests (including 1,000,000-entry streaming stress test & JSON scraper tests)
 cmd /c ".\gradlew.bat testDebugUnitTest"
 ```
+
+## Trakt Attribution & Notice
+
+This product uses the [Trakt](https://trakt.tv) API to provide optional user watch-history sync, real-time scrobbling, Continue Watching / Up Next tracking, Watchlist, Calendar, Lists, Ratings, and Stats, **but is not endorsed or certified by Trakt**.
+
+This product also uses the TMDB API for movie and TV show metadata, **but is not endorsed or certified by TMDB**.
+
+## Privacy Policy
+
+See [PRIVACY.md](https://github.com/navarisun1982/globe-iptv/blob/main/PRIVACY.md).
