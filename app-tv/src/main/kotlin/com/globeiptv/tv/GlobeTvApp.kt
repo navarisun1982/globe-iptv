@@ -1552,9 +1552,24 @@ private fun TvHomeScreen(
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                val isSeriesCw = cw.contentType == ContentType.SERIES_EPISODE.name
                 Text("Continue Watching", fontSize = 20.sp, fontWeight = FontWeight.Black, color = GlobeColors.ElectricCyan)
-                Text("Remove \"${cw.title}\" from Continue Watching?", color = GlobeColors.OnSurface, fontSize = 15.sp)
+                Text("Manage \"${cw.title}\" in Continue Watching:", color = GlobeColors.OnSurface, fontSize = 15.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = {
+                            viewModel.markContinueWatchingAsWatched(cw)
+                            pendingRemoveCw = null
+                        },
+                        colors = ButtonDefaults.colors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                            focusedContainerColor = Color.White,
+                            focusedContentColor = Color(0xFF0A0A0F),
+                        ),
+                    ) {
+                        Text(if (isSeriesCw) "✓ Mark Series Watched" else "✓ Mark Watched", fontWeight = FontWeight.Bold)
+                    }
                     Button(
                         onClick = {
                             viewModel.removeFromContinueWatching(cw, dropOnTrakt = false)
@@ -1569,14 +1584,14 @@ private fun TvHomeScreen(
                     ) {
                         Text("Remove", fontWeight = FontWeight.Bold)
                     }
-                    if (state.isTraktConnected && cw.contentType == ContentType.SERIES_EPISODE.name && !cw.imdbId.isNullOrBlank()) {
+                    if (state.isTraktConnected && isSeriesCw && !cw.imdbId.isNullOrBlank()) {
                         Button(
                             onClick = {
                                 viewModel.removeFromContinueWatching(cw, dropOnTrakt = true)
                                 pendingRemoveCw = null
                             },
                         ) {
-                            Text("Remove + Drop on Trakt")
+                            Text("Drop on Trakt")
                         }
                     }
                     Button(onClick = { pendingRemoveCw = null }) {

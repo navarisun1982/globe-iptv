@@ -1867,26 +1867,39 @@ private fun MobileHomeScreen(
     }
 
     pendingRemoveCw?.let { cw ->
+        val isSeriesCw = cw.contentType == ContentType.SERIES_EPISODE.name
         AlertDialog(
             onDismissRequest = { pendingRemoveCw = null },
             containerColor = GlobeColors.SurfaceContainerHigh,
             title = { Text("Continue Watching", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "Remove \"${cw.title}\" from Continue Watching?",
-                    color = GlobeColors.OnSurface,
-                )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.isTraktConnected && cw.contentType == ContentType.SERIES_EPISODE.name && !cw.imdbId.isNullOrBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Manage \"${cw.title}\" in Continue Watching:",
+                        color = GlobeColors.OnSurface,
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.markContinueWatchingAsWatched(cw)
+                            pendingRemoveCw = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GlobeColors.ElectricCyan,
+                            contentColor = GlobeColors.OnPrimary,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (isSeriesCw) "✓ Mark Series Watched" else "✓ Mark Watched", fontWeight = FontWeight.Bold)
+                    }
+                    if (state.isTraktConnected && isSeriesCw && !cw.imdbId.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = {
                                 viewModel.removeFromContinueWatching(cw, dropOnTrakt = true)
                                 pendingRemoveCw = null
                             },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Drop on Trakt", color = Color(0xFFFF6B6B))
+                            Text("Remove & Drop on Trakt", color = Color(0xFFFF6B6B))
                         }
                     }
                     Button(
@@ -1898,12 +1911,13 @@ private fun MobileHomeScreen(
                             containerColor = Color(0xFFE53935),
                             contentColor = Color.White,
                         ),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Remove")
+                        Text("Remove from Continue Watching")
                     }
                 }
             },
-            dismissButton = {
+            confirmButton = {
                 TextButton(onClick = { pendingRemoveCw = null }) {
                     Text("Cancel", color = GlobeColors.OnSurfaceVariant)
                 }

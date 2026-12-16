@@ -1,11 +1,11 @@
 {
-  "versionCode": 43,
-  "versionName": "1.3.7.1",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.1/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.1/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.1: 1-Click Trakt.tv Sign-In (removed all Client ID/Secret fields across Mobile, Android TV & Samsung Tizen — Mobile now copies code & opens Trakt in one tap, Android TV & Samsung Tizen display a scannable QR Code + activation code) + Major Android TV Anti-Lag Performance Fix (eliminated root GlobeTvRoot recomposition storms, moved HomeViewModel watched-filtering off the Main Thread to Dispatchers.Default, added stable LazyColumn keys & contentTypes, hoisted card borders/brushes, and enabled Coil RGB_565 180x270 poster decoding).",
-  "changelogAr": "الإصدار 1.3.7.1: ربط Trakt.tv بزرار واحد فقط (إزالة خانات Client ID وSecret نهائياً على الموبايل وAndroid TV وسامسونج Tizen — الموبايل ينسخ الكود ويفتح رابط التفعيل بضغطة واحدة، وAndroid TV وسامسونج Tizen يعرضان QR Code للمسح بالموبايل) + إصلاح جذري للـ Lag في أبليكيشن Android TV (إيقاف إعادة رسم الشاشة الرئيسية بالكامل، نقل فلترة القوائم للخلفية بعيداً عن الـ Main Thread، تثبيت مفاتيح LazyColumn، وتفعيل فك تشفير صور RGB_565 لتقليل استهلاك الرام والـ GPU للنصف).",
+  "versionCode": 44,
+  "versionName": "1.3.7.2",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.2/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.2/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.2: Added 'Mark Series Watched' / 'Mark Watched' action directly inside the Continue Watching long-press dialog across Android Mobile, Android TV, and Samsung Tizen — marks the item watched locally, pushes watched status to Trakt.tv, and removes it from Continue Watching in a single tap.",
+  "changelogAr": "الإصدار 1.3.7.2: إضافة خيار 'تحديد المسلسل كمشاهَد / Mark Watched' مباشرة داخل نافذة الضغط المطوّل على صف Continue Watching في الموبايل وAndroid TV وسامسونج Tizen — يعلّم العمل كمُشاهَد محلياً، يرفعه إلى Trakt.tv، ويزيله من Continue Watching بضغطة واحدة.",
   "forceUpdate": false,
-  "sha256Mobile": "ef1496bac0545681b298788abd406889488ff38582d5f34e7b206cb584e126b1",
-  "sha256Tv": "61a62adee2e1428a0ec23480fd50d58757c86c56488e85c3b6fc81b4693b8b4d"
+  "sha256Mobile": "eedf2b7ea90183b4595b68b2e6040234a5d40a865a4582afb69bfad2b138665d",
+  "sha256Tv": "c06b69085cbe576579bda7285abe83c2e1908b5d36697f600784b51811da8cc0"
 }

@@ -281,6 +281,27 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun markContinueWatchingAsWatched(item: ContinueWatchingEntity) {
+        viewModelScope.launch {
+            watchedDao.markWatched(
+                WatchedItemEntity(
+                    itemKey = item.cwKey,
+                    title = item.title,
+                    imdbId = item.imdbId,
+                ),
+            )
+            continueWatchingDao.deleteByKey(item.cwKey)
+            if (!item.isDiscovery && item.cwKey.startsWith("m3u_")) {
+                userStateDao.clearContinueWatching(item.cwKey.removePrefix("m3u_"))
+            }
+            traktSyncManager.pushWatchedAsync(
+                imdbId = item.imdbId,
+                isSeries = item.contentType == ContentType.SERIES_EPISODE.name,
+            )
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
+
     fun ensureContinueWatchingRegistered(item: ContinueWatchingEntity): String? {
         if (!item.isDiscovery) return null
         val discId = item.discoveryId ?: item.cwKey.removePrefix("disc_")
