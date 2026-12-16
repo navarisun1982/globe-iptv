@@ -26,9 +26,10 @@ import javax.inject.Singleton
         MetadataCacheEntity::class,
         FavoriteItemEntity::class,
         WatchedItemEntity::class,
+        ContinueWatchingEntity::class,
         ScraperProviderEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class GlobeDatabase : RoomDatabase() {
@@ -39,6 +40,7 @@ abstract class GlobeDatabase : RoomDatabase() {
     abstract fun metadataCacheDao(): MetadataCacheDao
     abstract fun favoriteDao(): FavoriteDao
     abstract fun watchedDao(): WatchedDao
+    abstract fun continueWatchingDao(): ContinueWatchingDao
     abstract fun scraperProviderDao(): ScraperProviderDao
 
     companion object {
@@ -46,6 +48,34 @@ abstract class GlobeDatabase : RoomDatabase() {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE metadata_cache ADD COLUMN total_seasons INTEGER")
                 connection.execSQL("ALTER TABLE metadata_cache ADD COLUMN season_episodes_csv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS continue_watching (
+                        cw_key TEXT NOT NULL PRIMARY KEY,
+                        is_discovery INTEGER NOT NULL DEFAULT 1,
+                        entry_id INTEGER,
+                        discovery_id TEXT,
+                        title TEXT NOT NULL,
+                        poster_url TEXT,
+                        backdrop_url TEXT,
+                        year INTEGER,
+                        rating REAL,
+                        imdb_id TEXT,
+                        content_type TEXT NOT NULL DEFAULT 'MOVIE',
+                        category TEXT NOT NULL DEFAULT 'MOVIES',
+                        season INTEGER,
+                        episode INTEGER,
+                        resume_position_ms INTEGER NOT NULL DEFAULT 0,
+                        duration_ms INTEGER NOT NULL DEFAULT 0,
+                        last_watched_at INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent(),
+                )
             }
         }
 
@@ -121,7 +151,7 @@ object DatabaseModule {
         )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
-            .addMigrations(GlobeDatabase.MIGRATION_3_4)
+            .addMigrations(GlobeDatabase.MIGRATION_3_4, GlobeDatabase.MIGRATION_4_5)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .addCallback(GlobeDatabase.FTS5_CALLBACK)
             .build()
@@ -134,5 +164,6 @@ object DatabaseModule {
     @Provides fun provideMetadataCacheDao(db: GlobeDatabase): MetadataCacheDao = db.metadataCacheDao()
     @Provides fun provideFavoriteDao(db: GlobeDatabase): FavoriteDao = db.favoriteDao()
     @Provides fun provideWatchedDao(db: GlobeDatabase): WatchedDao = db.watchedDao()
+    @Provides fun provideContinueWatchingDao(db: GlobeDatabase): ContinueWatchingDao = db.continueWatchingDao()
     @Provides fun provideScraperProviderDao(db: GlobeDatabase): ScraperProviderDao = db.scraperProviderDao()
 }

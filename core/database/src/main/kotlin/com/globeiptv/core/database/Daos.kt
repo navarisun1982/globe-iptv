@@ -223,6 +223,9 @@ interface UserStateDao {
     @Query("SELECT * FROM user_media_state ORDER BY last_watched_at DESC LIMIT 200")
     suspend fun getAll(): List<UserMediaStateEntity>
 
+    @Query("UPDATE user_media_state SET last_watched_at = 0, resume_position_ms = 0 WHERE content_key = :contentKey")
+    suspend fun clearContinueWatching(contentKey: String)
+
     @Query(
         """
         SELECT e.* FROM media_entries e
@@ -300,13 +303,43 @@ interface WatchedDao {
     @Query("SELECT EXISTS(SELECT 1 FROM watched_items WHERE item_key = :itemKey)")
     suspend fun isWatched(itemKey: String): Boolean
 
+    @Query("SELECT EXISTS(SELECT 1 FROM watched_items WHERE LOWER(imdb_id) = LOWER(:imdbId))")
+    suspend fun isWatchedByImdbId(imdbId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun markWatched(item: WatchedItemEntity)
 
     @Query("DELETE FROM watched_items WHERE item_key = :itemKey")
     suspend fun unmarkWatched(itemKey: String)
 
+    @Query("DELETE FROM watched_items WHERE LOWER(imdb_id) = LOWER(:imdbId)")
+    suspend fun unmarkByImdbId(imdbId: String)
+
     @Query("DELETE FROM watched_items")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ContinueWatchingDao {
+    @Query("SELECT * FROM continue_watching ORDER BY last_watched_at DESC LIMIT :limit")
+    fun observeAll(limit: Int = 20): Flow<List<ContinueWatchingEntity>>
+
+    @Query("SELECT * FROM continue_watching ORDER BY last_watched_at DESC LIMIT 100")
+    suspend fun getAll(): List<ContinueWatchingEntity>
+
+    @Query("SELECT * FROM continue_watching WHERE cw_key = :cwKey LIMIT 1")
+    suspend fun getByKey(cwKey: String): ContinueWatchingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ContinueWatchingEntity)
+
+    @Query("DELETE FROM continue_watching WHERE cw_key = :cwKey")
+    suspend fun deleteByKey(cwKey: String)
+
+    @Query("DELETE FROM continue_watching WHERE LOWER(imdb_id) = LOWER(:imdbId)")
+    suspend fun deleteByImdbId(imdbId: String)
+
+    @Query("DELETE FROM continue_watching")
     suspend fun clearAll()
 }
 

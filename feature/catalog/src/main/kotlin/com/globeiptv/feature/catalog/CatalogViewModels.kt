@@ -7,6 +7,8 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.globeiptv.core.database.CatalogDao
+import com.globeiptv.core.database.ContinueWatchingDao
+import com.globeiptv.core.database.ContinueWatchingEntity
 import com.globeiptv.core.database.FavoriteDao
 import com.globeiptv.core.database.FavoriteItemEntity
 import com.globeiptv.core.database.MediaEntryEntity
@@ -36,6 +38,10 @@ import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
 import com.globeiptv.feature.settings.CloudSyncManager
+import com.globeiptv.feature.settings.TraktCalendarEpisode
+import com.globeiptv.feature.settings.TraktListSummary
+import com.globeiptv.feature.settings.TraktRatingPrompt
+import com.globeiptv.feature.settings.TraktSyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -66,6 +72,8 @@ enum class HomeTab {
     TURKISH,
     KIDS_ANIMATION,
     LIVE_TV,
+    CALENDAR,
+    TRAKT_LISTS,
 }
 
 data class DiscoveryState(
@@ -91,6 +99,19 @@ data class HomeUiState(
     val isLoadingService: Boolean = false,
     val playlists: List<PlaylistEntity> = emptyList(),
     val continueWatching: List<MediaEntryEntity> = emptyList(),
+    val continueWatchingItems: List<ContinueWatchingEntity> = emptyList(),
+    val watchlistItems: List<FavoriteItemEntity> = emptyList(),
+    val recommendedForYou: List<DiscoveryItem> = emptyList(),
+    val calendarEpisodes: List<TraktCalendarEpisode> = emptyList(),
+    val isLoadingCalendar: Boolean = false,
+    val isTraktConnected: Boolean = false,
+    val myTraktLists: List<TraktListSummary> = emptyList(),
+    val popularTraktLists: List<TraktListSummary> = emptyList(),
+    val selectedTraktList: TraktListSummary? = null,
+    val selectedTraktListItems: List<DiscoveryItem> = emptyList(),
+    val isLoadingTraktLists: Boolean = false,
+    val pinnedTraktListKeys: Set<String> = emptySet(),
+    val pinnedTraktRows: List<Pair<String, List<DiscoveryItem>>> = emptyList(),
     val livePreview: List<MediaEntryEntity> = emptyList(),
     val moviesPreview: List<MediaEntryEntity> = emptyList(),
     val seriesPreview: List<SeriesSummaryEntity> = emptyList(),
@@ -106,13 +127,29 @@ class HomeViewModel @Inject constructor(
     private val seriesDao: SeriesDao,
     private val userStateDao: UserStateDao,
     private val watchedDao: WatchedDao,
+    private val continueWatchingDao: ContinueWatchingDao,
+    private val favoriteDao: FavoriteDao,
     private val settingsRepository: AppSettingsRepository,
+    private val cloudSyncManager: CloudSyncManager,
+    private val traktSyncManager: TraktSyncManager,
     private val discoveryRepository: DiscoveryCatalogRepository,
     adultPinManager: AdultPinManager,
 ) : ViewModel() {
 
+    private data class TraktListsUiSlice(
+        val myLists: List<TraktListSummary> = emptyList(),
+        val popularLists: List<TraktListSummary> = emptyList(),
+        val selectedList: TraktListSummary? = null,
+        val selectedItems: List<DiscoveryItem> = emptyList(),
+        val isLoading: Boolean = false,
+        val pinnedRows: List<Pair<String, List<DiscoveryItem>>> = emptyList(),
+    )
+
     private val _selectedTab = MutableStateFlow(HomeTab.ALL)
     private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
+    private val _recommendedForYou = MutableStateFlow<List<DiscoveryItem>>(emptyList())
+    private val _calendarState = MutableStateFlow<Pair<List<TraktCalendarEpisode>, Boolean>>(emptyList<TraktCalendarEpisode>() to false)
+    private val _traktListsState = MutableStateFlow(TraktListsUiSlice())
     private val _serviceFilter = MutableStateFlow(ServiceFilterState())
     private val _subFilterState = MutableStateFlow(SubFilterState())
     private val categoryPages = mutableMapOf<Pair<DiscoveryCategory, CategorySubFilter>, Int>()
@@ -132,12 +169,195 @@ class HomeViewModel @Inject constructor(
 
     init {
         loadDiscovery(forceRefresh = false)
+        traktSyncManager.syncInBackgroundIfConnected()
+        viewModelScope.launch {
+            var lastConnected = false
+            var lastPinnedCsv = ""
+            settingsRepository.settings.collect { s ->
+                if (s.isTraktConnected && (!lastConnected || _recommendedForYou.value.isEmpty())) {
+                    lastConnected = true
+                    val recs = runCatching { traktSyncManager.fetchRecommendations(limitPerType = 10) }
+                        .getOrDefault(emptyList())
+                    if (recs.isNotEmpty()) {
+                        discoveryRepository.registerAll(recs)
+                        _recommendedForYou.value = recs
+                    }
+                } else if (!s.isTraktConnected) {
+                    lastConnected = false
+                    _recommendedForYou.value = emptyList()
+                }
+                if (s.traktClientId.isNotBlank() && s.traktPinnedListsCsv != lastPinnedCsv) {
+                    lastPinnedCsv = s.traktPinnedListsCsv
+                    loadPinnedTraktRows(s.traktPinnedListsCsv)
+                } else if (s.traktPinnedListsCsv.isBlank() && _traktListsState.value.pinnedRows.isNotEmpty()) {
+                    lastPinnedCsv = ""
+                    _traktListsState.value = _traktListsState.value.copy(pinnedRows = emptyList())
+                }
+            }
+        }
+    }
+
+    private fun parsePinnedEntries(csv: String): List<Triple<String, String, String>> {
+        if (csv.isBlank()) return emptyList()
+        return csv.split(";;").mapNotNull { chunk ->
+            val parts = chunk.split("|")
+            if (parts.size >= 3) Triple(parts[0], parts[1], parts.drop(2).joinToString("|")) else null
+        }.take(3)
+    }
+
+    private fun loadPinnedTraktRows(csv: String) {
+        val entries = parsePinnedEntries(csv)
+        if (entries.isEmpty()) {
+            _traktListsState.value = _traktListsState.value.copy(pinnedRows = emptyList())
+            return
+        }
+        viewModelScope.launch {
+            val rows = entries.mapNotNull { (owner, listId, name) ->
+                val items = runCatching { traktSyncManager.fetchListItems(owner, listId, limit = 20) }
+                    .getOrDefault(emptyList())
+                if (items.isNotEmpty()) {
+                    discoveryRepository.registerAll(items)
+                    name to items
+                } else null
+            }
+            _traktListsState.value = _traktListsState.value.copy(pinnedRows = rows)
+        }
+    }
+
+    fun refreshTraktLists() {
+        viewModelScope.launch {
+            _traktListsState.value = _traktListsState.value.copy(isLoading = true, selectedList = null, selectedItems = emptyList())
+            val my = runCatching { traktSyncManager.fetchMyLists() }.getOrDefault(emptyList())
+            val pop = runCatching { traktSyncManager.fetchPopularLists(limit = 15) }.getOrDefault(emptyList())
+            _traktListsState.value = _traktListsState.value.copy(
+                myLists = my,
+                popularLists = pop,
+                isLoading = false,
+            )
+        }
+    }
+
+    fun openTraktList(list: TraktListSummary?) {
+        if (list == null) {
+            _traktListsState.value = _traktListsState.value.copy(selectedList = null, selectedItems = emptyList(), isLoading = false)
+            return
+        }
+        viewModelScope.launch {
+            _traktListsState.value = _traktListsState.value.copy(selectedList = list, selectedItems = emptyList(), isLoading = true)
+            val items = runCatching { traktSyncManager.fetchListItems(list.ownerSlug, list.listId, limit = 30) }
+                .getOrDefault(emptyList())
+            discoveryRepository.registerAll(items)
+            _traktListsState.value = _traktListsState.value.copy(selectedItems = items, isLoading = false)
+        }
+    }
+
+    fun togglePinTraktList(list: TraktListSummary) {
+        val current = parsePinnedEntries(settingsRepository.settings.value.traktPinnedListsCsv).toMutableList()
+        val existingIdx = current.indexOfFirst { "${it.first}|${it.second}" == list.listKey }
+        if (existingIdx >= 0) {
+            current.removeAt(existingIdx)
+        } else {
+            if (current.size >= 3) {
+                current.removeAt(0) // keep max 3 pinned lists
+            }
+            current.add(Triple(list.ownerSlug, list.listId, list.name.replace(";;", " ").replace("|", " ")))
+        }
+        val newCsv = current.joinToString(";;") { "${it.first}|${it.second}|${it.third}" }
+        settingsRepository.update { it.copy(traktPinnedListsCsv = newCsv) }
+    }
+
+    fun removeFromContinueWatching(item: ContinueWatchingEntity, dropOnTrakt: Boolean = false) {
+        viewModelScope.launch {
+            continueWatchingDao.deleteByKey(item.cwKey)
+            if (!item.isDiscovery && item.cwKey.startsWith("m3u_")) {
+                userStateDao.clearContinueWatching(item.cwKey.removePrefix("m3u_"))
+            }
+            if (dropOnTrakt && item.contentType == ContentType.SERIES_EPISODE.name) {
+                traktSyncManager.dropShowOnTraktAsync(item.imdbId)
+            }
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
+
+    fun ensureContinueWatchingRegistered(item: ContinueWatchingEntity): String? {
+        if (!item.isDiscovery) return null
+        val discId = item.discoveryId ?: item.cwKey.removePrefix("disc_")
+        if (discoveryRepository.getItemById(discId) == null) {
+            discoveryRepository.registerItem(
+                DiscoveryItem(
+                    id = discId,
+                    title = item.title,
+                    posterUrl = item.posterUrl,
+                    backdropUrl = item.backdropUrl ?: item.posterUrl,
+                    year = item.year,
+                    rating = item.rating,
+                    contentType = runCatching { ContentType.valueOf(item.contentType) }.getOrDefault(ContentType.MOVIE),
+                    category = runCatching { DiscoveryCategory.valueOf(item.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                    imdbId = item.imdbId,
+                ),
+            )
+        }
+        return discId
+    }
+
+    fun ensureFavoriteRegistered(fav: FavoriteItemEntity): String? {
+        if (!fav.isDiscovery) return null
+        val discId = fav.discoveryId ?: fav.favKey.removePrefix("disc_")
+        if (discoveryRepository.getItemById(discId) == null) {
+            discoveryRepository.registerItem(
+                DiscoveryItem(
+                    id = discId,
+                    title = fav.title,
+                    posterUrl = fav.posterUrl,
+                    backdropUrl = fav.backdropUrl ?: fav.posterUrl,
+                    year = fav.year,
+                    rating = fav.rating,
+                    synopsis = fav.synopsis,
+                    contentType = runCatching { ContentType.valueOf(fav.contentType) }.getOrDefault(ContentType.MOVIE),
+                    category = runCatching { DiscoveryCategory.valueOf(fav.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                    imdbId = fav.imdbId,
+                ),
+            )
+        }
+        return discId
     }
 
     fun selectTab(tab: HomeTab) {
         _selectedTab.value = tab
         _serviceFilter.value = ServiceFilterState()
         _subFilterState.value = SubFilterState()
+        if (tab == HomeTab.CALENDAR) {
+            refreshCalendar()
+        } else if (tab == HomeTab.TRAKT_LISTS) {
+            refreshTraktLists()
+        }
+    }
+
+    fun refreshCalendar() {
+        if (!settingsRepository.settings.value.isTraktConnected) {
+            _calendarState.value = emptyList<TraktCalendarEpisode>() to false
+            return
+        }
+        viewModelScope.launch {
+            _calendarState.value = _calendarState.value.first to true
+            val eps = runCatching { traktSyncManager.fetchMyCalendar(daysBack = 7, daysForward = 7) }
+                .getOrDefault(emptyList())
+            discoveryRepository.registerAll(
+                eps.map { ep ->
+                    DiscoveryItem(
+                        id = ep.discoveryId,
+                        title = ep.showTitle,
+                        posterUrl = ep.posterUrl,
+                        backdropUrl = ep.backdropUrl ?: ep.posterUrl,
+                        year = ep.year,
+                        contentType = ContentType.SERIES_EPISODE,
+                        category = DiscoveryCategory.TV_SERIES,
+                        imdbId = ep.imdbId,
+                    )
+                }.distinctBy { it.id },
+            )
+            _calendarState.value = eps to false
+        }
     }
 
     fun selectSubFilter(subFilter: CategorySubFilter) {
@@ -292,20 +512,44 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = combine(
         _selectedTab,
         localCatalogFlow,
-        _discovery,
+        combine(_discovery, _recommendedForYou, _calendarState, _traktListsState) { d, r, c, tl -> Quad(d, r, c, tl) },
         combine(_serviceFilter, _subFilterState) { svc, sub -> svc to sub },
-        combine(watchedDao.observeWatchedKeys(), settingsRepository.settings) { w, s -> w to s },
-    ) { tab, local, disc, (svc, sub), (watchedList, settings) ->
-        val watchedSet = watchedList.toSet()
+        combine(
+            watchedDao.observeAll(),
+            continueWatchingDao.observeAll(20),
+            favoriteDao.observeAll(),
+            settingsRepository.settings,
+        ) { w, cw, favs, s -> Quad(w, cw, favs, s) },
+    ) { tab, local, (disc, recs, calPair, tlState), (svc, sub), (watchedEntities, cwEntities, favEntities, settings) ->
+        val watchedKeySet = watchedEntities.map { it.itemKey }.toSet()
+        val watchedImdbSet = watchedEntities.mapNotNull { it.imdbId?.lowercase()?.takeIf { id -> id.startsWith("tt") } }.toSet()
         val hideWatched = settings.hideWatchedItems
-        fun List<DiscoveryItem>.filterWatched(): List<DiscoveryItem> {
-            if (!hideWatched || watchedSet.isEmpty()) return this
-            return filterNot { item -> "disc_${item.id}" in watchedSet }
+        fun isDiscoveryWatched(item: DiscoveryItem): Boolean {
+            if ("disc_${item.id}" in watchedKeySet) return true
+            val imdb = item.imdbId?.lowercase()
+            if (imdb != null && imdb in watchedImdbSet) return true
+            return false
         }
-        val filteredMovies = if (!hideWatched || watchedSet.isEmpty()) {
+        fun List<DiscoveryItem>.filterWatched(): List<DiscoveryItem> {
+            if (!hideWatched || (watchedKeySet.isEmpty() && watchedImdbSet.isEmpty())) return this
+            return filterNot { isDiscoveryWatched(it) }
+        }
+        val filteredMovies = if (!hideWatched || watchedKeySet.isEmpty()) {
             local.moviesPreview
         } else {
-            local.moviesPreview.filterNot { entry -> "m3u_${entry.contentKey}" in watchedSet }
+            local.moviesPreview.filterNot { entry -> "m3u_${entry.contentKey}" in watchedKeySet }
+        }
+        val filteredSeries = if (!hideWatched || watchedKeySet.isEmpty()) {
+            local.seriesPreview
+        } else {
+            local.seriesPreview.filterNot { s -> "m3u_${s.seriesKey}" in watchedKeySet }
+        }
+        val filteredContinueWatching = cwEntities.filterNot { cw ->
+            val isMovie = cw.contentType == ContentType.MOVIE.name
+            isMovie && (
+                cw.cwKey in watchedKeySet ||
+                    (cw.imdbId != null && cw.imdbId!!.lowercase() in watchedImdbSet)
+                )
         }
         HomeUiState(
             selectedTab = tab,
@@ -317,9 +561,22 @@ class HomeViewModel @Inject constructor(
             isLoadingService = svc.isLoading,
             playlists = local.playlists,
             continueWatching = local.continueWatching,
+            continueWatchingItems = filteredContinueWatching,
+            watchlistItems = favEntities,
+            recommendedForYou = recs.filterWatched(),
+            calendarEpisodes = calPair.first,
+            isLoadingCalendar = calPair.second,
+            isTraktConnected = settings.isTraktConnected,
+            myTraktLists = tlState.myLists,
+            popularTraktLists = tlState.popularLists,
+            selectedTraktList = tlState.selectedList,
+            selectedTraktListItems = tlState.selectedItems.filterWatched(),
+            isLoadingTraktLists = tlState.isLoading,
+            pinnedTraktListKeys = parsePinnedEntries(settings.traktPinnedListsCsv).map { "${it.first}|${it.second}" }.toSet(),
+            pinnedTraktRows = tlState.pinnedRows.map { (name, listItems) -> name to listItems.filterWatched() }.filter { it.second.isNotEmpty() },
             livePreview = local.livePreview,
             moviesPreview = filteredMovies,
-            seriesPreview = local.seriesPreview,
+            seriesPreview = filteredSeries,
             discovery = disc.copy(
                 movies = disc.movies.filterWatched(),
                 series = disc.series.filterWatched(),
@@ -332,6 +589,8 @@ class HomeViewModel @Inject constructor(
             isAdultUnlocked = local.isAdultUnlocked,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private data class LocalCatalogSnapshot(
         val playlists: List<PlaylistEntity>,
@@ -348,6 +607,7 @@ class FavoritesViewModel @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val discoveryRepository: DiscoveryCatalogRepository,
     private val cloudSyncManager: CloudSyncManager,
+    private val traktSyncManager: TraktSyncManager,
 ) : ViewModel() {
 
     val favorites: StateFlow<List<FavoriteItemEntity>> = favoriteDao.observeAll()
@@ -376,9 +636,38 @@ class FavoritesViewModel @Inject constructor(
         return discId
     }
 
+    fun ensureFavoriteRegistered(fav: FavoriteItemEntity): String? {
+        if (!fav.isDiscovery) return null
+        val discId = fav.discoveryId ?: fav.favKey.removePrefix("disc_")
+        if (discoveryRepository.getItemById(discId) == null) {
+            discoveryRepository.registerItem(
+                DiscoveryItem(
+                    id = discId,
+                    title = fav.title,
+                    posterUrl = fav.posterUrl,
+                    backdropUrl = fav.backdropUrl ?: fav.posterUrl,
+                    year = fav.year,
+                    rating = fav.rating,
+                    synopsis = fav.synopsis,
+                    contentType = runCatching { ContentType.valueOf(fav.contentType) }.getOrDefault(ContentType.MOVIE),
+                    category = runCatching { DiscoveryCategory.valueOf(fav.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                    imdbId = fav.imdbId,
+                ),
+            )
+        }
+        return discId
+    }
+
     fun removeFavorite(favKey: String) {
         viewModelScope.launch {
+            val existing = favoriteDao.getByKey(favKey)
             favoriteDao.deleteByKey(favKey)
+            if (existing != null) {
+                traktSyncManager.removeWatchlistAsync(
+                    imdbId = existing.imdbId,
+                    isSeries = existing.contentType == ContentType.SERIES_EPISODE.name,
+                )
+            }
             cloudSyncManager.schedulePushAsync()
         }
     }
@@ -551,6 +840,8 @@ data class DetailUiState(
     val selectedEpisode: Int = 1,
     val isFavorite: Boolean = false,
     val isWatched: Boolean = false,
+    val isTraktConnected: Boolean = false,
+    val lastSubmittedRating: Int? = null,
     val isLoadingMetadata: Boolean = false,
     val isResolvingScrapers: Boolean = false,
     val streamCandidates: List<StreamCandidate> = emptyList(),
@@ -562,8 +853,10 @@ class DetailViewModel @Inject constructor(
     private val catalogDao: CatalogDao,
     private val favoriteDao: FavoriteDao,
     private val watchedDao: WatchedDao,
+    private val continueWatchingDao: ContinueWatchingDao,
     private val settingsRepository: AppSettingsRepository,
     private val cloudSyncManager: CloudSyncManager,
+    private val traktSyncManager: TraktSyncManager,
     private val discoveryRepository: DiscoveryCatalogRepository,
     private val metadataRepository: MetadataRepository,
     private val scraperRepository: ScraperRepository,
@@ -572,6 +865,27 @@ class DetailViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+
+    val pendingPostWatchRating: StateFlow<TraktRatingPrompt?> = traktSyncManager.pendingPostWatchRating
+
+    fun dismissPostWatchRating() = traktSyncManager.dismissPostWatchRating()
+
+    fun rateCurrentItem(rating: Int) {
+        val current = _uiState.value
+        val imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId
+        val isSeries = (current.entry?.contentType == ContentType.SERIES_EPISODE.name) ||
+            (current.discoveryItem?.contentType == ContentType.SERIES_EPISODE)
+        traktSyncManager.submitRatingAsync(imdbId = imdbId, isSeries = isSeries, rating = rating)
+        _uiState.value = current.copy(lastSubmittedRating = rating.coerceIn(1, 10))
+    }
+
+    fun ratePromptItem(prompt: TraktRatingPrompt, rating: Int) {
+        traktSyncManager.submitRatingAsync(imdbId = prompt.imdbId, isSeries = prompt.isSeries, rating = rating)
+        traktSyncManager.dismissPostWatchRating()
+        if ((_uiState.value.metadata?.imdbId ?: _uiState.value.discoveryItem?.imdbId) == prompt.imdbId) {
+            _uiState.value = _uiState.value.copy(lastSubmittedRating = rating.coerceIn(1, 10))
+        }
+    }
 
     private var scraperJob: Job? = null
     private var detailLoadJob: Job? = null
@@ -582,6 +896,11 @@ class DetailViewModel @Inject constructor(
         viewModelScope.launch {
             watchedDao.observeWatchedKeys().collect { keys ->
                 _uiState.value = _uiState.value.copy(watchedEpisodeKeys = keys.toSet())
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.settings.collect { s ->
+                _uiState.value = _uiState.value.copy(isTraktConnected = s.isTraktConnected)
             }
         }
     }
@@ -696,11 +1015,28 @@ class DetailViewModel @Inject constructor(
                         imdbId = fav.imdbId,
                     )
                 }
+                ?: continueWatchingDao.getByKey("disc_$discoveryId")?.let { cw ->
+                    DiscoveryItem(
+                        id = discoveryId,
+                        title = cw.title,
+                        posterUrl = cw.posterUrl,
+                        backdropUrl = cw.backdropUrl ?: cw.posterUrl,
+                        year = cw.year,
+                        rating = cw.rating,
+                        contentType = runCatching { ContentType.valueOf(cw.contentType) }.getOrDefault(ContentType.MOVIE),
+                        category = runCatching { DiscoveryCategory.valueOf(cw.category) }.getOrDefault(DiscoveryCategory.MOVIES),
+                        imdbId = cw.imdbId,
+                    )
+                }
                 ?: return@launch
 
             val favKey = "disc_${item.id}"
             val isFav = favoriteDao.getByKey(favKey) != null
-            val isWatched = watchedDao.isWatched(favKey)
+            val isWatched = watchedDao.isWatched(favKey) ||
+                (item.imdbId?.let { watchedDao.isWatchedByImdbId(it) } == true)
+            val savedCw = continueWatchingDao.getByKey(favKey)
+            val preselectedSeason = savedCw?.season?.takeIf { it > 0 && item.contentType == ContentType.SERIES_EPISODE } ?: 1
+            val preselectedEpisode = savedCw?.episode?.takeIf { it > 0 && item.contentType == ContentType.SERIES_EPISODE } ?: 1
 
             val normalized = TitleNormalizer.normalizeForSearch(item.title)
             val initialTmdbId = item.id
@@ -730,6 +1066,8 @@ class DetailViewModel @Inject constructor(
             _uiState.value = DetailUiState(
                 discoveryItem = item,
                 metadata = initialMeta,
+                selectedSeason = preselectedSeason,
+                selectedEpisode = preselectedEpisode,
                 isFavorite = isFav,
                 isWatched = isWatched,
                 isLoadingMetadata = true,
@@ -811,6 +1149,34 @@ class DetailViewModel @Inject constructor(
                 isLoadingMetadata = false,
             )
 
+            if (savedCw != null && (savedCw.posterUrl.isNullOrBlank() || savedCw.backdropUrl.isNullOrBlank()) &&
+                (!merged.posterUrl.isNullOrBlank() || !merged.backdropUrl.isNullOrBlank())
+            ) {
+                continueWatchingDao.upsert(
+                    savedCw.copy(
+                        posterUrl = savedCw.posterUrl ?: merged.posterUrl,
+                        backdropUrl = savedCw.backdropUrl ?: merged.backdropUrl ?: merged.posterUrl,
+                        rating = savedCw.rating ?: merged.imdbRating ?: merged.rating,
+                        imdbId = savedCw.imdbId ?: merged.imdbId,
+                    ),
+                )
+            }
+
+            val savedFav = favoriteDao.getByKey(favKey)
+            if (savedFav != null && (savedFav.posterUrl.isNullOrBlank() || savedFav.backdropUrl.isNullOrBlank()) &&
+                (!merged.posterUrl.isNullOrBlank() || !merged.backdropUrl.isNullOrBlank())
+            ) {
+                favoriteDao.upsert(
+                    savedFav.copy(
+                        posterUrl = savedFav.posterUrl ?: merged.posterUrl,
+                        backdropUrl = savedFav.backdropUrl ?: merged.backdropUrl ?: merged.posterUrl,
+                        rating = savedFav.rating ?: merged.imdbRating ?: merged.rating,
+                        imdbId = savedFav.imdbId ?: merged.imdbId,
+                        synopsis = savedFav.synopsis ?: merged.synopsisAr ?: merged.synopsisEn,
+                    ),
+                )
+            }
+
             if (item.contentType == ContentType.SERIES_EPISODE) {
                 val preferArabic = item.category == DiscoveryCategory.ARABIC ||
                     item.title.any { it in '\u0600'..'\u06FF' }
@@ -831,9 +1197,13 @@ class DetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             val favKey = if (entry != null) "m3u_${entry.contentKey}" else "disc_${disc!!.id}"
+            val imdbId = current.metadata?.imdbId ?: disc?.imdbId
+            val isSeries = (entry?.contentType == ContentType.SERIES_EPISODE.name) ||
+                (disc?.contentType == ContentType.SERIES_EPISODE)
             if (current.isFavorite) {
                 favoriteDao.deleteByKey(favKey)
                 _uiState.value = _uiState.value.copy(isFavorite = false)
+                traktSyncManager.removeWatchlistAsync(imdbId = imdbId, isSeries = isSeries)
             } else {
                 val meta = current.metadata
                 val favEntity = if (entry != null) {
@@ -870,6 +1240,7 @@ class DetailViewModel @Inject constructor(
                 }
                 favoriteDao.upsert(favEntity)
                 _uiState.value = _uiState.value.copy(isFavorite = true)
+                traktSyncManager.pushWatchlistAsync(imdbId = imdbId, isSeries = isSeries)
             }
             cloudSyncManager.schedulePushAsync()
         }
@@ -883,20 +1254,32 @@ class DetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             val itemKey = if (entry != null) "m3u_${entry.contentKey}" else "disc_${disc!!.id}"
+            val imdbId = current.metadata?.imdbId ?: disc?.imdbId
+            val isSeries = (entry?.contentType == ContentType.SERIES_EPISODE.name) ||
+                (disc?.contentType == ContentType.SERIES_EPISODE)
             if (current.isWatched) {
                 watchedDao.unmarkWatched(itemKey)
+                if (!imdbId.isNullOrBlank()) {
+                    watchedDao.unmarkByImdbId(imdbId)
+                }
                 _uiState.value = _uiState.value.copy(isWatched = false)
+                traktSyncManager.removeWatchedAsync(imdbId = imdbId, isSeries = isSeries)
             } else {
                 val title = current.metadata?.displayTitle ?: entry?.title ?: disc?.title.orEmpty()
                 watchedDao.markWatched(
                     WatchedItemEntity(
                         itemKey = itemKey,
                         title = title,
-                        imdbId = current.metadata?.imdbId ?: disc?.imdbId,
+                        imdbId = imdbId,
                         userName = settingsRepository.settings.value.signedInUserName,
                     ),
                 )
+                if (!isSeries) {
+                    continueWatchingDao.deleteByKey(itemKey)
+                    if (!imdbId.isNullOrBlank()) continueWatchingDao.deleteByImdbId(imdbId)
+                }
                 _uiState.value = _uiState.value.copy(isWatched = true)
+                traktSyncManager.pushWatchedAsync(imdbId = imdbId, isSeries = isSeries)
             }
             cloudSyncManager.schedulePushAsync()
         }
@@ -916,19 +1299,64 @@ class DetailViewModel @Inject constructor(
     fun episodeWatchedKey(season: Int, episode: Int): String? =
         seriesWatchedBaseKey()?.let { "${it}_S${season}E${episode}" }
 
+    private suspend fun upsertLocalUpNext(completedSeason: Int, completedEpisode: Int) {
+        val current = _uiState.value
+        val disc = current.discoveryItem ?: return
+        val meta = current.metadata
+        val maxEpInSeason = meta?.seasonEpisodeCounts?.get(completedSeason)?.takeIf { it > 0 }
+        val totalSeasons = meta?.totalSeasons?.takeIf { it > 0 } ?: meta?.seasonEpisodeCounts?.keys?.maxOrNull()
+        val (nextSeason, nextEpisode) = when {
+            maxEpInSeason != null && completedEpisode < maxEpInSeason -> completedSeason to (completedEpisode + 1)
+            totalSeasons != null && completedSeason < totalSeasons -> (completedSeason + 1) to 1
+            maxEpInSeason == null -> completedSeason to (completedEpisode + 1)
+            else -> return
+        }
+        val cwKey = "disc_${disc.id}"
+        val existing = continueWatchingDao.getByKey(cwKey)
+        val hasActivePauseOnNext = existing != null &&
+            existing.season == nextSeason &&
+            existing.episode == nextEpisode &&
+            existing.resumePositionMs > 5_000L
+        if (!hasActivePauseOnNext) {
+            continueWatchingDao.upsert(
+                ContinueWatchingEntity(
+                    cwKey = cwKey,
+                    isDiscovery = true,
+                    discoveryId = disc.id,
+                    title = meta?.displayTitle ?: disc.title,
+                    posterUrl = meta?.posterUrl ?: disc.posterUrl,
+                    backdropUrl = meta?.backdropUrl ?: disc.backdropUrl ?: meta?.posterUrl ?: disc.posterUrl,
+                    year = meta?.year ?: disc.year,
+                    rating = meta?.imdbRating ?: meta?.rating ?: disc.rating,
+                    imdbId = meta?.imdbId ?: disc.imdbId,
+                    contentType = ContentType.SERIES_EPISODE.name,
+                    category = disc.category.name,
+                    season = nextSeason,
+                    episode = nextEpisode,
+                    resumePositionMs = 0L,
+                    durationMs = 0L,
+                    lastWatchedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
     fun markEpisodeWatched(season: Int, episode: Int) {
         val key = episodeWatchedKey(season, episode) ?: return
         val current = _uiState.value
         val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
+        val imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId
         viewModelScope.launch {
             watchedDao.markWatched(
                 WatchedItemEntity(
                     itemKey = key,
                     title = "$title S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}",
-                    imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId,
+                    imdbId = imdbId,
                     userName = settingsRepository.settings.value.signedInUserName,
                 ),
             )
+            upsertLocalUpNext(season, episode)
+            traktSyncManager.pushWatchedAsync(imdbId = imdbId, isSeries = true, season = season, episode = episode)
             cloudSyncManager.schedulePushAsync()
         }
     }
@@ -936,20 +1364,24 @@ class DetailViewModel @Inject constructor(
     fun toggleEpisodeWatched(season: Int, episode: Int) {
         val key = episodeWatchedKey(season, episode) ?: return
         val currentlyWatched = key in _uiState.value.watchedEpisodeKeys
+        val current = _uiState.value
+        val imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId
         viewModelScope.launch {
             if (currentlyWatched) {
                 watchedDao.unmarkWatched(key)
+                traktSyncManager.removeWatchedAsync(imdbId = imdbId, isSeries = true, season = season, episode = episode)
             } else {
-                val current = _uiState.value
                 val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
                 watchedDao.markWatched(
                     WatchedItemEntity(
                         itemKey = key,
                         title = "$title S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}",
-                        imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId,
+                        imdbId = imdbId,
                         userName = settingsRepository.settings.value.signedInUserName,
                     ),
                 )
+                upsertLocalUpNext(season, episode)
+                traktSyncManager.pushWatchedAsync(imdbId = imdbId, isSeries = true, season = season, episode = episode)
             }
             cloudSyncManager.schedulePushAsync()
         }

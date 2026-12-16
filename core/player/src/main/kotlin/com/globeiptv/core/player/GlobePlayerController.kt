@@ -153,6 +153,23 @@ data class NextEpisodeContext(
     }
 }
 
+data class PlaybackMediaContext(
+    val cwKey: String,
+    val isDiscovery: Boolean = true,
+    val discoveryId: String? = null,
+    val entryId: Long? = null,
+    val title: String,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: Int? = null,
+    val rating: Double? = null,
+    val imdbId: String? = null,
+    val contentType: String = "MOVIE",
+    val category: String = "MOVIES",
+    val season: Int? = null,
+    val episode: Int? = null,
+)
+
 /**
  * Lightweight handoff buffer so Detail screens can pass the full ordered list of verified
  * StreamCandidates (including per-source HTTP headers) and optional IMDb ID / Next Episode context to PlayerViewModel.
@@ -173,6 +190,9 @@ object StreamFailoverQueue {
     @Volatile
     private var lastArtworkUrl: String? = null
 
+    @Volatile
+    private var mediaContext: PlaybackMediaContext? = null
+
     @Synchronized
     fun prepare(
         list: List<StreamCandidate>,
@@ -180,12 +200,14 @@ object StreamFailoverQueue {
         imdbId: String? = null,
         nextEpisode: NextEpisodeContext? = null,
         artworkUrl: String? = null,
+        mediaContext: PlaybackMediaContext? = null,
     ) {
         candidates = list
         startIndex = selectedIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
         lastImdbId = imdbId?.takeIf { it.startsWith("tt") }
         this.nextEpisode = nextEpisode
         lastArtworkUrl = artworkUrl?.takeIf { it.isNotBlank() }
+        this.mediaContext = mediaContext
     }
 
     @Synchronized
@@ -193,6 +215,13 @@ object StreamFailoverQueue {
 
     @Synchronized
     fun peekArtworkUrl(): String? = lastArtworkUrl
+
+    @Synchronized
+    fun consumeMediaContext(): PlaybackMediaContext? {
+        val ctx = mediaContext
+        mediaContext = null
+        return ctx
+    }
 
     @Synchronized
     fun consumeNextEpisode(): NextEpisodeContext? {
@@ -222,6 +251,7 @@ object StreamFailoverQueue {
         lastImdbId = null
         nextEpisode = null
         lastArtworkUrl = null
+        mediaContext = null
     }
 }
 

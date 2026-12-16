@@ -247,7 +247,7 @@ data class AppSettings(
     val autoResumePlayback: Boolean = true,
     val autoPlayNextEpisode: Boolean = true,
     val lowRamBufferMode: Boolean = true,
-    val hideWatchedItems: Boolean = false,
+    val hideWatchedItems: Boolean = true,
     val hideWatchedEpisodes: Boolean = false,
     val showAdultZoneInMenu: Boolean = true,
     val defaultPlayer: DefaultPlayerOption = DefaultPlayerOption.INTERNAL_EXOPLAYER,
@@ -267,7 +267,18 @@ data class AppSettings(
     val optionalTmdbApiKey: String = "",
     val optionalOmdbApiKey: String = "",
     val updateManifestUrl: String = "",
+    val traktClientId: String = "",
+    val traktClientSecret: String = "",
+    val traktAccessToken: String = "",
+    val traktRefreshToken: String = "",
+    val traktTokenExpiresAt: Long = 0L,
+    val traktUsername: String = "",
+    val traktLastSyncedAt: Long = 0L,
+    val traktPinnedListsCsv: String = "",
 ) {
+    val isTraktConnected: Boolean
+        get() = traktAccessToken.isNotBlank() && traktClientId.isNotBlank()
+
     val isSignedIn: Boolean
         get() = authToken.isNotBlank()
 

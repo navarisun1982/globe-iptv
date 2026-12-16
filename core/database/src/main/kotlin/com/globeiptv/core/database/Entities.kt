@@ -142,6 +142,27 @@ data class WatchedItemEntity(
     @ColumnInfo(name = "watched_at") val watchedAt: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "continue_watching")
+data class ContinueWatchingEntity(
+    @PrimaryKey @ColumnInfo(name = "cw_key") val cwKey: String,
+    @ColumnInfo(name = "is_discovery") val isDiscovery: Boolean = true,
+    @ColumnInfo(name = "entry_id") val entryId: Long? = null,
+    @ColumnInfo(name = "discovery_id") val discoveryId: String? = null,
+    val title: String,
+    @ColumnInfo(name = "poster_url") val posterUrl: String? = null,
+    @ColumnInfo(name = "backdrop_url") val backdropUrl: String? = null,
+    val year: Int? = null,
+    val rating: Double? = null,
+    @ColumnInfo(name = "imdb_id") val imdbId: String? = null,
+    @ColumnInfo(name = "content_type") val contentType: String = ContentType.MOVIE.name,
+    val category: String = "MOVIES",
+    val season: Int? = null,
+    val episode: Int? = null,
+    @ColumnInfo(name = "resume_position_ms") val resumePositionMs: Long = 0L,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long = 0L,
+    @ColumnInfo(name = "last_watched_at") val lastWatchedAt: Long = System.currentTimeMillis(),
+)
+
 @Entity(tableName = "scraper_providers")
 data class ScraperProviderEntity(
     @PrimaryKey val id: String,

@@ -66,7 +66,7 @@ class AppSettingsRepository @Inject constructor(
             autoResumePlayback = prefs.getBoolean(KEY_AUTO_RESUME, true),
             autoPlayNextEpisode = prefs.getBoolean(KEY_AUTO_NEXT, true),
             lowRamBufferMode = prefs.getBoolean(KEY_LOW_RAM, true),
-            hideWatchedItems = prefs.getBoolean(KEY_HIDE_WATCHED, false),
+            hideWatchedItems = prefs.getBoolean(KEY_HIDE_WATCHED, true),
             hideWatchedEpisodes = prefs.getBoolean(KEY_HIDE_WATCHED_EP, false),
             showAdultZoneInMenu = prefs.getBoolean(KEY_SHOW_ADULT_MENU, true),
             defaultPlayer = player,
@@ -86,6 +86,14 @@ class AppSettingsRepository @Inject constructor(
             optionalTmdbApiKey = prefs.getString(KEY_TMDB_KEY, "").orEmpty(),
             optionalOmdbApiKey = prefs.getString(KEY_OMDB_KEY, "").orEmpty(),
             updateManifestUrl = prefs.getString(KEY_UPDATE_URL, "").orEmpty(),
+            traktClientId = prefs.getString(KEY_TRAKT_CLIENT_ID, "").orEmpty(),
+            traktClientSecret = prefs.getString(KEY_TRAKT_CLIENT_SECRET, "").orEmpty(),
+            traktAccessToken = prefs.getString(KEY_TRAKT_ACCESS_TOKEN, "").orEmpty(),
+            traktRefreshToken = prefs.getString(KEY_TRAKT_REFRESH_TOKEN, "").orEmpty(),
+            traktTokenExpiresAt = prefs.getLong(KEY_TRAKT_EXPIRES_AT, 0L),
+            traktUsername = prefs.getString(KEY_TRAKT_USERNAME, "").orEmpty(),
+            traktLastSyncedAt = prefs.getLong(KEY_TRAKT_LAST_SYNCED, 0L),
+            traktPinnedListsCsv = prefs.getString(KEY_TRAKT_PINNED_LISTS, "").orEmpty(),
         )
     }
 
@@ -119,6 +127,14 @@ class AppSettingsRepository @Inject constructor(
             .putString(KEY_TMDB_KEY, updated.optionalTmdbApiKey)
             .putString(KEY_OMDB_KEY, updated.optionalOmdbApiKey)
             .putString(KEY_UPDATE_URL, updated.updateManifestUrl)
+            .putString(KEY_TRAKT_CLIENT_ID, updated.traktClientId)
+            .putString(KEY_TRAKT_CLIENT_SECRET, updated.traktClientSecret)
+            .putString(KEY_TRAKT_ACCESS_TOKEN, updated.traktAccessToken)
+            .putString(KEY_TRAKT_REFRESH_TOKEN, updated.traktRefreshToken)
+            .putLong(KEY_TRAKT_EXPIRES_AT, updated.traktTokenExpiresAt)
+            .putString(KEY_TRAKT_USERNAME, updated.traktUsername)
+            .putLong(KEY_TRAKT_LAST_SYNCED, updated.traktLastSyncedAt)
+            .putString(KEY_TRAKT_PINNED_LISTS, updated.traktPinnedListsCsv)
             .apply()
     }
 
@@ -154,8 +170,24 @@ class AppSettingsRepository @Inject constructor(
         private const val KEY_TMDB_KEY = "tmdb_api_key"
         private const val KEY_OMDB_KEY = "omdb_api_key"
         private const val KEY_UPDATE_URL = "update_manifest_url"
+        private const val KEY_TRAKT_CLIENT_ID = "trakt_client_id"
+        private const val KEY_TRAKT_CLIENT_SECRET = "trakt_client_secret"
+        private const val KEY_TRAKT_ACCESS_TOKEN = "trakt_access_token"
+        private const val KEY_TRAKT_REFRESH_TOKEN = "trakt_refresh_token"
+        private const val KEY_TRAKT_EXPIRES_AT = "trakt_expires_at"
+        private const val KEY_TRAKT_USERNAME = "trakt_username"
+        private const val KEY_TRAKT_LAST_SYNCED = "trakt_last_synced"
+        private const val KEY_TRAKT_PINNED_LISTS = "trakt_pinned_lists"
     }
 }
+
+data class TraktUiState(
+    val isBusy: Boolean = false,
+    val deviceCode: TraktDeviceCode? = null,
+    val status: String? = null,
+    val error: String? = null,
+    val stats: TraktUserStats? = null,
+)
 
 data class AccountAuthUiState(
     val isBusy: Boolean = false,
@@ -229,6 +261,7 @@ class SettingsViewModel @Inject constructor(
     private val adultPinManager: AdultPinManager,
     private val cloudAuthClient: CloudAuthClient,
     private val cloudSyncManager: CloudSyncManager,
+    private val traktSyncManager: TraktSyncManager,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
@@ -265,6 +298,24 @@ class SettingsViewModel @Inject constructor(
 
     private val _adminUsersState = MutableStateFlow(AdminUsersUiState())
     val adminUsersState: StateFlow<AdminUsersUiState> = _adminUsersState.asStateFlow()
+
+    private val _traktUiState = MutableStateFlow(TraktUiState())
+    val traktUiState: StateFlow<TraktUiState> = _traktUiState.asStateFlow()
+
+    private var traktPollJob: kotlinx.coroutines.Job? = null
+
+    init {
+        refreshTraktStats()
+    }
+
+    fun refreshTraktStats() {
+        viewModelScope.launch {
+            val loaded = runCatching { traktSyncManager.fetchUserStats() }.getOrNull()
+            if (loaded != null) {
+                _traktUiState.value = _traktUiState.value.copy(stats = loaded)
+            }
+        }
+    }
 
     val isPinConfigured: Boolean
         get() = adultPinManager.isPinConfigured()
@@ -992,5 +1043,124 @@ class SettingsViewModel @Inject constructor(
             }
             _isPublishingToGitHub.value = false
         }
+    }
+
+    fun saveTraktCredentials(clientId: String, clientSecret: String, username: String = "") {
+        settingsRepository.update {
+            it.copy(
+                traktClientId = clientId.trim(),
+                traktClientSecret = clientSecret.trim(),
+                traktUsername = username.trim().ifBlank { it.traktUsername },
+            )
+        }
+        _traktUiState.value = _traktUiState.value.copy(
+            status = "✓ Trakt ID saved",
+            error = null,
+        )
+        _statusMessage.value = "✓ Trakt credentials saved"
+    }
+
+    fun startTraktDeviceLogin(clientId: String, clientSecret: String) {
+        val cleanId = clientId.trim()
+        val cleanSecret = clientSecret.trim()
+        if (cleanId.isBlank() || cleanSecret.isBlank()) {
+            _traktUiState.value = TraktUiState(
+                error = "Enter both Trakt Client ID and Client Secret to link your account",
+            )
+            return
+        }
+        settingsRepository.update {
+            it.copy(traktClientId = cleanId, traktClientSecret = cleanSecret)
+        }
+        traktPollJob?.cancel()
+        traktPollJob = viewModelScope.launch {
+            _traktUiState.value = TraktUiState(isBusy = true, status = "Requesting Trakt activation code...")
+            val codeResult = traktSyncManager.requestDeviceCode(cleanId)
+            val code = codeResult.getOrElse { err ->
+                _traktUiState.value = TraktUiState(error = err.message ?: "Failed to start Trakt login")
+                return@launch
+            }
+            _traktUiState.value = TraktUiState(
+                isBusy = true,
+                deviceCode = code,
+                status = "Go to ${code.verificationUrl} and enter code: ${code.userCode}",
+            )
+            val deadlineMs = System.currentTimeMillis() + code.expiresIn * 1_000L
+            var pollDelayMs = code.interval * 1_000L
+            while (System.currentTimeMillis() < deadlineMs) {
+                kotlinx.coroutines.delay(pollDelayMs)
+                val poll = traktSyncManager.pollDeviceTokenOnce(cleanId, cleanSecret, code.deviceCode)
+                when (poll.status) {
+                    TraktPollStatus.PENDING -> Unit
+                    TraktPollStatus.SLOW_DOWN -> pollDelayMs += 2_000L
+                    TraktPollStatus.AUTHORIZED -> {
+                        _traktUiState.value = TraktUiState(
+                            isBusy = true,
+                            status = "✓ Connected as @${poll.username.orEmpty()}. Syncing watched history...",
+                        )
+                        val syncRes = traktSyncManager.syncNow()
+                        val stats = runCatching { traktSyncManager.fetchUserStats() }.getOrNull()
+                        syncRes.onSuccess { summary ->
+                            _traktUiState.value = TraktUiState(
+                                isBusy = false,
+                                status = "✓ Connected & synced (${summary.pulledMovies} movies, ${summary.pulledShows} eps, ${summary.pulledPlayback} in-progress)",
+                                stats = stats,
+                            )
+                        }.onFailure { err ->
+                            _traktUiState.value = TraktUiState(
+                                isBusy = false,
+                                status = "✓ Connected as @${poll.username.orEmpty()}",
+                                error = err.message,
+                                stats = stats,
+                            )
+                        }
+                        return@launch
+                    }
+                    TraktPollStatus.EXPIRED, TraktPollStatus.DENIED, TraktPollStatus.ERROR -> {
+                        _traktUiState.value = TraktUiState(error = poll.error ?: "Trakt login failed")
+                        return@launch
+                    }
+                }
+            }
+            _traktUiState.value = TraktUiState(error = "Activation code expired. Try again.")
+        }
+    }
+
+    fun cancelTraktDeviceLogin() {
+        traktPollJob?.cancel()
+        traktPollJob = null
+        _traktUiState.value = TraktUiState()
+    }
+
+    fun syncTraktNow(clientId: String? = null, clientSecret: String? = null, username: String? = null) {
+        if (!clientId.isNullOrBlank() || !clientSecret.isNullOrBlank() || !username.isNullOrBlank()) {
+            settingsRepository.update {
+                it.copy(
+                    traktClientId = clientId?.trim()?.ifBlank { it.traktClientId } ?: it.traktClientId,
+                    traktClientSecret = clientSecret?.trim()?.ifBlank { it.traktClientSecret } ?: it.traktClientSecret,
+                    traktUsername = username?.trim()?.ifBlank { it.traktUsername } ?: it.traktUsername,
+                )
+            }
+        }
+        viewModelScope.launch {
+            _traktUiState.value = _traktUiState.value.copy(isBusy = true, error = null, status = "Syncing with Trakt.tv...")
+            traktSyncManager.syncNow().onSuccess { summary ->
+                val stats = runCatching { traktSyncManager.fetchUserStats() }.getOrNull() ?: _traktUiState.value.stats
+                val msg = "✓ Trakt synced: ${summary.pulledMovies} movies, ${summary.pulledShows} eps, ${summary.pulledWatchlist} watchlist, ${summary.pulledPlayback} in-progress"
+                _traktUiState.value = TraktUiState(isBusy = false, status = msg, stats = stats)
+                _statusMessage.value = msg
+            }.onFailure { err ->
+                val msg = err.message ?: "Trakt sync failed"
+                _traktUiState.value = TraktUiState(isBusy = false, error = msg)
+                _statusMessage.value = "✗ $msg"
+            }
+        }
+    }
+
+    fun disconnectTrakt() {
+        traktPollJob?.cancel()
+        traktPollJob = null
+        traktSyncManager.disconnect()
+        _traktUiState.value = TraktUiState(status = "Trakt disconnected")
     }
 }

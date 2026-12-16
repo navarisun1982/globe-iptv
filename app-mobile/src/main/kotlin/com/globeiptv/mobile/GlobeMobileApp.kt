@@ -22,9 +22,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -796,6 +798,8 @@ private fun GlobeMobileRoot(
                     DrawerNavEntry(HomeTab.INDIAN, stringResource(R.string.tab_indian), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
                     DrawerNavEntry(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), badgeText = "☯", badgeAccent = Color(0xFF40C4FF)),
                     DrawerNavEntry(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), icon = Icons.Rounded.AutoAwesome),
+                    DrawerNavEntry(HomeTab.CALENDAR, "Calendar", badgeText = "📅", badgeAccent = GlobeColors.ElectricCyan),
+                    DrawerNavEntry(HomeTab.TRAKT_LISTS, "Trakt Lists", badgeText = "📋", badgeAccent = Color(0xFFED1C24)),
                     DrawerNavEntry(HomeTab.LIVE_TV, stringResource(R.string.tab_live), icon = Icons.Rounded.Sensors),
                 )
                 categoryItems.forEach { entry ->
@@ -1154,6 +1158,7 @@ private fun MobileHomeScreen(
     onOpenPlaylists: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var pendingRemoveCw by remember { mutableStateOf<com.globeiptv.core.database.ContinueWatchingEntity?>(null) }
     val tabs = listOf(
         HomeTab.ALL to stringResource(R.string.tab_all),
         HomeTab.MOVIES to stringResource(R.string.tab_movies),
@@ -1163,7 +1168,6 @@ private fun MobileHomeScreen(
         HomeTab.INDIAN to stringResource(R.string.tab_indian),
         HomeTab.TURKISH to stringResource(R.string.tab_turkish),
         HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
-        HomeTab.LIVE_TV to stringResource(R.string.tab_live),
     )
 
     Box(
@@ -1189,7 +1193,13 @@ private fun MobileHomeScreen(
                 item {
                     Spacer(Modifier.height(74.dp))
                     Text(
-                        text = tabs.firstOrNull { it.first == state.selectedTab }?.second ?: "GLOBE IPTV",
+                        text = tabs.firstOrNull { it.first == state.selectedTab }?.second
+                            ?: when (state.selectedTab) {
+                                HomeTab.LIVE_TV -> stringResource(R.string.tab_live)
+                                HomeTab.CALENDAR -> "Calendar (My Shows)"
+                                HomeTab.TRAKT_LISTS -> "Trakt Lists"
+                                else -> "GLOBE IPTV"
+                            },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black,
                         color = GlobeColors.ElectricCyan,
@@ -1296,10 +1306,58 @@ private fun MobileHomeScreen(
                 }
             } else when (state.selectedTab) {
                 HomeTab.ALL -> {
-                    if (state.livePreview.isNotEmpty()) {
-                        item {
+                    if (state.continueWatchingItems.isNotEmpty()) {
+                        item(key = "continue_watching_row") {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                                SectionRow(stringResource(R.string.tab_live), state.livePreview, onClick = { onOpenPlayer(it.id) })
+                                MobileContinueWatchingRow(
+                                    items = state.continueWatchingItems,
+                                    onClick = { cw ->
+                                        if (cw.isDiscovery) {
+                                            viewModel.ensureContinueWatchingRegistered(cw)?.let(onOpenDiscoveryDetail)
+                                        } else {
+                                            cw.entryId?.let(onOpenPlayer)
+                                        }
+                                    },
+                                    onLongClick = { cw -> pendingRemoveCw = cw },
+                                )
+                            }
+                        }
+                    }
+                    if (state.watchlistItems.isNotEmpty()) {
+                        item(key = "watchlist_row") {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                MobileWatchlistRow(
+                                    items = state.watchlistItems,
+                                    onClick = { fav ->
+                                        if (fav.isDiscovery) {
+                                            viewModel.ensureFavoriteRegistered(fav)?.let(onOpenDiscoveryDetail)
+                                        } else {
+                                            fav.entryId?.let(onOpenDetail)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (state.recommendedForYou.isNotEmpty()) {
+                        item(key = "trakt_recommended_row") {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = "Recommended For You",
+                                    itemsList = state.recommendedForYou,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
+                            }
+                        }
+                    }
+                    state.pinnedTraktRows.forEach { (listName, listItems) ->
+                        item(key = "pinned_trakt_$listName") {
+                            Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                DiscoverySectionRow(
+                                    title = "📌 $listName",
+                                    itemsList = listItems,
+                                    onClick = { onOpenDiscoveryDetail(it.id) },
+                                )
                             }
                         }
                     }
@@ -1483,6 +1541,214 @@ private fun MobileHomeScreen(
                     }
                 }
 
+                HomeTab.CALENDAR -> {
+                    if (!state.isTraktConnected) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GlobeColors.SurfaceContainer)
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Connect Trakt.tv", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(
+                                    "Link your Trakt account in Settings to see new and upcoming episodes for your shows (past 7 days + next 7 days).",
+                                    color = GlobeColors.OnSurfaceVariant,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    } else if (state.isLoadingCalendar) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                            }
+                        }
+                    } else if (state.calendarEpisodes.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No episodes airing in the past 7 days or next 7 days for your Trakt shows.",
+                                color = GlobeColors.OnSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                            )
+                        }
+                    } else {
+                        items(state.calendarEpisodes, key = { "${it.discoveryId}_${it.season}_${it.episode}_${it.airDate}" }) { ep ->
+                            val code = "S${ep.season.toString().padStart(2, '0')}E${ep.episode.toString().padStart(2, '0')}"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GlobeColors.SurfaceContainer)
+                                    .clickable { onOpenDiscoveryDetail(ep.discoveryId) }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(
+                                    model = ep.posterUrl,
+                                    contentDescription = ep.showTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .height(82.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(GlobeColors.SurfaceContainerHigh),
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(ep.showTitle, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$code · ${ep.episodeTitle.ifBlank { "Episode ${ep.episode}" }}", color = GlobeColors.ElectricCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${ep.airDate} · ${if (ep.isUpcoming) "Upcoming" else "Aired"}",
+                                        color = if (ep.isUpcoming) Color(0xFFF5C518) else Color(0xFF66BB6A),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                HomeTab.TRAKT_LISTS -> {
+                    val selList = state.selectedTraktList
+                    if (selList != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GlobeMetrics.MobilePagePadding),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(onClick = { viewModel.openTraktList(null) }) {
+                                    Text("← Back to Lists", color = GlobeColors.ElectricCyan)
+                                }
+                                val isPinned = selList.listKey in state.pinnedTraktListKeys
+                                OutlinedButton(onClick = { viewModel.togglePinTraktList(selList) }) {
+                                    Text(if (isPinned) "✓ Pinned on Home" else "📌 Pin to Home (max 3)")
+                                }
+                            }
+                        }
+                        item {
+                            Text(
+                                text = selList.name,
+                                color = GlobeColors.OnSurface,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 18.sp,
+                                modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                            )
+                        }
+                        if (state.isLoadingTraktLists) {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                                }
+                            }
+                        } else {
+                            items(state.selectedTraktListItems.chunked(3)) { rowItems ->
+                                Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
+                                    MobileDiscoveryGridRow(rowItems, onClick = { onOpenDiscoveryDetail(it.id) })
+                                }
+                            }
+                        }
+                    } else if (state.isLoadingTraktLists) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = GlobeColors.ElectricCyan)
+                            }
+                        }
+                    } else if (state.myTraktLists.isEmpty() && state.popularTraktLists.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GlobeColors.SurfaceContainer)
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Trakt Lists", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(
+                                    "Enter your Trakt Client ID (and optionally sign in) in Settings to browse your custom lists & popular global lists, and pin up to 3 on Home.",
+                                    color = GlobeColors.OnSurfaceVariant,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    } else {
+                        if (state.myTraktLists.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "My Trakt Lists",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                                )
+                            }
+                            items(state.myTraktLists, key = { "my_${it.listKey}" }) { list ->
+                                val isPinned = list.listKey in state.pinnedTraktListKeys
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlobeColors.SurfaceContainer)
+                                        .clickable { viewModel.openTraktList(list) }
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(list.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        Text("${list.itemCount} items", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.togglePinTraktList(list) }) {
+                                        Text(if (isPinned) "✓ Pinned" else "📌 Pin", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        if (state.popularTraktLists.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "Popular Trakt Lists",
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
+                                )
+                            }
+                            items(state.popularTraktLists, key = { "pop_${it.listKey}" }) { list ->
+                                val isPinned = list.listKey in state.pinnedTraktListKeys
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = GlobeMetrics.MobilePagePadding)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GlobeColors.SurfaceContainer)
+                                        .clickable { viewModel.openTraktList(list) }
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(list.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${list.itemCount} items · by ${list.ownerSlug}", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.togglePinTraktList(list) }) {
+                                        Text(if (isPinned) "✓ Pinned" else "📌 Pin", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 HomeTab.LIVE_TV -> {
                     if (state.livePreview.isEmpty()) {
                         item {
@@ -1595,6 +1861,248 @@ private fun MobileHomeScreen(
                         .background(GlobeColors.NearBlack.copy(alpha = 0.58f)),
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Search", tint = Color.White)
+                }
+            }
+        }
+    }
+
+    pendingRemoveCw?.let { cw ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveCw = null },
+            containerColor = GlobeColors.SurfaceContainerHigh,
+            title = { Text("Continue Watching", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove \"${cw.title}\" from Continue Watching?",
+                    color = GlobeColors.OnSurface,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.isTraktConnected && cw.contentType == ContentType.SERIES_EPISODE.name && !cw.imdbId.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.removeFromContinueWatching(cw, dropOnTrakt = true)
+                                pendingRemoveCw = null
+                            },
+                        ) {
+                            Text("Drop on Trakt", color = Color(0xFFFF6B6B))
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.removeFromContinueWatching(cw, dropOnTrakt = false)
+                            pendingRemoveCw = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFE53935),
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text("Remove")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveCw = null }) {
+                    Text("Cancel", color = GlobeColors.OnSurfaceVariant)
+                }
+            },
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MobileContinueWatchingRow(
+    items: List<com.globeiptv.core.database.ContinueWatchingEntity>,
+    onClick: (com.globeiptv.core.database.ContinueWatchingEntity) -> Unit,
+    onLongClick: (com.globeiptv.core.database.ContinueWatchingEntity) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Continue Watching",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Black,
+                color = GlobeColors.ElectricCyan,
+            )
+            Text(
+                text = "Hold to remove",
+                style = MaterialTheme.typography.labelSmall,
+                color = GlobeColors.OnSurfaceVariant,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(items, key = { it.cwKey }) { item ->
+                val isUpNext = item.season != null && item.episode != null && item.resumePositionMs == 0L
+                val progress = if (item.durationMs > 0L) {
+                    (item.resumePositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0.03f, 1f)
+                } else {
+                    0.15f
+                }
+                val epBadge = if (item.season != null && item.episode != null) {
+                    val code = "S${item.season.toString().padStart(2, '0')}E${item.episode.toString().padStart(2, '0')}"
+                    if (isUpNext) "UP NEXT · $code" else code
+                } else null
+                Box(
+                    modifier = Modifier
+                        .width(232.dp)
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlobeColors.SurfaceContainer)
+                        .border(
+                            1.dp,
+                            if (isUpNext) Color(0xFFF5C518).copy(alpha = 0.75f) else GlobeColors.OutlineVariant.copy(alpha = 0.45f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .combinedClickable(
+                            onClick = { onClick(item) },
+                            onLongClick = { onLongClick(item) },
+                        ),
+                ) {
+                    val imgUrl = item.backdropUrl ?: item.posterUrl
+                    if (!imgUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = imgUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0x22000000), Color(0xCC0A0E17)),
+                                ),
+                            ),
+                    )
+                    if (epBadge != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isUpNext) Color(0xFFF5C518) else GlobeColors.ElectricCyan)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(epBadge, color = Color(0xFF0A0A0F), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x99000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (isUpNext) {
+                            Text(
+                                text = "Next episode ready",
+                                color = Color(0xFFF5C518),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0x44FFFFFF)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progress)
+                                        .fillMaxHeight()
+                                        .background(GlobeColors.ElectricCyan),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileWatchlistRow(
+    items: List<com.globeiptv.core.database.FavoriteItemEntity>,
+    onClick: (com.globeiptv.core.database.FavoriteItemEntity) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "My Watchlist",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Black,
+            color = GlobeColors.OnSurface,
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.favKey }) { fav ->
+                Column(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GlobeColors.SurfaceContainer)
+                        .clickable { onClick(fav) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .background(GlobeColors.SurfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!fav.posterUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = fav.posterUrl,
+                                contentDescription = fav.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = fav.title.take(2).uppercase(),
+                                color = GlobeColors.ElectricCyan,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 20.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        text = fav.title,
+                        color = GlobeColors.OnSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
                 }
             }
         }
@@ -2295,12 +2803,30 @@ private fun MobileDetailScreen(
                     if (isSeriesPlay) {
                         viewModel.markEpisodeWatched(state.selectedSeason, state.selectedEpisode)
                     }
+                    val mediaCtx = state.discoveryItem?.let { disc ->
+                        com.globeiptv.core.player.PlaybackMediaContext(
+                            cwKey = "disc_${disc.id}",
+                            isDiscovery = true,
+                            discoveryId = disc.id,
+                            title = title,
+                            posterUrl = posterUrl,
+                            backdropUrl = backdropUrl ?: posterUrl,
+                            year = state.metadata?.year ?: disc.year,
+                            rating = state.metadata?.imdbRating ?: state.metadata?.rating ?: disc.rating,
+                            imdbId = state.metadata?.imdbId ?: disc.imdbId,
+                            contentType = if (isSeriesPlay) ContentType.SERIES_EPISODE.name else ContentType.MOVIE.name,
+                            category = disc.category.name,
+                            season = if (isSeriesPlay) state.selectedSeason else null,
+                            episode = if (isSeriesPlay) state.selectedEpisode else null,
+                        )
+                    }
                     StreamFailoverQueue.prepare(
                         list = state.streamCandidates,
                         selectedIndex = index,
                         imdbId = state.metadata?.imdbId ?: state.discoveryItem?.imdbId,
                         nextEpisode = nextEpCtx,
                         artworkUrl = backdropUrl ?: posterUrl,
+                        mediaContext = mediaCtx,
                     )
                     val playTitle = if (isSeriesPlay) {
                         "$title - S${state.selectedSeason.toString().padStart(2, '0')}E${state.selectedEpisode.toString().padStart(2, '0')}"
@@ -2732,6 +3258,84 @@ private fun MobileDetailScreen(
                         )
                     }
                 }
+                if (state.isTraktConnected) {
+                    item {
+                        var showRateDialog by remember { mutableStateOf(false) }
+                        OutlinedButton(onClick = { showRateDialog = true }) {
+                            Text(
+                                text = state.lastSubmittedRating?.let { "★ $it/10" } ?: "★ Rate",
+                                color = Color(0xFFF5C518),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (showRateDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showRateDialog = false },
+                                containerColor = GlobeColors.SurfaceContainerHigh,
+                                title = { Text("Rate on Trakt.tv", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
+                                        (1..10).chunked(5).forEach { rowScores ->
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                rowScores.forEach { score ->
+                                                    Button(
+                                                        onClick = {
+                                                            viewModel.rateCurrentItem(score)
+                                                            showRateDialog = false
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                                        modifier = Modifier.weight(1f),
+                                                    ) {
+                                                        Text("$score", fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {},
+                                dismissButton = {
+                                    TextButton(onClick = { showRateDialog = false }) {
+                                        Text("Cancel", color = GlobeColors.OnSurfaceVariant)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            val postWatchPrompt by viewModel.pendingPostWatchRating.collectAsStateWithLifecycle()
+            postWatchPrompt?.let { prompt ->
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissPostWatchRating,
+                    containerColor = GlobeColors.SurfaceContainerHigh,
+                    title = { Text("How was it? ★", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Rate \"${prompt.title}\" on Trakt.tv (1–10):", color = GlobeColors.OnSurface)
+                            (1..10).chunked(5).forEach { rowScores ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowScores.forEach { score ->
+                                        Button(
+                                            onClick = { viewModel.ratePromptItem(prompt, score) },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Text("$score", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = viewModel::dismissPostWatchRating) {
+                            Text("Skip", color = GlobeColors.OnSurfaceVariant)
+                        }
+                    },
+                )
             }
         }
         // Casting Section (Directors, Writers, Actors)
@@ -5018,9 +5622,13 @@ private fun MobileSettingsScreen(
     val isCheckingHealth by viewModel.isCheckingProvidersHealth.collectAsStateWithLifecycle()
     val scraperImportState by viewModel.scraperImportState.collectAsStateWithLifecycle()
     val status by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val traktState by viewModel.traktUiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
     var omdbKey by remember(settings.optionalOmdbApiKey) { mutableStateOf(settings.optionalOmdbApiKey) }
+    var traktClientId by remember(settings.traktClientId) { mutableStateOf(settings.traktClientId) }
+    var traktClientSecret by remember(settings.traktClientSecret) { mutableStateOf(settings.traktClientSecret) }
+    var traktUsername by remember(settings.traktUsername) { mutableStateOf(settings.traktUsername) }
     val context = LocalContext.current
     val jsonFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -5116,6 +5724,136 @@ private fun MobileSettingsScreen(
                 checked = settings.hideWatchedEpisodes,
                 onCheckedChange = viewModel::setHideWatchedEpisodes,
             )
+        }
+
+        // ── TRAKT.TV SYNC (PER-USER) ──
+        item { SettingsSectionHeader("TRAKT.TV SYNC") }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GlobeColors.SurfaceContainer)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = if (settings.isTraktConnected) {
+                        "✓ Connected to Trakt as @${settings.traktUsername.ifBlank { "user" }}"
+                    } else {
+                        "Connect your own Trakt.tv Client ID to sync watched history & Continue Watching"
+                    },
+                    color = if (settings.isTraktConnected) GlobeColors.ElectricCyan else GlobeColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (settings.isTraktConnected) FontWeight.Bold else FontWeight.Normal,
+                )
+                traktState.stats?.let { st ->
+                    val hours = st.totalMinutes / 60L
+                    val timeLabel = if (hours >= 24L) "${hours / 24L}d ${hours % 24L}h" else "${hours}h"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlobeColors.SurfaceContainerHigh)
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${st.moviesWatched}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                            Text("Movies", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${st.episodesWatched}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                            Text("Episodes", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(timeLabel, color = Color(0xFFF5C518), fontWeight = FontWeight.Black, fontSize = 15.sp)
+                            Text("Watched", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${st.ratingsCount}", color = Color(0xFF66BB6A), fontWeight = FontWeight.Black, fontSize = 15.sp)
+                            Text("Ratings", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = traktClientId,
+                    onValueChange = { traktClientId = it },
+                    label = { Text("Trakt Client ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = traktClientSecret,
+                    onValueChange = { traktClientSecret = it },
+                    label = { Text("Trakt Client Secret (for 2-way login)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = traktUsername,
+                    onValueChange = { traktUsername = it },
+                    label = { Text("Trakt Username (optional for public pull)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                traktState.deviceCode?.let { dc ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF102030))
+                            .border(1.dp, GlobeColors.ElectricCyan, RoundedCornerShape(10.dp))
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Open ${dc.verificationUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        Text(dc.userCode, color = GlobeColors.ElectricCyan, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                        Text("Waiting for authorization...", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        TextButton(onClick = viewModel::cancelTraktDeviceLogin) {
+                            Text("Cancel", color = Color(0xFFFF6B6B))
+                        }
+                    }
+                }
+                traktState.status?.let {
+                    Text(it, color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                }
+                traktState.error?.let {
+                    Text(it, color = Color(0xFFFF6B6B), fontSize = 12.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!settings.isTraktConnected) {
+                        Button(
+                            onClick = { viewModel.startTraktDeviceLogin(traktClientId, traktClientSecret) },
+                            enabled = !traktState.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Connect Trakt")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.syncTraktNow(traktClientId, traktClientSecret, traktUsername) },
+                            enabled = !traktState.isBusy,
+                        ) {
+                            Text("Pull Public")
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.syncTraktNow(traktClientId, traktClientSecret, traktUsername) },
+                            enabled = !traktState.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (traktState.isBusy) "Syncing..." else "Sync Now")
+                        }
+                        OutlinedButton(onClick = viewModel::disconnectTrakt) {
+                            Text("Disconnect")
+                        }
+                    }
+                }
+            }
         }
         item {
             SettingsCheckTile(

@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.globeiptv.core.database.CatalogDao
+import com.globeiptv.core.database.ContinueWatchingDao
+import com.globeiptv.core.database.ContinueWatchingEntity
 import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.database.UserMediaStateEntity
 import com.globeiptv.core.database.UserStateDao
@@ -27,6 +29,7 @@ import com.globeiptv.core.pairing.UnifiedCastState
 import com.globeiptv.core.player.GlobePlayerController
 import com.globeiptv.core.player.NextEpisodeContext
 import com.globeiptv.core.player.OnlineSubtitle
+import com.globeiptv.core.player.PlaybackMediaContext
 import com.globeiptv.core.player.PlaybackUiState
 import com.globeiptv.core.player.StreamFailoverQueue
 import com.globeiptv.core.player.TrackOption
@@ -34,6 +37,7 @@ import com.globeiptv.core.scraper.ScraperRepository
 import com.globeiptv.core.security.AdultPinManager
 import com.globeiptv.feature.settings.AppSettingsRepository
 import com.globeiptv.feature.settings.CloudSyncManager
+import com.globeiptv.feature.settings.TraktSyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,11 +55,13 @@ class PlayerViewModel @Inject constructor(
     private val catalogDao: CatalogDao,
     private val userStateDao: UserStateDao,
     private val watchedDao: WatchedDao,
+    private val continueWatchingDao: ContinueWatchingDao,
     private val adultPinManager: AdultPinManager,
     private val metadataRepository: MetadataRepository,
     private val scraperRepository: ScraperRepository,
     private val settingsRepository: AppSettingsRepository,
     private val cloudSyncManager: CloudSyncManager,
+    private val traktSyncManager: TraktSyncManager,
     val unifiedCastManager: UnifiedCastSessionManager,
 ) : ViewModel() {
 
@@ -86,9 +92,105 @@ class PlayerViewModel @Inject constructor(
     val artworkUrl: StateFlow<String?> = _artworkUrl.asStateFlow()
 
     private var currentEntry: MediaEntryEntity? = null
+    private var currentMediaContext: PlaybackMediaContext? = null
     private var autoSubtitleJob: Job? = null
     private var nextEpisodeJob: Job? = null
+    private var scrobbleAndCheckpointJob: Job? = null
     private var ownedSessionId: Long = 0L
+
+    private fun startScrobbleAndLocalCheckpoints() {
+        scrobbleAndCheckpointJob?.cancel()
+        scrobbleAndCheckpointJob = viewModelScope.launch {
+            var lastPlaying: Boolean? = null
+            var lastLocalSaveMs = 0L
+            while (isCurrentPlaybackOwner()) {
+                val st = controller.state.value
+                val pos = controller.currentPositionMs()
+                val dur = st.durationMs
+                val pct = if (dur > 0L) (pos * 100.0 / dur).coerceIn(0.0, 100.0) else 0.0
+                val mediaCtx = currentMediaContext
+                if (mediaCtx != null && !st.isLive && lastPlaying != st.isPlaying) {
+                    if (st.isPlaying) {
+                        lastPlaying = true
+                        traktSyncManager.scrobbleStartAsync(
+                            imdbId = mediaCtx.imdbId,
+                            isSeries = mediaCtx.contentType == ContentType.SERIES_EPISODE.name,
+                            season = mediaCtx.season,
+                            episode = mediaCtx.episode,
+                            progressPercent = pct,
+                        )
+                    } else if (lastPlaying == true && pos > 5_000L) {
+                        lastPlaying = false
+                        traktSyncManager.scrobblePauseAsync(
+                            imdbId = mediaCtx.imdbId,
+                            isSeries = mediaCtx.contentType == ContentType.SERIES_EPISODE.name,
+                            season = mediaCtx.season,
+                            episode = mediaCtx.episode,
+                            progressPercent = pct,
+                        )
+                        // Local-only checkpoint on pause (zero Cloudflare traffic)
+                        persistLocalCheckpoint(pos, dur)
+                        lastLocalSaveMs = System.currentTimeMillis()
+                    }
+                }
+                val now = System.currentTimeMillis()
+                if (st.isPlaying && !st.isLive && pos > 5_000L && now - lastLocalSaveMs >= 30_000L) {
+                    persistLocalCheckpoint(pos, dur)
+                    lastLocalSaveMs = now
+                }
+                delay(2_000L)
+            }
+        }
+    }
+
+    private suspend fun persistLocalCheckpoint(pos: Long, dur: Long) {
+        val mediaCtx = currentMediaContext
+        val entry = currentEntry
+        runCatching {
+            if (mediaCtx != null) {
+                continueWatchingDao.upsert(
+                    ContinueWatchingEntity(
+                        cwKey = mediaCtx.cwKey,
+                        isDiscovery = mediaCtx.isDiscovery,
+                        entryId = mediaCtx.entryId,
+                        discoveryId = mediaCtx.discoveryId,
+                        title = mediaCtx.title,
+                        posterUrl = mediaCtx.posterUrl,
+                        backdropUrl = mediaCtx.backdropUrl ?: mediaCtx.posterUrl,
+                        year = mediaCtx.year,
+                        rating = mediaCtx.rating,
+                        imdbId = mediaCtx.imdbId,
+                        contentType = mediaCtx.contentType,
+                        category = mediaCtx.category,
+                        season = mediaCtx.season,
+                        episode = mediaCtx.episode,
+                        resumePositionMs = pos,
+                        durationMs = dur,
+                        lastWatchedAt = System.currentTimeMillis(),
+                    ),
+                )
+            } else if (entry != null && entry.contentType != ContentType.LIVE.name) {
+                continueWatchingDao.upsert(
+                    ContinueWatchingEntity(
+                        cwKey = "m3u_${entry.contentKey}",
+                        isDiscovery = false,
+                        entryId = entry.id,
+                        title = entry.title,
+                        posterUrl = entry.logoUrl,
+                        backdropUrl = entry.logoUrl,
+                        year = entry.year,
+                        contentType = entry.contentType,
+                        category = entry.groupName,
+                        season = entry.season,
+                        episode = entry.episode,
+                        resumePositionMs = pos,
+                        durationMs = dur,
+                        lastWatchedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
 
     fun isCurrentPlaybackOwner(): Boolean = controller.isActiveSession(ownedSessionId)
 
@@ -108,6 +210,7 @@ class PlayerViewModel @Inject constructor(
                 return@launch
             }
             currentEntry = entry
+            currentMediaContext = null
             _artworkUrl.value = entry.logoUrl?.takeIf { it.isNotBlank() }
             val savedState = userStateDao.getByKey(entry.contentKey)
             val headers = buildMap {
@@ -144,6 +247,7 @@ class PlayerViewModel @Inject constructor(
                 controller.suspendForCast()
             }
             if (!isLive) {
+                startScrobbleAndLocalCheckpoints()
                 fetchAndAutoApplyOnlineSubtitles(
                     title = entry.title,
                     year = entry.year,
@@ -177,6 +281,7 @@ class PlayerViewModel @Inject constructor(
         val knownImdbId = StreamFailoverQueue.peekImdbId()
         _artworkUrl.value = StreamFailoverQueue.peekArtworkUrl()
         _nextEpisodeContext.value = StreamFailoverQueue.consumeNextEpisode()
+        currentMediaContext = StreamFailoverQueue.consumeMediaContext()
         _nextEpisodeError.value = null
         val queued = StreamFailoverQueue.consumeMatching(streamUrl)
         if (queued != null) {
@@ -194,6 +299,22 @@ class PlayerViewModel @Inject constructor(
                 headers = headers,
                 resumePositionMs = 0L,
             )
+        }
+        val mediaCtx = currentMediaContext
+        if (!isLive) {
+            startScrobbleAndLocalCheckpoints()
+        }
+        if (mediaCtx != null && !isLive && s.autoResumePlayback) {
+            viewModelScope.launch {
+                val saved = continueWatchingDao.getByKey(mediaCtx.cwKey)
+                val sameEpisode = mediaCtx.season == null || (saved?.season == mediaCtx.season && saved?.episode == mediaCtx.episode)
+                if (saved != null && sameEpisode && saved.resumePositionMs > 5_000L) {
+                    delay(800L)
+                    if (isCurrentPlaybackOwner() && controller.currentPositionMs() < 5_000L) {
+                        controller.seekTo(saved.resumePositionMs)
+                    }
+                }
+            }
         }
         val resolvedHeaders = queued?.first?.getOrNull(queued.second)?.headers ?: headers
         val resolvedUrl = queued?.first?.getOrNull(queued.second)?.streamUrl ?: streamUrl
@@ -835,7 +956,9 @@ class PlayerViewModel @Inject constructor(
 
     fun saveProgressAndStop() {
         autoSubtitleJob?.cancel()
+        scrobbleAndCheckpointJob?.cancel()
         val entry = currentEntry
+        val mediaCtx = currentMediaContext
         val isOwner = isCurrentPlaybackOwner()
         val castPos = unifiedCastManager.state.value.takeIf { it.isConnected }?.positionMs ?: 0L
         val localPos = if (isOwner) controller.currentPositionMs() else 0L
@@ -846,19 +969,128 @@ class PlayerViewModel @Inject constructor(
             controller.state.value.durationMs
         }
         controller.stopIfOwner(ownedSessionId)
-        if (entry != null && pos > 0L) {
+        val progressPct = if (dur > 0L) (pos * 100.0 / dur).coerceIn(0.0, 100.0) else 0.0
+        val isCompleted = dur > 0L && progressPct >= 85.0
+
+        if (entry != null && entry.contentType != ContentType.LIVE.name && pos > 5_000L) {
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
                 runCatching {
                     val existing = userStateDao.getByKey(entry.contentKey)
-                    userStateDao.upsert(
-                        UserMediaStateEntity(
-                            contentKey = entry.contentKey,
-                            isFavorite = existing?.isFavorite ?: false,
-                            lastWatchedAt = System.currentTimeMillis(),
-                            resumePositionMs = pos,
-                            durationMs = dur,
-                        ),
+                    val cwKey = "m3u_${entry.contentKey}"
+                    if (isCompleted) {
+                        userStateDao.clearContinueWatching(entry.contentKey)
+                        continueWatchingDao.deleteByKey(cwKey)
+                        watchedDao.markWatched(
+                            WatchedItemEntity(
+                                itemKey = cwKey,
+                                title = entry.title,
+                                userName = settingsRepository.settings.value.signedInUserName,
+                            ),
+                        )
+                    } else {
+                        userStateDao.upsert(
+                            UserMediaStateEntity(
+                                contentKey = entry.contentKey,
+                                isFavorite = existing?.isFavorite ?: false,
+                                lastWatchedAt = System.currentTimeMillis(),
+                                resumePositionMs = pos,
+                                durationMs = dur,
+                            ),
+                        )
+                        continueWatchingDao.upsert(
+                            ContinueWatchingEntity(
+                                cwKey = cwKey,
+                                isDiscovery = false,
+                                entryId = entry.id,
+                                title = entry.title,
+                                posterUrl = entry.logoUrl,
+                                backdropUrl = entry.logoUrl,
+                                year = entry.year,
+                                contentType = entry.contentType,
+                                category = entry.groupName,
+                                season = entry.season,
+                                episode = entry.episode,
+                                resumePositionMs = pos,
+                                durationMs = dur,
+                                lastWatchedAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    cloudSyncManager.schedulePushAsync()
+                }
+            }
+        } else if (mediaCtx != null && pos > 5_000L) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching {
+                    val isSeries = mediaCtx.contentType == ContentType.SERIES_EPISODE.name
+                    if (isCompleted && !isSeries) {
+                        continueWatchingDao.deleteByKey(mediaCtx.cwKey)
+                        watchedDao.markWatched(
+                            WatchedItemEntity(
+                                itemKey = mediaCtx.cwKey,
+                                title = mediaCtx.title,
+                                imdbId = mediaCtx.imdbId,
+                                userName = settingsRepository.settings.value.signedInUserName,
+                            ),
+                        )
+                    } else {
+                        if (isCompleted && isSeries && mediaCtx.season != null && mediaCtx.episode != null) {
+                            watchedDao.markWatched(
+                                WatchedItemEntity(
+                                    itemKey = "${mediaCtx.cwKey}_S${mediaCtx.season}E${mediaCtx.episode}",
+                                    title = "${mediaCtx.title} S${mediaCtx.season.toString().padStart(2, '0')}E${mediaCtx.episode.toString().padStart(2, '0')}",
+                                    imdbId = mediaCtx.imdbId,
+                                    userName = settingsRepository.settings.value.signedInUserName,
+                                ),
+                            )
+                        }
+                        val nextCtx = _nextEpisodeContext.value
+                        val targetSeason = if (isCompleted && isSeries) {
+                            nextCtx?.nextSeason ?: mediaCtx.season
+                        } else {
+                            mediaCtx.season
+                        }
+                        val targetEpisode = if (isCompleted && isSeries) {
+                            nextCtx?.nextEpisode ?: mediaCtx.episode?.plus(1)
+                        } else {
+                            mediaCtx.episode
+                        }
+                        continueWatchingDao.upsert(
+                            ContinueWatchingEntity(
+                                cwKey = mediaCtx.cwKey,
+                                isDiscovery = mediaCtx.isDiscovery,
+                                entryId = mediaCtx.entryId,
+                                discoveryId = mediaCtx.discoveryId,
+                                title = mediaCtx.title,
+                                posterUrl = mediaCtx.posterUrl,
+                                backdropUrl = mediaCtx.backdropUrl ?: mediaCtx.posterUrl,
+                                year = mediaCtx.year,
+                                rating = mediaCtx.rating,
+                                imdbId = mediaCtx.imdbId,
+                                contentType = mediaCtx.contentType,
+                                category = mediaCtx.category,
+                                season = targetSeason,
+                                episode = targetEpisode,
+                                resumePositionMs = if (isCompleted) 0L else pos,
+                                durationMs = if (isCompleted) 0L else dur,
+                                lastWatchedAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    traktSyncManager.scrobbleStopAsync(
+                        imdbId = mediaCtx.imdbId,
+                        isSeries = isSeries,
+                        season = mediaCtx.season,
+                        episode = mediaCtx.episode,
+                        progressPercent = progressPct,
                     )
+                    if (isCompleted && !mediaCtx.imdbId.isNullOrBlank()) {
+                        traktSyncManager.triggerPostWatchRatingIfConnected(
+                            title = mediaCtx.title,
+                            imdbId = mediaCtx.imdbId,
+                            isSeries = isSeries,
+                        )
+                    }
                     cloudSyncManager.schedulePushAsync()
                 }
             }
