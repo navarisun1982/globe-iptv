@@ -183,10 +183,13 @@ class TraktSyncManager @Inject constructor(
         }
     }
 
-    suspend fun requestDeviceCode(clientId: String): Result<TraktDeviceCode> = withContext(Dispatchers.IO) {
+    fun effectiveClientId(override: String? = null): String =
+        override?.trim()?.takeIf { it.isNotBlank() }
+            ?: settingsRepository.settings.value.traktClientId.trim().ifBlank { DEFAULT_CLIENT_ID }
+
+    suspend fun requestDeviceCode(clientId: String = ""): Result<TraktDeviceCode> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanId = clientId.trim()
-            if (cleanId.isBlank()) error("Enter your Trakt Client ID first")
+            val cleanId = effectiveClientId(clientId)
             val payload = buildJsonObject {
                 put("client_id", cleanId)
             }.toString()
@@ -199,14 +202,14 @@ class TraktSyncManager @Inject constructor(
                 .build()
             val body = okHttpClient.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error("Trakt device code failed (HTTP ${resp.code}): check Client ID")
+                if (!resp.isSuccessful) error("Trakt device code failed (HTTP ${resp.code})")
                 text
             }
             val obj = json.parseToJsonElement(body).jsonObject
             TraktDeviceCode(
                 deviceCode = obj["device_code"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 userCode = obj["user_code"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                verificationUrl = obj["verification_url"]?.jsonPrimitive?.contentOrNull ?: "https://trakt.tv/activate",
+                verificationUrl = obj["verification_url"]?.jsonPrimitive?.contentOrNull ?: "https://auth.trakt.tv/activate",
                 expiresIn = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 600,
                 interval = (obj["interval"]?.jsonPrimitive?.intOrNull ?: 5).coerceAtLeast(3),
             )
@@ -214,17 +217,19 @@ class TraktSyncManager @Inject constructor(
     }
 
     suspend fun pollDeviceTokenOnce(
-        clientId: String,
-        clientSecret: String,
+        clientId: String = "",
+        clientSecret: String = "",
         deviceCode: String,
     ): TraktPollResult = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanId = clientId.trim()
+            val cleanId = effectiveClientId(clientId)
             val cleanSecret = clientSecret.trim()
             val payload = buildJsonObject {
                 put("code", deviceCode)
                 put("client_id", cleanId)
-                put("client_secret", cleanSecret)
+                if (cleanSecret.isNotBlank()) {
+                    put("client_secret", cleanSecret)
+                }
             }.toString()
             val req = Request.Builder()
                 .url("$TRAKT_API_BASE/oauth/device/token")
@@ -289,17 +294,19 @@ class TraktSyncManager @Inject constructor(
 
     private suspend fun ensureFreshToken(): Pair<String, String>? {
         val s = settingsRepository.settings.value
-        val clientId = s.traktClientId.trim()
+        val clientId = effectiveClientId()
         val accessToken = s.traktAccessToken.trim()
-        if (clientId.isBlank() || accessToken.isBlank()) return null
+        if (accessToken.isBlank()) return null
 
         val now = System.currentTimeMillis()
-        if (s.traktTokenExpiresAt > 0L && now + 300_000L >= s.traktTokenExpiresAt && s.traktRefreshToken.isNotBlank() && s.traktClientSecret.isNotBlank()) {
+        if (s.traktTokenExpiresAt > 0L && now + 300_000L >= s.traktTokenExpiresAt && s.traktRefreshToken.isNotBlank()) {
             runCatching {
                 val payload = buildJsonObject {
                     put("refresh_token", s.traktRefreshToken)
                     put("client_id", clientId)
-                    put("client_secret", s.traktClientSecret.trim())
+                    if (s.traktClientSecret.isNotBlank()) {
+                        put("client_secret", s.traktClientSecret.trim())
+                    }
                     put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
                     put("grant_type", "refresh_token")
                 }.toString()
@@ -337,8 +344,7 @@ class TraktSyncManager @Inject constructor(
         syncMutex.withLock {
             runCatching {
                 val s = settingsRepository.settings.value
-                val clientId = s.traktClientId.trim()
-                if (clientId.isBlank()) error("Enter your Trakt Client ID first")
+                val clientId = effectiveClientId()
 
                 val creds = ensureFreshToken()
                 var pulledMovies = 0
@@ -1219,8 +1225,7 @@ class TraktSyncManager @Inject constructor(
     }
 
     suspend fun fetchPopularLists(limit: Int = 15): List<TraktListSummary> = withContext(Dispatchers.IO) {
-        val cid = settingsRepository.settings.value.traktClientId.trim()
-        if (cid.isBlank()) return@withContext emptyList()
+        val cid = effectiveClientId()
         runCatching {
             val req = Request.Builder()
                 .url("$TRAKT_API_BASE/lists/popular?limit=$limit")
@@ -1265,8 +1270,7 @@ class TraktSyncManager @Inject constructor(
     }
 
     suspend fun fetchListItems(ownerSlug: String, listId: String, limit: Int = 25): List<DiscoveryItem> = withContext(Dispatchers.IO) {
-        val cid = settingsRepository.settings.value.traktClientId.trim()
-        if (cid.isBlank()) return@withContext emptyList()
+        val cid = effectiveClientId()
         val token = ensureFreshToken()?.second
         val url = if (ownerSlug.isNotBlank()) {
             "$TRAKT_API_BASE/users/$ownerSlug/lists/$listId/items?limit=$limit"
@@ -1321,8 +1325,7 @@ class TraktSyncManager @Inject constructor(
 
     suspend fun fetchUserStats(): TraktUserStats? = withContext(Dispatchers.IO) {
         val s = settingsRepository.settings.value
-        val cid = s.traktClientId.trim()
-        if (cid.isBlank()) return@withContext null
+        val cid = effectiveClientId()
         val creds = ensureFreshToken()
         val url = when {
             creds != null -> "$TRAKT_API_BASE/users/me/stats"
@@ -1422,5 +1425,6 @@ class TraktSyncManager @Inject constructor(
 
     companion object {
         const val TRAKT_API_BASE = "https://api.trakt.tv"
+        const val DEFAULT_CLIENT_ID = "xfVLsBmeE1XDHM4DlIcAL7DWwjRD5hbXDX2kxJWhULE"
     }
 }

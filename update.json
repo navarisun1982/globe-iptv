@@ -1,11 +1,11 @@
 {
-  "versionCode": 42,
-  "versionName": "1.3.7.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.0/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.0/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.0: Major Home & Full Trakt.tv Experience update across Android Mobile, Android TV, and Samsung Tizen — added Continue Watching banner with Up Next (SxxExx) tracking and long-press removal (+ Drop on Trakt), auto-hide watched items on Home (default ON, synced with Trakt), removed Live TV from Home (kept in sidebar/drawer), plus complete per-user Trakt.tv integration: Device Code OAuth & Username sync, real-time Scrobbling (start/pause/stop + local 30s checkpoints), two-way Watchlist & My Watchlist row, Recommended For You row, Calendar (past 7 + next 7 days), Custom & Popular Trakt Lists (pin up to 3 rows to Home), Quick 1-10 Rating & post-watch rating prompt, Dropped/Hidden Shows sync, and My Trakt Stats in Settings.",
-  "changelogAr": "الإصدار 1.3.7.0: تحديث ضخم للشاشة الرئيسية وتكامل كامل مع Trakt.tv على الموبايل وAndroid TV وسامسونج Tizen — إضافة بانر Continue Watching مع ميزة Up Next للحلقة القادمة والحذف بالضغط المطوّل (مع خيار Drop on Trakt)، إخفاء المحتوى المُشاهَد تلقائياً من الرئيسية (مفعّل افتراضياً ومتزامن مع Trakt)، نقل Live TV للشريط الجانبي فقط، وتكامل Trakt.tv الشامل لكل مستخدم: ربط OAuth أو Username، سكروبلينج مباشر أثناء المشاهدة، مزامنة Watchlist وصف My Watchlist، صف Recommended For You، تقويم الحلقات Calendar (7 أيام سابقة و7 قادمة)، قوائم Trakt المخصصة والمشهورة مع تثبيت حتى 3 قوائم على الرئيسية، التقييم السريع (1-10) ونافذة التقييم بعد الانتهاء، مزامنة المسلسلات المخفية، وإحصائيات Trakt في الإعدادات.",
+  "versionCode": 43,
+  "versionName": "1.3.7.1",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.1/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.1/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.1: 1-Click Trakt.tv Sign-In (removed all Client ID/Secret fields across Mobile, Android TV & Samsung Tizen — Mobile now copies code & opens Trakt in one tap, Android TV & Samsung Tizen display a scannable QR Code + activation code) + Major Android TV Anti-Lag Performance Fix (eliminated root GlobeTvRoot recomposition storms, moved HomeViewModel watched-filtering off the Main Thread to Dispatchers.Default, added stable LazyColumn keys & contentTypes, hoisted card borders/brushes, and enabled Coil RGB_565 180x270 poster decoding).",
+  "changelogAr": "الإصدار 1.3.7.1: ربط Trakt.tv بزرار واحد فقط (إزالة خانات Client ID وSecret نهائياً على الموبايل وAndroid TV وسامسونج Tizen — الموبايل ينسخ الكود ويفتح رابط التفعيل بضغطة واحدة، وAndroid TV وسامسونج Tizen يعرضان QR Code للمسح بالموبايل) + إصلاح جذري للـ Lag في أبليكيشن Android TV (إيقاف إعادة رسم الشاشة الرئيسية بالكامل، نقل فلترة القوائم للخلفية بعيداً عن الـ Main Thread، تثبيت مفاتيح LazyColumn، وتفعيل فك تشفير صور RGB_565 لتقليل استهلاك الرام والـ GPU للنصف).",
   "forceUpdate": false,
-  "sha256Mobile": "8527744ae1b2cdea6b4d6ce052cf9db046e300d1f3cd2f3862137a76d4df3a42",
-  "sha256Tv": "c7897ce5b382b0359f53afcae8e729b587f4351b53c3a7bba30e05b67839911b"
+  "sha256Mobile": "ef1496bac0545681b298788abd406889488ff38582d5f34e7b206cb584e126b1",
+  "sha256Tv": "61a62adee2e1428a0ec23480fd50d58757c86c56488e85c3b6fc81b4693b8b4d"
 }

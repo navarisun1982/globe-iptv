@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -146,6 +147,7 @@ class HomeViewModel @Inject constructor(
     )
 
     private val _selectedTab = MutableStateFlow(HomeTab.ALL)
+    val selectedTab: StateFlow<HomeTab> = _selectedTab.asStateFlow()
     private val _discovery = MutableStateFlow(DiscoveryState(isLoading = true))
     private val _recommendedForYou = MutableStateFlow<List<DiscoveryItem>>(emptyList())
     private val _calendarState = MutableStateFlow<Pair<List<TraktCalendarEpisode>, Boolean>>(emptyList<TraktCalendarEpisode>() to false)
@@ -186,7 +188,7 @@ class HomeViewModel @Inject constructor(
                     lastConnected = false
                     _recommendedForYou.value = emptyList()
                 }
-                if (s.traktClientId.isNotBlank() && s.traktPinnedListsCsv != lastPinnedCsv) {
+                if (s.traktPinnedListsCsv.isNotBlank() && s.traktPinnedListsCsv != lastPinnedCsv) {
                     lastPinnedCsv = s.traktPinnedListsCsv
                     loadPinnedTraktRows(s.traktPinnedListsCsv)
                 } else if (s.traktPinnedListsCsv.isBlank() && _traktListsState.value.pinnedRows.isNotEmpty()) {
@@ -588,7 +590,9 @@ class HomeViewModel @Inject constructor(
             ),
             isAdultUnlocked = local.isAdultUnlocked,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 

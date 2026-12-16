@@ -1060,15 +1060,9 @@ class SettingsViewModel @Inject constructor(
         _statusMessage.value = "✓ Trakt credentials saved"
     }
 
-    fun startTraktDeviceLogin(clientId: String, clientSecret: String) {
-        val cleanId = clientId.trim()
+    fun startTraktDeviceLogin(clientId: String = "", clientSecret: String = "") {
+        val cleanId = traktSyncManager.effectiveClientId(clientId)
         val cleanSecret = clientSecret.trim()
-        if (cleanId.isBlank() || cleanSecret.isBlank()) {
-            _traktUiState.value = TraktUiState(
-                error = "Enter both Trakt Client ID and Client Secret to link your account",
-            )
-            return
-        }
         settingsRepository.update {
             it.copy(traktClientId = cleanId, traktClientSecret = cleanSecret)
         }

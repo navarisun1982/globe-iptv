@@ -277,7 +277,7 @@ data class AppSettings(
     val traktPinnedListsCsv: String = "",
 ) {
     val isTraktConnected: Boolean
-        get() = traktAccessToken.isNotBlank() && traktClientId.isNotBlank()
+        get() = traktAccessToken.isNotBlank()
 
     val isSignedIn: Boolean
         get() = authToken.isNotBlank()

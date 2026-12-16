@@ -5626,9 +5626,6 @@ private fun MobileSettingsScreen(
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var tmdbKey by remember(settings.optionalTmdbApiKey) { mutableStateOf(settings.optionalTmdbApiKey) }
     var omdbKey by remember(settings.optionalOmdbApiKey) { mutableStateOf(settings.optionalOmdbApiKey) }
-    var traktClientId by remember(settings.traktClientId) { mutableStateOf(settings.traktClientId) }
-    var traktClientSecret by remember(settings.traktClientSecret) { mutableStateOf(settings.traktClientSecret) }
-    var traktUsername by remember(settings.traktUsername) { mutableStateOf(settings.traktUsername) }
     val context = LocalContext.current
     val jsonFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -5726,7 +5723,7 @@ private fun MobileSettingsScreen(
             )
         }
 
-        // ── TRAKT.TV SYNC (PER-USER) ──
+        // ── TRAKT.TV SYNC ──
         item { SettingsSectionHeader("TRAKT.TV SYNC") }
         item {
             Column(
@@ -5741,7 +5738,7 @@ private fun MobileSettingsScreen(
                     text = if (settings.isTraktConnected) {
                         "✓ Connected to Trakt as @${settings.traktUsername.ifBlank { "user" }}"
                     } else {
-                        "Connect your own Trakt.tv Client ID to sync watched history & Continue Watching"
+                        "Sign in with one tap to sync watched history, Continue Watching, Watchlist, Calendar & Recommendations"
                     },
                     color = if (settings.isTraktConnected) GlobeColors.ElectricCyan else GlobeColors.OnSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
@@ -5776,27 +5773,6 @@ private fun MobileSettingsScreen(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = traktClientId,
-                    onValueChange = { traktClientId = it },
-                    label = { Text("Trakt Client ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = traktClientSecret,
-                    onValueChange = { traktClientSecret = it },
-                    label = { Text("Trakt Client Secret (for 2-way login)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = traktUsername,
-                    onValueChange = { traktUsername = it },
-                    label = { Text("Trakt Username (optional for public pull)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 traktState.deviceCode?.let { dc ->
                     Column(
                         modifier = Modifier
@@ -5804,13 +5780,32 @@ private fun MobileSettingsScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF102030))
                             .border(1.dp, GlobeColors.ElectricCyan, RoundedCornerShape(10.dp))
-                            .padding(12.dp),
+                            .padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Open ${dc.verificationUrl}", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
-                        Text(dc.userCode, color = GlobeColors.ElectricCyan, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                        Text("Waiting for authorization...", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        Text("Activation Code", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        Text(dc.userCode, color = GlobeColors.ElectricCyan, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Trakt Code", dc.userCode))
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse(dc.verificationUrl),
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Copy Code & Open Trakt")
+                        }
+                        Text("Paste the code on ${dc.verificationUrl} and tap Allow", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         TextButton(onClick = viewModel::cancelTraktDeviceLogin) {
                             Text("Cancel", color = Color(0xFFFF6B6B))
                         }
@@ -5828,21 +5823,15 @@ private fun MobileSettingsScreen(
                 ) {
                     if (!settings.isTraktConnected) {
                         Button(
-                            onClick = { viewModel.startTraktDeviceLogin(traktClientId, traktClientSecret) },
+                            onClick = { viewModel.startTraktDeviceLogin() },
                             enabled = !traktState.isBusy,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Connect Trakt")
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.syncTraktNow(traktClientId, traktClientSecret, traktUsername) },
-                            enabled = !traktState.isBusy,
-                        ) {
-                            Text("Pull Public")
+                            Text(if (traktState.isBusy) "Waiting for Trakt..." else "Sign in with Trakt")
                         }
                     } else {
                         Button(
-                            onClick = { viewModel.syncTraktNow(traktClientId, traktClientSecret, traktUsername) },
+                            onClick = { viewModel.syncTraktNow() },
                             enabled = !traktState.isBusy,
                             modifier = Modifier.weight(1f),
                         ) {
