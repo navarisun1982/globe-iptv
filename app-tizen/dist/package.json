@@ -1,7 +1,7 @@
 {
   "file": "Globe_IPTV_Samsung_Test_0.1.1.wgt",
-  "bytes": 43795,
-  "sha256": "1b40dd5f05cf14c4ae8da4a320e725ebeb7e353bf933de5eb8b7f3d098945523",
+  "bytes": 44171,
+  "sha256": "1db43c8d196659d65f4cce5877769977b74e5b6fa2e45869441b9fc46da15057",
   "signed": false,
   "signing": "Apps2Samsung re-signs for your own TV",
   "hardware_verified": false

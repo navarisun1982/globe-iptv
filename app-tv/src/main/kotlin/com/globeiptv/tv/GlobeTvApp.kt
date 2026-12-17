@@ -225,6 +225,9 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var cloudSyncManager: com.globeiptv.feature.settings.CloudSyncManager
 
+    @Inject
+    lateinit var traktSyncManager: com.globeiptv.feature.settings.TraktSyncManager
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -233,7 +236,9 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             scraperRepository.autoSyncProvidersIfNeeded()
         }
-        cloudSyncManager.pullInBackground()
+        cloudSyncManager.pullInBackground {
+            traktSyncManager.syncInBackgroundIfConnected()
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

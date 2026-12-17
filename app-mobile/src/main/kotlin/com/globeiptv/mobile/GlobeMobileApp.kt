@@ -250,6 +250,9 @@ class GlobeMobileApp : Application(), SingletonImageLoader.Factory {
     lateinit var cloudSyncManager: com.globeiptv.feature.settings.CloudSyncManager
 
     @Inject
+    lateinit var traktSyncManager: com.globeiptv.feature.settings.TraktSyncManager
+
+    @Inject
     lateinit var unifiedCastManager: com.globeiptv.core.pairing.UnifiedCastSessionManager
 
     @Inject
@@ -267,7 +270,9 @@ class GlobeMobileApp : Application(), SingletonImageLoader.Factory {
                 castNotificationManager.update(castState)
             }
         }
-        cloudSyncManager.pullInBackground()
+        cloudSyncManager.pullInBackground {
+            traktSyncManager.syncInBackgroundIfConnected()
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

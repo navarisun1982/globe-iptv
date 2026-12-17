@@ -9,6 +9,7 @@ import { renderAdminDashboardHtml } from "./dashboard.js";
 const TMDB_API_BASE = "https://api.themoviedb.org/3";
 
 let planSchemaEnsured = false;
+let traktSchemaEnsured = false;
 
 async function ensurePlanColumns(db) {
   if (planSchemaEnsured || !db) return;
@@ -19,6 +20,71 @@ async function ensurePlanColumns(db) {
     await db.prepare("ALTER TABLE users ADD COLUMN plan_expires_at INTEGER NOT NULL DEFAULT 0").run();
   } catch { /* column already exists */ }
   planSchemaEnsured = true;
+}
+
+async function ensureTraktTable(db) {
+  if (traktSchemaEnsured || !db) return;
+  try {
+    await db
+      .prepare(
+        "CREATE TABLE IF NOT EXISTS user_trakt_tokens (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, client_id TEXT NOT NULL, client_secret TEXT NOT NULL DEFAULT '', access_token TEXT NOT NULL, refresh_token TEXT NOT NULL DEFAULT '', expires_at INTEGER NOT NULL DEFAULT 0, username TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)",
+      )
+      .run();
+  } catch { /* table already exists */ }
+  traktSchemaEnsured = true;
+}
+
+const DEFAULT_TRAKT_CLIENT_ID = "xfVLsBmeE1XDHM4DlIcAL7DWwjRD5hbXDX2kxJWhULE";
+
+async function refreshTraktTokenIfNeeded(row, env, forceRefresh = false) {
+  if (!row || !row.refresh_token) return row;
+  const now = Date.now();
+  const needsRefresh = forceRefresh || (row.expires_at > 0 && now + 300_000 >= row.expires_at);
+  if (!needsRefresh) return row;
+  try {
+    const clientId = String(row.client_id || DEFAULT_TRAKT_CLIENT_ID).trim() || DEFAULT_TRAKT_CLIENT_ID;
+    const payload = {
+      refresh_token: row.refresh_token,
+      client_id: clientId,
+      redirect_uri: "urn:ietf:wg:oauth:2.0:oob",
+      grant_type: "refresh_token",
+    };
+    if (row.client_secret) {
+      payload.client_secret = row.client_secret;
+    }
+    const resp = await fetch("https://api.trakt.tv/oauth/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "trakt-api-version": "2",
+        "trakt-api-key": clientId,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) return row;
+    const data = await resp.json();
+    const newAccess = String(data?.access_token || "").trim();
+    if (!newAccess) return row;
+    const newRefresh = String(data?.refresh_token || "").trim() || row.refresh_token;
+    const expiresInSec = Number(data?.expires_in) || 7_776_000;
+    const newExpiresAt = Date.now() + expiresInSec * 1000;
+    const updatedAt = Date.now();
+    await env.DB.prepare(
+      "UPDATE user_trakt_tokens SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE user_id = ?",
+    )
+      .bind(newAccess, newRefresh, newExpiresAt, updatedAt, row.user_id)
+      .run();
+    return {
+      ...row,
+      client_id: clientId,
+      access_token: newAccess,
+      refresh_token: newRefresh,
+      expires_at: newExpiresAt,
+      updated_at: updatedAt,
+    };
+  } catch {
+    return row;
+  }
 }
 
 const PLAN_LIMITS = {
@@ -49,7 +115,7 @@ const ALLOWED_TMDB_PATHS = [
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization",
 };
 
@@ -635,6 +701,73 @@ async function handleAuthAndAdmin(request, env, pathname) {
       .bind(auth.user.id, serialized, now)
       .run();
     return jsonResponse({ ok: true, updatedAt: now });
+  }
+
+  // Cloud Sync: Trakt OAuth Token Sync (centralized server-side token refresh)
+  if (pathname === "/api/sync/trakt" && request.method === "GET") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    await ensureTraktTable(env.DB);
+    let row = await env.DB.prepare(
+      "SELECT user_id, client_id, client_secret, access_token, refresh_token, expires_at, username, updated_at FROM user_trakt_tokens WHERE user_id = ?",
+    )
+      .bind(auth.user.id)
+      .first();
+    if (!row || !row.access_token) {
+      return jsonResponse({ ok: true, connected: false, trakt: null });
+    }
+    const forceRefresh = new URL(request.url).searchParams.get("forceRefresh") === "1";
+    row = await refreshTraktTokenIfNeeded(row, env, forceRefresh);
+    return jsonResponse({
+      ok: true,
+      connected: true,
+      trakt: {
+        clientId: row.client_id || DEFAULT_TRAKT_CLIENT_ID,
+        accessToken: row.access_token,
+        expiresAt: Number(row.expires_at || 0),
+        username: row.username || "",
+        updatedAt: Number(row.updated_at || 0),
+      },
+    });
+  }
+
+  if (pathname === "/api/sync/trakt" && request.method === "POST") {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    await ensureTraktTable(env.DB);
+    const body = await readJsonBody(request);
+    if (!body || typeof body !== "object") {
+      return jsonResponse({ error: "Invalid JSON payload" }, 400);
+    }
+    const accessToken = String(body.accessToken || "").trim();
+    if (!accessToken || accessToken.length > 2048) {
+      return jsonResponse({ error: "Valid accessToken is required" }, 400);
+    }
+    const clientId = String(body.clientId || DEFAULT_TRAKT_CLIENT_ID).trim() || DEFAULT_TRAKT_CLIENT_ID;
+    const clientSecret = String(body.clientSecret || "").trim().slice(0, 512);
+    const refreshToken = String(body.refreshToken || "").trim().slice(0, 2048);
+    const expiresAt = Number(body.expiresAt || 0) || 0;
+    const username = String(body.username || "").trim().slice(0, 128);
+    const now = Date.now();
+    await env.DB.prepare(
+      "INSERT INTO user_trakt_tokens (user_id, client_id, client_secret, access_token, refresh_token, expires_at, username, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET client_id = excluded.client_id, client_secret = CASE WHEN excluded.client_secret != '' THEN excluded.client_secret ELSE user_trakt_tokens.client_secret END, access_token = excluded.access_token, refresh_token = CASE WHEN excluded.refresh_token != '' THEN excluded.refresh_token ELSE user_trakt_tokens.refresh_token END, expires_at = excluded.expires_at, username = CASE WHEN excluded.username != '' THEN excluded.username ELSE user_trakt_tokens.username END, updated_at = excluded.updated_at",
+    )
+      .bind(auth.user.id, clientId, clientSecret, accessToken, refreshToken, expiresAt, username, now)
+      .run();
+    return jsonResponse({ ok: true, connected: true, updatedAt: now });
+  }
+
+  if (
+    (pathname === "/api/sync/trakt" && request.method === "DELETE") ||
+    (pathname === "/api/sync/trakt/disconnect" && request.method === "POST")
+  ) {
+    const auth = await authenticateRequest(request, env);
+    if (auth.error) return jsonResponse({ error: auth.error }, auth.status);
+    await ensureTraktTable(env.DB);
+    await env.DB.prepare("DELETE FROM user_trakt_tokens WHERE user_id = ?")
+      .bind(auth.user.id)
+      .run();
+    return jsonResponse({ ok: true, connected: false });
   }
 
   return jsonResponse({ error: "Endpoint not found" }, 404);

@@ -123,6 +123,7 @@ class TraktSyncManager @Inject constructor(
     private val watchedDao: WatchedDao,
     private val continueWatchingDao: ContinueWatchingDao,
     private val favoriteDao: FavoriteDao,
+    private val cloudSyncManager: CloudSyncManager,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -258,6 +259,7 @@ class TraktSyncManager @Inject constructor(
                                 traktUsername = username.ifBlank { it.traktUsername },
                             )
                         }
+                        cloudSyncManager.pushTraktToCloudAsync()
                         TraktPollResult(status = TraktPollStatus.AUTHORIZED, username = username)
                     }
                     400 -> TraktPollResult(status = TraktPollStatus.PENDING)
@@ -299,39 +301,54 @@ class TraktSyncManager @Inject constructor(
         if (accessToken.isBlank()) return null
 
         val now = System.currentTimeMillis()
-        if (s.traktTokenExpiresAt > 0L && now + 300_000L >= s.traktTokenExpiresAt && s.traktRefreshToken.isNotBlank()) {
-            runCatching {
-                val payload = buildJsonObject {
-                    put("refresh_token", s.traktRefreshToken)
-                    put("client_id", clientId)
-                    if (s.traktClientSecret.isNotBlank()) {
-                        put("client_secret", s.traktClientSecret.trim())
+        if (s.traktTokenExpiresAt > 0L && now + 300_000L >= s.traktTokenExpiresAt) {
+            // Prefer centralized server-side refresh when signed in to Cloud Account to avoid refresh-token rotation conflicts across devices
+            if (s.authToken.isNotBlank()) {
+                val cloudRefreshed = runCatching {
+                    cloudSyncManager.syncTraktFromCloud(forceRefresh = true).getOrNull()
+                }.getOrNull()
+                if (cloudRefreshed?.connected == true) {
+                    val freshToken = settingsRepository.settings.value.traktAccessToken.trim()
+                    if (freshToken.isNotBlank()) {
+                        return effectiveClientId() to freshToken
                     }
-                    put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
-                    put("grant_type", "refresh_token")
-                }.toString()
-                val req = Request.Builder()
-                    .url("$TRAKT_API_BASE/oauth/token")
-                    .header("Content-Type", "application/json")
-                    .header("trakt-api-version", "2")
-                    .header("trakt-api-key", clientId)
-                    .post(payload.toRequestBody(jsonMediaType))
-                    .build()
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                        val newAccess = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val newRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val expiresInSec = obj["expires_in"]?.jsonPrimitive?.longOrNull ?: 7_776_000L
-                        if (newAccess.isNotBlank()) {
-                            settingsRepository.update {
-                                it.copy(
-                                    traktAccessToken = newAccess,
-                                    traktRefreshToken = newRefresh.ifBlank { it.traktRefreshToken },
-                                    traktTokenExpiresAt = System.currentTimeMillis() + expiresInSec * 1_000L,
-                                )
+                }
+            }
+            if (s.traktRefreshToken.isNotBlank()) {
+                runCatching {
+                    val payload = buildJsonObject {
+                        put("refresh_token", s.traktRefreshToken)
+                        put("client_id", clientId)
+                        if (s.traktClientSecret.isNotBlank()) {
+                            put("client_secret", s.traktClientSecret.trim())
+                        }
+                        put("redirect_uri", "urn:ietf:wg:oauth:2.0:oob")
+                        put("grant_type", "refresh_token")
+                    }.toString()
+                    val req = Request.Builder()
+                        .url("$TRAKT_API_BASE/oauth/token")
+                        .header("Content-Type", "application/json")
+                        .header("trakt-api-version", "2")
+                        .header("trakt-api-key", clientId)
+                        .post(payload.toRequestBody(jsonMediaType))
+                        .build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                            val newAccess = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val newRefresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val expiresInSec = obj["expires_in"]?.jsonPrimitive?.longOrNull ?: 7_776_000L
+                            if (newAccess.isNotBlank()) {
+                                settingsRepository.update {
+                                    it.copy(
+                                        traktAccessToken = newAccess,
+                                        traktRefreshToken = newRefresh.ifBlank { it.traktRefreshToken },
+                                        traktTokenExpiresAt = System.currentTimeMillis() + expiresInSec * 1_000L,
+                                    )
+                                }
+                                cloudSyncManager.pushTraktToCloudAsync()
+                                return clientId to newAccess
                             }
-                            return clientId to newAccess
                         }
                     }
                 }
@@ -1371,6 +1388,7 @@ class TraktSyncManager @Inject constructor(
                 traktLastSyncedAt = 0L,
             )
         }
+        cloudSyncManager.clearTraktFromCloudAsync()
     }
 
     private fun buildHistoryPayload(

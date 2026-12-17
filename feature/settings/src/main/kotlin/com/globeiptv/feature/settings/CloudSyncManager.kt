@@ -38,6 +38,14 @@ data class CloudSyncSummary(
     val favoritesCount: Int,
     val continueWatchingCount: Int,
     val watchedCount: Int,
+    val traktConnected: Boolean = false,
+)
+
+data class CloudTraktSyncResult(
+    val connected: Boolean,
+    val appliedFromCloud: Boolean = false,
+    val pushedToCloud: Boolean = false,
+    val username: String = "",
 )
 
 /**
@@ -57,13 +65,150 @@ class CloudSyncManager @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val syncMutex = Mutex()
+    private val traktSyncMutex = Mutex()
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var debouncedPushJob: Job? = null
 
-    fun pullInBackground() {
+    fun pullInBackground(onTraktConnected: (() -> Unit)? = null) {
         if (settingsRepository.settings.value.authToken.isBlank()) return
         syncScope.launch {
             runCatching { pullAndMergeFromCloud() }
+            val traktRes = runCatching { syncTraktFromCloud() }.getOrNull()?.getOrNull()
+            if (traktRes?.connected == true) {
+                onTraktConnected?.invoke()
+            }
+        }
+    }
+
+    fun pushTraktToCloudAsync() {
+        if (settingsRepository.settings.value.authToken.isBlank()) return
+        if (settingsRepository.settings.value.traktAccessToken.isBlank()) return
+        syncScope.launch {
+            runCatching { pushTraktToCloud() }
+        }
+    }
+
+    fun clearTraktFromCloudAsync() {
+        val token = settingsRepository.settings.value.authToken
+        if (token.isBlank()) return
+        syncScope.launch {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${baseUrl.trimEnd('/')}/api/sync/trakt/disconnect")
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept", "application/json")
+                    .post("{}".toRequestBody(jsonMediaType))
+                    .build()
+                okHttpClient.newCall(req).execute().close()
+            }
+        }
+    }
+
+    suspend fun syncTraktFromCloud(forceRefresh: Boolean = false): Result<CloudTraktSyncResult> =
+        withContext(Dispatchers.IO) {
+            traktSyncMutex.withLock {
+                runCatching {
+                    val s = settingsRepository.settings.value
+                    val token = s.authToken
+                    if (token.isBlank()) error("Sign in to sync your account")
+
+                    val suffix = if (forceRefresh) "?forceRefresh=1" else ""
+                    val req = Request.Builder()
+                        .url("${baseUrl.trimEnd('/')}/api/sync/trakt$suffix")
+                        .header("Authorization", "Bearer $token")
+                        .header("Accept", "application/json")
+                        .get()
+                        .build()
+
+                    val body = okHttpClient.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val errMsg = runCatching {
+                                json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                            }.getOrNull()
+                            error(errMsg ?: "Trakt cloud sync failed (HTTP ${resp.code})")
+                        }
+                        text
+                    }
+
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val connected = root["connected"]?.jsonPrimitive?.booleanOrNull == true
+                    val traktObj = root["trakt"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                    val remoteAccess = traktObj?.get("accessToken")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+
+                    if (connected && remoteAccess.isNotBlank()) {
+                        val remoteClientId = traktObj?.get("clientId")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                        val remoteExpiresAt = traktObj?.get("expiresAt")?.jsonPrimitive?.longOrNull ?: 0L
+                        val remoteUsername = traktObj?.get("username")?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                        val changed = s.traktAccessToken != remoteAccess ||
+                            (remoteUsername.isNotBlank() && s.traktUsername != remoteUsername) ||
+                            (remoteExpiresAt > 0L && s.traktTokenExpiresAt != remoteExpiresAt)
+
+                        settingsRepository.update { cur ->
+                            cur.copy(
+                                traktClientId = remoteClientId.ifBlank { cur.traktClientId },
+                                traktAccessToken = remoteAccess,
+                                traktTokenExpiresAt = if (remoteExpiresAt > 0L) remoteExpiresAt else cur.traktTokenExpiresAt,
+                                traktUsername = remoteUsername.ifBlank { cur.traktUsername },
+                            )
+                        }
+                        CloudTraktSyncResult(
+                            connected = true,
+                            appliedFromCloud = changed,
+                            username = remoteUsername.ifBlank { s.traktUsername },
+                        )
+                    } else if (!forceRefresh && s.traktAccessToken.isNotBlank()) {
+                        // Existing local Trakt connection on this device -> back it up to cloud automatically
+                        pushTraktToCloudUnlocked()
+                        CloudTraktSyncResult(
+                            connected = true,
+                            pushedToCloud = true,
+                            username = s.traktUsername,
+                        )
+                    } else {
+                        CloudTraktSyncResult(connected = false)
+                    }
+                }
+            }
+        }
+
+    suspend fun pushTraktToCloud(): Result<Unit> = withContext(Dispatchers.IO) {
+        traktSyncMutex.withLock {
+            runCatching { pushTraktToCloudUnlocked() }
+        }
+    }
+
+    private fun pushTraktToCloudUnlocked() {
+        val s = settingsRepository.settings.value
+        val token = s.authToken
+        if (token.isBlank()) error("Sign in to sync your account")
+        val access = s.traktAccessToken.trim()
+        if (access.isBlank()) error("Trakt is not connected")
+
+        val payload = buildJsonObject {
+            put("clientId", s.traktClientId.trim().ifBlank { TraktSyncManager.DEFAULT_CLIENT_ID })
+            if (s.traktClientSecret.isNotBlank()) put("clientSecret", s.traktClientSecret.trim())
+            put("accessToken", access)
+            if (s.traktRefreshToken.isNotBlank()) put("refreshToken", s.traktRefreshToken.trim())
+            put("expiresAt", s.traktTokenExpiresAt)
+            put("username", s.traktUsername.trim())
+        }.toString()
+
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/api/sync/trakt")
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+
+        okHttpClient.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val errMsg = runCatching {
+                    json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull()
+                error(errMsg ?: "Trakt cloud upload failed (HTTP ${resp.code})")
+            }
         }
     }
 
@@ -86,7 +231,9 @@ class CloudSyncManager @Inject constructor(
     suspend fun syncNowTwoWay(): Result<CloudSyncSummary> = withContext(Dispatchers.IO) {
         runCatching {
             pullAndMergeFromCloud().getOrThrow()
-            pushCurrentStateToCloud().getOrThrow()
+            val summary = pushCurrentStateToCloud().getOrThrow()
+            val traktConnected = runCatching { syncTraktFromCloud().getOrNull()?.connected == true }.getOrDefault(false)
+            summary.copy(traktConnected = traktConnected)
         }
     }
 

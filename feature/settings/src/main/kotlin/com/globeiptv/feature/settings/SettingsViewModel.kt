@@ -417,7 +417,7 @@ class SettingsViewModel @Inject constructor(
                 }
                 _authUiState.value = AccountAuthUiState(info = note)
                 _statusMessage.value = note
-                cloudSyncManager.pullInBackground()
+                cloudSyncManager.pullInBackground { traktSyncManager.syncInBackgroundIfConnected() }
                 if (res.user.isAdmin) loadAdminUsers()
             } else {
                 _authUiState.value = AccountAuthUiState(error = res.error ?: "Login failed")
@@ -449,6 +449,7 @@ class SettingsViewModel @Inject constructor(
                 _authUiState.value = AccountAuthUiState(info = note)
                 _statusMessage.value = note
                 cloudSyncManager.schedulePushAsync(debounceMs = 500L)
+                cloudSyncManager.pushTraktToCloudAsync()
             } else {
                 _authUiState.value = AccountAuthUiState(error = res.error ?: "Registration failed")
             }
@@ -470,7 +471,7 @@ class SettingsViewModel @Inject constructor(
                         planExpiresAt = res.user.planExpiresAt,
                     )
                 }
-                cloudSyncManager.pullInBackground()
+                cloudSyncManager.pullInBackground { traktSyncManager.syncInBackgroundIfConnected() }
                 if (res.user.isAdmin) loadAdminUsers(_adminUsersState.value.query)
             } else if (res.statusCode == 401 || res.statusCode == 403) {
                 settingsRepository.update {
@@ -498,7 +499,11 @@ class SettingsViewModel @Inject constructor(
             _authUiState.value = AccountAuthUiState(isBusy = true, info = "Syncing with Cloudflare D1...")
             cloudSyncManager.syncNowTwoWay()
                 .onSuccess { s ->
-                    val msg = "✓ Cloud Sync complete (${s.favoritesCount} favorites • ${s.watchedCount} watched)"
+                    if (s.traktConnected) {
+                        traktSyncManager.syncInBackgroundIfConnected()
+                    }
+                    val traktTag = if (s.traktConnected) " • Trakt synced" else ""
+                    val msg = "✓ Cloud Sync complete (${s.favoritesCount} favorites • ${s.watchedCount} watched$traktTag)"
                     _authUiState.value = AccountAuthUiState(info = msg)
                     _statusMessage.value = msg
                 }

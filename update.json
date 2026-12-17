@@ -1,11 +1,11 @@
 {
-  "versionCode": 45,
-  "versionName": "1.3.7.3",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.3/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.3/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.3: Added full-series and per-season Watched toggles (with Trakt.tv season/series sync and watched progress indicators) plus dedicated per-season info cards (season poster, air date, episode count, rating, and overview) across Android Mobile, Android TV, and Samsung Tizen.",
-  "changelogAr": "الإصدار 1.3.7.3: إضافة تحديد المشاهدة للسلسلة بالكامل أو لموسم معيّن (مع المزامنة التلقائية مع Trakt.tv ومؤشرات التقدم)، مع بطاقة معلومات تفصيلية لكل موسم لوحده (بوستر الموسم، تاريخ الإصدار، عدد الحلقات، التقييم، والنبذة) على الموبايل وAndroid TV وسامسونج Tizen.",
+  "versionCode": 46,
+  "versionName": "1.3.7.4",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.4/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.4/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.4: Automatic Cloud-Synced Trakt.tv connection across all your devices (Android Mobile, Android TV, and Samsung Tizen) via your Globe IPTV cloud account, with centralized server-side token refresh so connecting Trakt once on Mobile automatically connects your TV.",
+  "changelogAr": "الإصدار 1.3.7.4: مزامنة ربط Trakt.tv تلقائياً عبر حسابك السحابي في Globe IPTV بين الموبايل وAndroid TV وسامسونج Tizen مع تجديد مركزي للتوكن من السيرفر — اربط Trakt مرة واحدة من الموبايل وهيتوصل على التلفزيون أوتوماتيك.",
   "forceUpdate": false,
-  "sha256Mobile": "de601794deffb666cec04ae55eb30c51c38c7c9d04bf6aecaba6ab1a21cac764",
-  "sha256Tv": "6f47d55ef5a20be299991a5367daf1b04ee191fab15bb6c443a86501664fa907"
+  "sha256Mobile": "a0ee64f8de4451638f368fbade949d52e7cd96ce7f5a41da43ab986ae7adaab1",
+  "sha256Tv": "2ab385272a70a00955ec77f120b7aba1a6c3e7a45f0fe3e3116778805668da4a"
 }
