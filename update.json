@@ -1,11 +1,11 @@
 {
-  "versionCode": 44,
-  "versionName": "1.3.7.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.2/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.2/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.2: Added 'Mark Series Watched' / 'Mark Watched' action directly inside the Continue Watching long-press dialog across Android Mobile, Android TV, and Samsung Tizen — marks the item watched locally, pushes watched status to Trakt.tv, and removes it from Continue Watching in a single tap.",
-  "changelogAr": "الإصدار 1.3.7.2: إضافة خيار 'تحديد المسلسل كمشاهَد / Mark Watched' مباشرة داخل نافذة الضغط المطوّل على صف Continue Watching في الموبايل وAndroid TV وسامسونج Tizen — يعلّم العمل كمُشاهَد محلياً، يرفعه إلى Trakt.tv، ويزيله من Continue Watching بضغطة واحدة.",
+  "versionCode": 45,
+  "versionName": "1.3.7.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.3/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.3/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.3: Added full-series and per-season Watched toggles (with Trakt.tv season/series sync and watched progress indicators) plus dedicated per-season info cards (season poster, air date, episode count, rating, and overview) across Android Mobile, Android TV, and Samsung Tizen.",
+  "changelogAr": "الإصدار 1.3.7.3: إضافة تحديد المشاهدة للسلسلة بالكامل أو لموسم معيّن (مع المزامنة التلقائية مع Trakt.tv ومؤشرات التقدم)، مع بطاقة معلومات تفصيلية لكل موسم لوحده (بوستر الموسم، تاريخ الإصدار، عدد الحلقات، التقييم، والنبذة) على الموبايل وAndroid TV وسامسونج Tizen.",
   "forceUpdate": false,
-  "sha256Mobile": "eedf2b7ea90183b4595b68b2e6040234a5d40a865a4582afb69bfad2b138665d",
-  "sha256Tv": "c06b69085cbe576579bda7285abe83c2e1908b5d36697f600784b51811da8cc0"
+  "sha256Mobile": "de601794deffb666cec04ae55eb30c51c38c7c9d04bf6aecaba6ab1a21cac764",
+  "sha256Tv": "6f47d55ef5a20be299991a5367daf1b04ee191fab15bb6c443a86501664fa907"
 }

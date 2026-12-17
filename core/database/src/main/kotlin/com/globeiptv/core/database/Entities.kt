@@ -111,6 +111,7 @@ data class MetadataCacheEntity(
     @ColumnInfo(name = "tmdb_id") val tmdbId: String? = null,
     @ColumnInfo(name = "total_seasons") val totalSeasons: Int? = null,
     @ColumnInfo(name = "season_episodes_csv") val seasonEpisodesCsv: String = "",
+    @ColumnInfo(name = "seasons_json") val seasonsJson: String = "",
     val attribution: String = "",
     @ColumnInfo(name = "fetched_at") val fetchedAt: Long = 0L,
 )

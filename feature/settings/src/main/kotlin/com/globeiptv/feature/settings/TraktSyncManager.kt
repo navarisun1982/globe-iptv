@@ -1406,6 +1406,27 @@ class TraktSyncManager @Inject constructor(
                     )
                 },
             )
+        } else if (isSeries && season != null) {
+            put(
+                "shows",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("ids", buildJsonObject { put("imdb", imdbId) })
+                            put(
+                                "seasons",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("number", season)
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
         } else if (isSeries) {
             put(
                 "shows",

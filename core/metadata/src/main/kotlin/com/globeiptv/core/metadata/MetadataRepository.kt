@@ -8,9 +8,12 @@ import com.globeiptv.core.model.DiscoveryCategory
 import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.SeasonEpisodeInfo
+import com.globeiptv.core.model.SeasonInfo
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,8 +36,9 @@ class MetadataRepository @Inject constructor(
     private val repoScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
     )
+    private val json = Json { ignoreUnknownKeys = true }
     private val inflight = ConcurrentHashMap<String, Deferred<MetadataRecord?>>()
-    private val seasonEpisodesCache = ConcurrentHashMap<String, List<SeasonEpisodeInfo>>()
+    private val seasonDetailsCache = ConcurrentHashMap<String, TmdbProxyClient.SeasonDetailsBundle>()
 
     suspend fun resolveMetadata(
         normalizedTitle: String,
@@ -185,6 +189,7 @@ class MetadataRepository @Inject constructor(
                         imdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts } ?: base.seasonEpisodeCounts
                     } ?: imdb?.seasonEpisodeCounts?.ifEmpty { base.seasonEpisodeCounts }
                         ?: base.seasonEpisodeCounts,
+                    seasons = tmdb?.seasons?.ifEmpty { base.seasons } ?: base.seasons,
                     attribution = listOfNotNull(
                         imdb?.attribution?.takeIf { it.isNotBlank() },
                         tmdb?.attribution?.takeIf { it.isNotBlank() },
@@ -215,24 +220,30 @@ class MetadataRepository @Inject constructor(
         return imdbCinemetaClient.findFranchiseRelated(title, currentImdbId, contentType, category)
     }
 
-    suspend fun fetchSeasonEpisodes(
+    suspend fun fetchSeasonDetails(
         tmdbId: String,
         season: Int,
         language: String = "en-US",
-    ): List<SeasonEpisodeInfo> {
+    ): TmdbProxyClient.SeasonDetailsBundle {
         val cleanId = tmdbId.removePrefix("tmdb_tv_").removePrefix("tmdb_movie_").trim()
-        if (cleanId.isEmpty() || season < 1) return emptyList()
+        if (cleanId.isEmpty() || season < 1) return TmdbProxyClient.SeasonDetailsBundle(null, emptyList())
         val key = "$cleanId|$season|$language"
-        seasonEpisodesCache[key]?.let { if (it.isNotEmpty()) return it }
-        val fetched = tmdbProxyClient.fetchSeasonEpisodes(cleanId, season, language)
-        if (fetched.isNotEmpty()) {
-            seasonEpisodesCache[key] = fetched
+        seasonDetailsCache[key]?.let { if (it.episodes.isNotEmpty() || it.seasonInfo != null) return it }
+        val fetched = tmdbProxyClient.fetchSeasonDetails(cleanId, season, language)
+        if (fetched.episodes.isNotEmpty() || fetched.seasonInfo != null) {
+            seasonDetailsCache[key] = fetched
         }
         return fetched
     }
 
+    suspend fun fetchSeasonEpisodes(
+        tmdbId: String,
+        season: Int,
+        language: String = "en-US",
+    ): List<SeasonEpisodeInfo> = fetchSeasonDetails(tmdbId, season, language).episodes
+
     suspend fun clearCache() {
-        seasonEpisodesCache.clear()
+        seasonDetailsCache.clear()
         cacheDao.clearAll()
     }
 
@@ -268,6 +279,7 @@ class MetadataRepository @Inject constructor(
             tmdbId = tmdbId,
             totalSeasons = totalSeasons,
             seasonEpisodeCounts = parseSeasonEpisodesCsv(seasonEpisodesCsv),
+            seasons = parseSeasonsJson(seasonsJson),
             attribution = attribution,
             fetchedAt = fetchedAt,
         )
@@ -296,6 +308,7 @@ class MetadataRepository @Inject constructor(
         tmdbId = tmdbId,
         totalSeasons = totalSeasons,
         seasonEpisodesCsv = encodeSeasonEpisodesCsv(seasonEpisodeCounts),
+        seasonsJson = encodeSeasonsJson(seasons),
         attribution = attribution,
         fetchedAt = fetchedAt,
     )
@@ -320,6 +333,16 @@ class MetadataRepository @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun encodeSeasonsJson(seasons: List<SeasonInfo>): String {
+        if (seasons.isEmpty()) return ""
+        return runCatching { json.encodeToString(seasons) }.getOrDefault("")
+    }
+
+    private fun parseSeasonsJson(raw: String): List<SeasonInfo> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<SeasonInfo>>(raw) }.getOrDefault(emptyList())
     }
 
     companion object {

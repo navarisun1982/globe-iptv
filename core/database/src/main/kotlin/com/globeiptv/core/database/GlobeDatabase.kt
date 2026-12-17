@@ -29,7 +29,7 @@ import javax.inject.Singleton
         ContinueWatchingEntity::class,
         ScraperProviderEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class GlobeDatabase : RoomDatabase() {
@@ -76,6 +76,12 @@ abstract class GlobeDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE metadata_cache ADD COLUMN seasons_json TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -151,7 +157,7 @@ object DatabaseModule {
         )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
-            .addMigrations(GlobeDatabase.MIGRATION_3_4, GlobeDatabase.MIGRATION_4_5)
+            .addMigrations(GlobeDatabase.MIGRATION_3_4, GlobeDatabase.MIGRATION_4_5, GlobeDatabase.MIGRATION_5_6)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .addCallback(GlobeDatabase.FTS5_CALLBACK)
             .build()

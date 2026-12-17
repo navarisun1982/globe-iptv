@@ -31,6 +31,7 @@ import com.globeiptv.core.model.DiscoveryItem
 import com.globeiptv.core.model.MetadataRecord
 import com.globeiptv.core.model.ProviderResult
 import com.globeiptv.core.model.SeasonEpisodeInfo
+import com.globeiptv.core.model.SeasonInfo
 import com.globeiptv.core.model.StreamCandidate
 import com.globeiptv.core.model.StreamingService
 import com.globeiptv.core.parser.TitleNormalizer
@@ -856,6 +857,7 @@ data class DetailUiState(
     val discoveryItem: DiscoveryItem? = null,
     val episodes: List<MediaEntryEntity> = emptyList(),
     val seasonEpisodes: List<SeasonEpisodeInfo> = emptyList(),
+    val selectedSeasonInfo: SeasonInfo? = null,
     val isLoadingSeasonEpisodes: Boolean = false,
     val watchedEpisodeKeys: Set<String> = emptySet(),
     val metadata: MetadataRecord? = null,
@@ -1129,6 +1131,7 @@ class DetailViewModel @Inject constructor(
                     tmdbId = enriched.tmdbId ?: initialMeta.tmdbId,
                     totalSeasons = enriched.totalSeasons ?: initialMeta.totalSeasons,
                     seasonEpisodeCounts = enriched.seasonEpisodeCounts.ifEmpty { initialMeta.seasonEpisodeCounts },
+                    seasons = enriched.seasons.ifEmpty { initialMeta.seasons },
                     attribution = enriched.attribution.ifBlank { initialMeta.attribution },
                 )
             } else {
@@ -1169,6 +1172,7 @@ class DetailViewModel @Inject constructor(
                 metadata = merged,
                 selectedSeason = clampedSeason,
                 selectedEpisode = clampedEp,
+                selectedSeasonInfo = merged.seasons.firstOrNull { it.seasonNumber == clampedSeason },
                 franchiseItems = franchise,
                 similarItems = similar,
                 isLoadingMetadata = false,
@@ -1282,8 +1286,12 @@ class DetailViewModel @Inject constructor(
             val imdbId = current.metadata?.imdbId ?: disc?.imdbId
             val isSeries = (entry?.contentType == ContentType.SERIES_EPISODE.name) ||
                 (disc?.contentType == ContentType.SERIES_EPISODE)
+            val userName = settingsRepository.settings.value.signedInUserName
             if (current.isWatched) {
                 watchedDao.unmarkWatched(itemKey)
+                if (isSeries) {
+                    watchedDao.unmarkByPrefix("${itemKey}_S%")
+                }
                 if (!imdbId.isNullOrBlank()) {
                     watchedDao.unmarkByImdbId(imdbId)
                 }
@@ -1291,23 +1299,58 @@ class DetailViewModel @Inject constructor(
                 traktSyncManager.removeWatchedAsync(imdbId = imdbId, isSeries = isSeries)
             } else {
                 val title = current.metadata?.displayTitle ?: entry?.title ?: disc?.title.orEmpty()
-                watchedDao.markWatched(
-                    WatchedItemEntity(
-                        itemKey = itemKey,
-                        title = title,
-                        imdbId = imdbId,
-                        userName = settingsRepository.settings.value.signedInUserName,
-                    ),
-                )
-                if (!isSeries) {
-                    continueWatchingDao.deleteByKey(itemKey)
-                    if (!imdbId.isNullOrBlank()) continueWatchingDao.deleteByImdbId(imdbId)
+                val now = System.currentTimeMillis()
+                val toInsert = buildList {
+                    add(
+                        WatchedItemEntity(
+                            itemKey = itemKey,
+                            title = title,
+                            imdbId = imdbId,
+                            userName = userName,
+                            watchedAt = now,
+                        ),
+                    )
+                    if (isSeries) {
+                        val seasonCounts = buildSeasonEpisodeCountMap(current)
+                        seasonCounts.forEach { (sNum, epCount) ->
+                            for (ep in 1..epCount) {
+                                add(
+                                    WatchedItemEntity(
+                                        itemKey = "${itemKey}_S${sNum}E${ep}",
+                                        title = "$title S${sNum.toString().padStart(2, '0')}E${ep.toString().padStart(2, '0')}",
+                                        imdbId = imdbId,
+                                        userName = userName,
+                                        watchedAt = now,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
+                watchedDao.markWatchedBatch(toInsert)
+                continueWatchingDao.deleteByKey(itemKey)
+                if (!imdbId.isNullOrBlank()) continueWatchingDao.deleteByImdbId(imdbId)
                 _uiState.value = _uiState.value.copy(isWatched = true)
                 traktSyncManager.pushWatchedAsync(imdbId = imdbId, isSeries = isSeries)
             }
             cloudSyncManager.schedulePushAsync()
         }
+    }
+
+    private fun buildSeasonEpisodeCountMap(state: DetailUiState): Map<Int, Int> {
+        val map = mutableMapOf<Int, Int>()
+        state.metadata?.seasons?.forEach { s ->
+            if (s.seasonNumber > 0 && s.episodeCount > 0) map[s.seasonNumber] = s.episodeCount
+        }
+        state.metadata?.seasonEpisodeCounts?.forEach { (sNum, count) ->
+            if (sNum > 0 && count > 0) map[sNum] = maxOf(map[sNum] ?: 0, count)
+        }
+        if (state.seasonEpisodes.isNotEmpty()) {
+            val sNum = state.selectedSeason
+            val maxEp = state.seasonEpisodes.maxOfOrNull { it.episodeNumber } ?: 0
+            if (sNum > 0 && maxEp > 0) map[sNum] = maxOf(map[sNum] ?: 0, maxEp)
+        }
+        return map
     }
 
     fun seriesWatchedBaseKey(): String? {
@@ -1323,6 +1366,129 @@ class DetailViewModel @Inject constructor(
 
     fun episodeWatchedKey(season: Int, episode: Int): String? =
         seriesWatchedBaseKey()?.let { "${it}_S${season}E${episode}" }
+
+    fun seasonWatchedFallbackKey(season: Int): String? =
+        seriesWatchedBaseKey()?.let { "${it}_S${season}" }
+
+    fun seasonWatchedStats(season: Int): Pair<Int, Int> {
+        val current = _uiState.value
+        val baseKey = seriesWatchedBaseKey() ?: return 0 to 0
+        val epCount = if (season == current.selectedSeason && current.seasonEpisodes.isNotEmpty()) {
+            current.seasonEpisodes.size
+        } else {
+            current.metadata?.seasonEpisodeCounts?.get(season)
+                ?: current.metadata?.seasons?.firstOrNull { it.seasonNumber == season }?.episodeCount
+                ?: 0
+        }
+        if (epCount <= 0) {
+            val fallbackWatched = "${baseKey}_S${season}" in current.watchedEpisodeKeys || current.isWatched
+            return (if (fallbackWatched) 1 else 0) to 0
+        }
+        if (current.isWatched) return epCount to epCount
+        val watchedCount = (1..epCount).count { ep -> "${baseKey}_S${season}E${ep}" in current.watchedEpisodeKeys }
+        return watchedCount to epCount
+    }
+
+    fun isSeasonWatched(season: Int): Boolean {
+        val current = _uiState.value
+        if (current.isWatched) return true
+        val baseKey = seriesWatchedBaseKey() ?: return false
+        val (watched, total) = seasonWatchedStats(season)
+        return if (total > 0) watched >= total else "${baseKey}_S${season}" in current.watchedEpisodeKeys
+    }
+
+    fun seriesWatchedStats(): Pair<Int, Int> {
+        val current = _uiState.value
+        val baseKey = seriesWatchedBaseKey() ?: return 0 to 0
+        val counts = buildSeasonEpisodeCountMap(current)
+        if (counts.isEmpty()) return 0 to 0
+        val total = counts.values.sum()
+        if (current.isWatched) return total to total
+        var watched = 0
+        counts.forEach { (sNum, epCount) ->
+            watched += (1..epCount).count { ep -> "${baseKey}_S${sNum}E${ep}" in current.watchedEpisodeKeys }
+        }
+        return watched to total
+    }
+
+    fun toggleSeasonWatched(season: Int) {
+        val current = _uiState.value
+        val baseKey = seriesWatchedBaseKey() ?: return
+        val imdbId = current.metadata?.imdbId ?: current.discoveryItem?.imdbId
+        val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
+        val userName = settingsRepository.settings.value.signedInUserName
+        val currentlyWatched = isSeasonWatched(season)
+        val epCount = if (season == current.selectedSeason && current.seasonEpisodes.isNotEmpty()) {
+            current.seasonEpisodes.maxOfOrNull { it.episodeNumber } ?: current.seasonEpisodes.size
+        } else {
+            current.metadata?.seasonEpisodeCounts?.get(season)
+                ?: current.metadata?.seasons?.firstOrNull { it.seasonNumber == season }?.episodeCount
+                ?: 0
+        }
+
+        viewModelScope.launch {
+            if (currentlyWatched) {
+                watchedDao.unmarkByPrefix("${baseKey}_S${season}E%")
+                watchedDao.unmarkWatched("${baseKey}_S${season}")
+                if (current.isWatched) {
+                    watchedDao.unmarkWatched(baseKey)
+                    _uiState.value = _uiState.value.copy(isWatched = false)
+                }
+                traktSyncManager.removeWatchedAsync(imdbId = imdbId, isSeries = true, season = season)
+            } else {
+                val now = System.currentTimeMillis()
+                val items = if (epCount > 0) {
+                    (1..epCount).map { ep ->
+                        WatchedItemEntity(
+                            itemKey = "${baseKey}_S${season}E${ep}",
+                            title = "$title S${season.toString().padStart(2, '0')}E${ep.toString().padStart(2, '0')}",
+                            imdbId = imdbId,
+                            userName = userName,
+                            watchedAt = now,
+                        )
+                    }
+                } else {
+                    listOf(
+                        WatchedItemEntity(
+                            itemKey = "${baseKey}_S${season}",
+                            title = "$title Season $season",
+                            imdbId = imdbId,
+                            userName = userName,
+                            watchedAt = now,
+                        ),
+                    )
+                }
+                watchedDao.markWatchedBatch(items)
+                if (epCount > 0) {
+                    upsertLocalUpNext(season, epCount)
+                }
+                // Check if all known seasons of the series are now watched
+                val allSeasonCounts = buildSeasonEpisodeCountMap(current)
+                if (allSeasonCounts.isNotEmpty()) {
+                    val existingKeys = current.watchedEpisodeKeys + items.map { it.itemKey }
+                    val allSeriesWatched = allSeasonCounts.all { (sNum, count) ->
+                        (1..count).all { ep -> "${baseKey}_S${sNum}E${ep}" in existingKeys }
+                    }
+                    if (allSeriesWatched) {
+                        watchedDao.markWatched(
+                            WatchedItemEntity(
+                                itemKey = baseKey,
+                                title = title,
+                                imdbId = imdbId,
+                                userName = userName,
+                                watchedAt = now,
+                            ),
+                        )
+                        continueWatchingDao.deleteByKey(baseKey)
+                        if (!imdbId.isNullOrBlank()) continueWatchingDao.deleteByImdbId(imdbId)
+                        _uiState.value = _uiState.value.copy(isWatched = true)
+                    }
+                }
+                traktSyncManager.pushWatchedAsync(imdbId = imdbId, isSeries = true, season = season)
+            }
+            cloudSyncManager.schedulePushAsync()
+        }
+    }
 
     private suspend fun upsertLocalUpNext(completedSeason: Int, completedEpisode: Int) {
         val current = _uiState.value
@@ -1394,6 +1560,11 @@ class DetailViewModel @Inject constructor(
         viewModelScope.launch {
             if (currentlyWatched) {
                 watchedDao.unmarkWatched(key)
+                val baseKey = seriesWatchedBaseKey()
+                if (current.isWatched && baseKey != null) {
+                    watchedDao.unmarkWatched(baseKey)
+                    _uiState.value = _uiState.value.copy(isWatched = false)
+                }
                 traktSyncManager.removeWatchedAsync(imdbId = imdbId, isSeries = true, season = season, episode = episode)
             } else {
                 val title = current.metadata?.displayTitle ?: current.entry?.title ?: current.discoveryItem?.title.orEmpty()
@@ -1422,26 +1593,59 @@ class DetailViewModel @Inject constructor(
         seasonEpisodesJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingSeasonEpisodes = true)
             val primaryLang = if (preferArabic) "ar-SA" else "en-US"
-            var eps = metadataRepository.fetchSeasonEpisodes(cleanTmdb, season, primaryLang)
-            if (eps.isEmpty() && primaryLang != "en-US") {
-                eps = metadataRepository.fetchSeasonEpisodes(cleanTmdb, season, "en-US")
+            var bundle = metadataRepository.fetchSeasonDetails(cleanTmdb, season, primaryLang)
+            if (bundle.episodes.isEmpty() && primaryLang != "en-US") {
+                bundle = metadataRepository.fetchSeasonDetails(cleanTmdb, season, "en-US")
+            } else if (bundle.seasonInfo?.overview.isNullOrBlank() && primaryLang != "en-US") {
+                val enBundle = metadataRepository.fetchSeasonDetails(cleanTmdb, season, "en-US")
+                if (!enBundle.seasonInfo?.overview.isNullOrBlank()) {
+                    bundle = bundle.copy(
+                        seasonInfo = bundle.seasonInfo?.copy(
+                            overview = enBundle.seasonInfo?.overview,
+                            airDate = bundle.seasonInfo?.airDate ?: enBundle.seasonInfo?.airDate,
+                            posterUrl = bundle.seasonInfo?.posterUrl ?: enBundle.seasonInfo?.posterUrl,
+                            rating = bundle.seasonInfo?.rating ?: enBundle.seasonInfo?.rating,
+                        ) ?: enBundle.seasonInfo,
+                    )
+                }
             }
+            val eps = bundle.episodes
+            val fetchedSeasonInfo = bundle.seasonInfo
             val cur = _uiState.value
             val maxEpFromList = eps.maxOfOrNull { it.episodeNumber }?.takeIf { it > 0 }
             val updatedMeta = cur.metadata?.let { meta ->
-                if (maxEpFromList != null) {
-                    val updatedCounts = meta.seasonEpisodeCounts.toMutableMap().apply {
+                val updatedCounts = if (maxEpFromList != null) {
+                    meta.seasonEpisodeCounts.toMutableMap().apply {
                         if ((this[season] ?: 0) < maxEpFromList) put(season, maxEpFromList)
                     }
-                    val updatedTotal = maxOf(meta.totalSeasons ?: 0, season, updatedCounts.keys.maxOrNull() ?: 0)
-                        .takeIf { it > 0 }
-                    meta.copy(
-                        totalSeasons = updatedTotal,
-                        seasonEpisodeCounts = updatedCounts,
-                    )
                 } else {
-                    meta
+                    meta.seasonEpisodeCounts
                 }
+                val updatedTotal = maxOf(meta.totalSeasons ?: 0, season, updatedCounts.keys.maxOrNull() ?: 0)
+                    .takeIf { it > 0 }
+                val updatedSeasons = if (fetchedSeasonInfo != null) {
+                    val existing = meta.seasons.firstOrNull { it.seasonNumber == season }
+                    val mergedInfo = if (existing != null) {
+                        existing.copy(
+                            name = fetchedSeasonInfo.name.ifBlank { existing.name },
+                            overview = fetchedSeasonInfo.overview ?: existing.overview,
+                            airDate = fetchedSeasonInfo.airDate ?: existing.airDate,
+                            episodeCount = maxOf(existing.episodeCount, fetchedSeasonInfo.episodeCount, maxEpFromList ?: 0),
+                            posterUrl = fetchedSeasonInfo.posterUrl ?: existing.posterUrl,
+                            rating = fetchedSeasonInfo.rating ?: existing.rating,
+                        )
+                    } else {
+                        fetchedSeasonInfo
+                    }
+                    (meta.seasons.filterNot { it.seasonNumber == season } + mergedInfo).sortedBy { it.seasonNumber }
+                } else {
+                    meta.seasons
+                }
+                meta.copy(
+                    totalSeasons = updatedTotal,
+                    seasonEpisodeCounts = updatedCounts,
+                    seasons = updatedSeasons,
+                )
             }
             val effectiveMaxEp = updatedMeta?.seasonEpisodeCounts?.get(cur.selectedSeason)?.takeIf { it > 0 }
                 ?: maxEpFromList
@@ -1450,9 +1654,15 @@ class DetailViewModel @Inject constructor(
             } else {
                 cur.selectedEpisode
             }
+            val effectiveSeasonInfo = if (cur.selectedSeason == season) {
+                updatedMeta?.seasons?.firstOrNull { it.seasonNumber == season } ?: fetchedSeasonInfo
+            } else {
+                cur.selectedSeasonInfo
+            }
             _uiState.value = cur.copy(
                 metadata = updatedMeta ?: cur.metadata,
                 selectedEpisode = clampedEp,
+                selectedSeasonInfo = effectiveSeasonInfo,
                 seasonEpisodes = eps,
                 isLoadingSeasonEpisodes = false,
             )
@@ -1470,7 +1680,12 @@ class DetailViewModel @Inject constructor(
             current.selectedEpisode.coerceAtLeast(1)
         }
         val seasonChanged = clampedSeason != current.selectedSeason
-        _uiState.value = current.copy(selectedSeason = clampedSeason, selectedEpisode = clampedEp)
+        val seasonInfoFromMeta = current.metadata?.seasons?.firstOrNull { it.seasonNumber == clampedSeason }
+        _uiState.value = current.copy(
+            selectedSeason = clampedSeason,
+            selectedEpisode = clampedEp,
+            selectedSeasonInfo = seasonInfoFromMeta ?: if (seasonChanged) null else current.selectedSeasonInfo,
+        )
         if (seasonChanged) {
             val disc = current.discoveryItem
             val preferArabic = disc?.category == DiscoveryCategory.ARABIC ||

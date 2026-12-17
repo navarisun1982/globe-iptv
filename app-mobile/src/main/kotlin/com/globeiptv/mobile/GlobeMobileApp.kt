@@ -2978,19 +2978,168 @@ private fun MobileDetailScreen(
                     ) {
                         items(realSeasons, key = { "season_tab_$it" }) { seasonNum ->
                             val isSelected = seasonNum == state.selectedSeason
+                            val seasonWatched = viewModel.isSeasonWatched(seasonNum)
+                            val (sWatchedCount, sTotalCount) = viewModel.seasonWatchedStats(seasonNum)
+                            val tabLabel = when {
+                                seasonWatched -> "✓ Season $seasonNum"
+                                sWatchedCount > 0 && sTotalCount > 0 -> "Season $seasonNum ($sWatchedCount/$sTotalCount)"
+                                else -> "Season $seasonNum"
+                            }
                             Button(
                                 onClick = { viewModel.selectSeason(seasonNum) },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isSelected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
-                                    contentColor = if (isSelected) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                    containerColor = when {
+                                        isSelected -> GlobeColors.ElectricCyan
+                                        seasonWatched -> Color(0xFF1B4332)
+                                        else -> GlobeColors.SurfaceContainerHigh
+                                    },
+                                    contentColor = when {
+                                        isSelected -> GlobeColors.OnPrimary
+                                        seasonWatched -> Color(0xFF81C784)
+                                        else -> GlobeColors.OnSurface
+                                    },
                                 ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             ) {
                                 Text(
-                                    text = "Season $seasonNum",
-                                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                                    text = tabLabel,
+                                    fontWeight = if (isSelected || seasonWatched) FontWeight.Black else FontWeight.SemiBold,
                                     fontSize = 13.sp,
                                 )
+                            }
+                        }
+                    }
+                }
+                item {
+                    val sInfo = state.selectedSeasonInfo
+                        ?: state.metadata?.seasons?.firstOrNull { it.seasonNumber == state.selectedSeason }
+                    val isSelectedSeasonWatched = viewModel.isSeasonWatched(state.selectedSeason)
+                    val (sWatched, sTotal) = viewModel.seasonWatchedStats(state.selectedSeason)
+                    val epTotal = maxOf(sTotal, sInfo?.episodeCount ?: 0, state.seasonEpisodes.size)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelectedSeasonWatched) Color(0xFF4CAF50) else GlobeColors.OutlineVariant,
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                sInfo?.posterUrl?.let { sPoster ->
+                                    AsyncImage(
+                                        model = sPoster,
+                                        contentDescription = sInfo.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(84.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(GlobeColors.SurfaceContainerHigh),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = sInfo?.name?.takeIf { it.isNotBlank() } ?: "Season ${state.selectedSeason}",
+                                        color = GlobeColors.OnSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        sInfo?.airDate?.takeIf { it.isNotBlank() }?.let { airDate ->
+                                            Text(
+                                                text = "📅 $airDate",
+                                                color = GlobeColors.OnSurfaceVariant,
+                                                fontSize = 11.sp,
+                                            )
+                                        }
+                                        if (epTotal > 0) {
+                                            Text(
+                                                text = "$epTotal Episodes",
+                                                color = GlobeColors.OnSurfaceVariant,
+                                                fontSize = 11.sp,
+                                            )
+                                        }
+                                        sInfo?.rating?.let { r ->
+                                            Text(
+                                                text = "★ $r",
+                                                color = Color(0xFFF5C518),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    if (epTotal > 0) {
+                                        Text(
+                                            text = if (isSelectedSeasonWatched) {
+                                                "✓ Season ${state.selectedSeason} Completed ($epTotal/$epTotal)"
+                                            } else {
+                                                "Watched: $sWatched / $epTotal episodes"
+                                            },
+                                            color = if (isSelectedSeasonWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    sInfo?.overview?.takeIf { it.isNotBlank() }?.let { ov ->
+                                        Text(
+                                            text = ov,
+                                            color = GlobeColors.OnSurfaceVariant,
+                                            fontSize = 12.sp,
+                                            maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isSelectedSeasonWatched) Color(0x334CAF50) else GlobeColors.SurfaceContainerHigh,
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelectedSeasonWatched) Color(0xFF4CAF50) else GlobeColors.ElectricCyan,
+                                            shape = RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable { viewModel.toggleSeasonWatched(state.selectedSeason) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = if (isSelectedSeasonWatched) {
+                                            "✓ Season ${state.selectedSeason} Watched"
+                                        } else {
+                                            "Mark Season ${state.selectedSeason} Watched"
+                                        },
+                                        color = if (isSelectedSeasonWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3264,10 +3413,20 @@ private fun MobileDetailScreen(
                     }
                 }
                 item {
+                    val (seriesWatchedCount, seriesTotalCount) = if (isSeries) viewModel.seriesWatchedStats() else (0 to 0)
+                    val watchedLabel = if (isSeries) {
+                        when {
+                            state.isWatched -> "✓ Series Watched"
+                            seriesWatchedCount > 0 && seriesTotalCount > 0 -> "Mark Series Watched ($seriesWatchedCount/$seriesTotalCount)"
+                            else -> "Mark Series Watched"
+                        }
+                    } else {
+                        if (state.isWatched) "✓ Watched" else "Mark Watched"
+                    }
                     OutlinedButton(onClick = viewModel::toggleWatched) {
                         Text(
-                            text = if (state.isWatched) "✓ Watched" else "Mark Watched",
-                            color = if (state.isWatched) GlobeColors.ElectricCyan else GlobeColors.OnSurface,
+                            text = watchedLabel,
+                            color = if (state.isWatched) Color(0xFF66BB6A) else GlobeColors.OnSurface,
                             fontWeight = if (state.isWatched) FontWeight.Bold else FontWeight.Normal,
                         )
                     }

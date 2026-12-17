@@ -2535,18 +2535,33 @@ private fun TvDetailScreen(
                             ) {
                                 items(realSeasons, key = { "tv_season_tab_$it" }) { seasonNum ->
                                     val isSelected = seasonNum == state.selectedSeason
+                                    val seasonWatched = viewModel.isSeasonWatched(seasonNum)
+                                    val (sWatchedCount, sTotalCount) = viewModel.seasonWatchedStats(seasonNum)
+                                    val tabLabel = when {
+                                        seasonWatched -> "✓ Season $seasonNum"
+                                        sWatchedCount > 0 && sTotalCount > 0 -> "Season $seasonNum ($sWatchedCount/$sTotalCount)"
+                                        else -> "Season $seasonNum"
+                                    }
                                     Button(
                                         onClick = { viewModel.selectSeason(seasonNum) },
                                         colors = ButtonDefaults.colors(
-                                            containerColor = if (isSelected) GlobeColors.ElectricCyan else GlobeColors.SurfaceContainerHigh,
-                                            contentColor = if (isSelected) GlobeColors.OnPrimary else GlobeColors.OnSurface,
+                                            containerColor = when {
+                                                isSelected -> GlobeColors.ElectricCyan
+                                                seasonWatched -> Color(0xFF1B4332)
+                                                else -> GlobeColors.SurfaceContainerHigh
+                                            },
+                                            contentColor = when {
+                                                isSelected -> GlobeColors.OnPrimary
+                                                seasonWatched -> Color(0xFF81C784)
+                                                else -> GlobeColors.OnSurface
+                                            },
                                             focusedContainerColor = GlobeColors.ElectricCyan,
                                             focusedContentColor = GlobeColors.OnPrimary,
                                         ),
                                     ) {
                                         Text(
-                                            text = "Season $seasonNum",
-                                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                                            text = tabLabel,
+                                            fontWeight = if (isSelected || seasonWatched) FontWeight.Black else FontWeight.SemiBold,
                                         )
                                     }
                                 }
@@ -2605,16 +2620,26 @@ private fun TvDetailScreen(
                             }
                         }
                         item {
+                            val (seriesWatchedCount, seriesTotalCount) = if (isSeries) viewModel.seriesWatchedStats() else (0 to 0)
+                            val watchedLabel = if (isSeries) {
+                                when {
+                                    state.isWatched -> "✓ Series Watched"
+                                    seriesWatchedCount > 0 && seriesTotalCount > 0 -> "Mark Series Watched ($seriesWatchedCount/$seriesTotalCount)"
+                                    else -> "Mark Series Watched"
+                                }
+                            } else {
+                                if (state.isWatched) "✓ Watched" else "Mark Watched"
+                            }
                             Button(
                                 onClick = viewModel::toggleWatched,
                                 colors = ButtonDefaults.colors(
-                                    containerColor = if (state.isWatched) GlobeColors.PrimaryContainer else GlobeColors.SurfaceContainerHigh,
-                                    contentColor = GlobeColors.OnSurface,
+                                    containerColor = if (state.isWatched) Color(0xFF1B4332) else GlobeColors.SurfaceContainerHigh,
+                                    contentColor = if (state.isWatched) Color(0xFF81C784) else GlobeColors.OnSurface,
                                     focusedContainerColor = GlobeColors.ElectricCyan,
                                     focusedContentColor = GlobeColors.OnPrimary,
                                 ),
                             ) {
-                                Text(if (state.isWatched) "✓ Watched" else "Mark Watched")
+                                Text(watchedLabel)
                             }
                         }
                         if (state.isTraktConnected) {
@@ -2704,7 +2729,99 @@ private fun TvDetailScreen(
             ?: state.seasonEpisodes.maxOfOrNull { it.episodeNumber }
         if (isSeriesDetail && (state.isLoadingSeasonEpisodes || state.seasonEpisodes.isNotEmpty() || (tvMaxEp != null && tvMaxEp > 0))) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val sInfo = state.selectedSeasonInfo
+                    ?: state.metadata?.seasons?.firstOrNull { it.seasonNumber == state.selectedSeason }
+                val isSelectedSeasonWatched = viewModel.isSeasonWatched(state.selectedSeason)
+                val (sWatched, sTotal) = viewModel.seasonWatchedStats(state.selectedSeason)
+                val epTotal = maxOf(sTotal, sInfo?.episodeCount ?: 0, state.seasonEpisodes.size, tvMaxEp ?: 0)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlobeColors.SurfaceContainer)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelectedSeasonWatched) Color(0xFF4CAF50) else GlobeColors.OutlineVariant,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        sInfo?.posterUrl?.let { sPoster ->
+                            AsyncImage(
+                                model = sPoster,
+                                contentDescription = sInfo.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(96.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(GlobeColors.SurfaceContainerHigh),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = sInfo?.name?.takeIf { it.isNotBlank() } ?: "Season ${state.selectedSeason}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlobeColors.OnSurface,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                sInfo?.airDate?.takeIf { it.isNotBlank() }?.let { airDate ->
+                                    Text("📅 $airDate", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                                }
+                                if (epTotal > 0) {
+                                    Text("$epTotal Episodes", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                                }
+                                sInfo?.rating?.let { r ->
+                                    Text("★ $r", color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (epTotal > 0) {
+                                    Text(
+                                        text = if (isSelectedSeasonWatched) "✓ Completed ($epTotal/$epTotal)" else "$sWatched/$epTotal Watched",
+                                        color = if (isSelectedSeasonWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            sInfo?.overview?.takeIf { it.isNotBlank() }?.let { ov ->
+                                Text(
+                                    text = ov,
+                                    color = GlobeColors.OnSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { viewModel.toggleSeasonWatched(state.selectedSeason) },
+                            colors = ButtonDefaults.colors(
+                                containerColor = if (isSelectedSeasonWatched) Color(0xFF1B4332) else GlobeColors.SurfaceContainerHigh,
+                                contentColor = if (isSelectedSeasonWatched) Color(0xFF81C784) else GlobeColors.ElectricCyan,
+                                focusedContainerColor = GlobeColors.ElectricCyan,
+                                focusedContentColor = GlobeColors.OnPrimary,
+                            ),
+                        ) {
+                            Text(
+                                text = if (isSelectedSeasonWatched) {
+                                    "✓ Season ${state.selectedSeason} Watched"
+                                } else {
+                                    "Mark Season ${state.selectedSeason} Watched"
+                                },
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                     Text(
                         text = if (state.isLoadingSeasonEpisodes) {
                             "Loading Season ${state.selectedSeason} Episodes..."

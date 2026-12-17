@@ -309,8 +309,14 @@ interface WatchedDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun markWatched(item: WatchedItemEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun markWatchedBatch(items: List<WatchedItemEntity>)
+
     @Query("DELETE FROM watched_items WHERE item_key = :itemKey")
     suspend fun unmarkWatched(itemKey: String)
+
+    @Query("DELETE FROM watched_items WHERE item_key LIKE :prefix")
+    suspend fun unmarkByPrefix(prefix: String)
 
     @Query("DELETE FROM watched_items WHERE LOWER(imdb_id) = LOWER(:imdbId)")
     suspend fun unmarkByImdbId(imdbId: String)

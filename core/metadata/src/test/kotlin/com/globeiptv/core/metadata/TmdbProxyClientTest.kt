@@ -254,4 +254,86 @@ class TmdbProxyClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun parsesPerSeasonInfoFromTvDetailAndSeasonBundle() {
+        val client = TmdbProxyClient(OkHttpClient())
+        val detailJson = """
+            {
+              "id": 1396,
+              "name": "Breaking Bad",
+              "first_air_date": "2008-01-20",
+              "number_of_seasons": 2,
+              "seasons": [
+                {
+                  "season_number": 0,
+                  "name": "Specials",
+                  "episode_count": 3
+                },
+                {
+                  "season_number": 1,
+                  "name": "Season 1",
+                  "overview": "Walter White begins his transformation.",
+                  "air_date": "2008-01-20",
+                  "episode_count": 7,
+                  "poster_path": "/s1.jpg",
+                  "vote_average": 8.34
+                },
+                {
+                  "season_number": 2,
+                  "name": "Season 2",
+                  "overview": "Walt and Jesse face bigger dangers.",
+                  "air_date": "2009-03-08",
+                  "episode_count": 13,
+                  "poster_path": "/s2.jpg",
+                  "vote_average": 8.66
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val meta = client.parseDetailMetadata(
+            rawJson = detailJson,
+            cacheKey = "breaking bad|2008|SERIES_EPISODE",
+            normalizedTitle = "breaking bad",
+            contentType = ContentType.SERIES_EPISODE,
+            fallbackTitle = "Breaking Bad",
+            fallbackYear = 2008,
+            isArabicLanguage = false,
+        )
+
+        assertNotNull(meta)
+        assertEquals(2, meta!!.seasons.size)
+        assertEquals(1, meta.seasons[0].seasonNumber)
+        assertEquals("Season 1", meta.seasons[0].name)
+        assertEquals("Walter White begins his transformation.", meta.seasons[0].overview)
+        assertEquals("2008-01-20", meta.seasons[0].airDate)
+        assertEquals(7, meta.seasons[0].episodeCount)
+        assertEquals("https://image.tmdb.org/t/p/w500/s1.jpg", meta.seasons[0].posterUrl)
+        assertEquals(8.3, meta.seasons[0].rating!!, 0.01)
+
+        val seasonBundle = client.parseSeasonDetails(
+            rawJson = """
+                {
+                  "season_number": 2,
+                  "name": "Season 2: Escalation",
+                  "overview": "Detailed season 2 synopsis.",
+                  "air_date": "2009-03-08",
+                  "poster_path": "/s2_full.jpg",
+                  "vote_average": 8.74,
+                  "episodes": [
+                    { "season_number": 2, "episode_number": 1, "name": "Seven Thirty-Seven", "air_date": "2009-03-08" }
+                  ]
+                }
+            """.trimIndent(),
+            fallbackSeason = 2,
+        )
+        assertNotNull(seasonBundle.seasonInfo)
+        assertEquals("Season 2: Escalation", seasonBundle.seasonInfo!!.name)
+        assertEquals("Detailed season 2 synopsis.", seasonBundle.seasonInfo!!.overview)
+        assertEquals("2009-03-08", seasonBundle.seasonInfo!!.airDate)
+        assertEquals("https://image.tmdb.org/t/p/w500/s2_full.jpg", seasonBundle.seasonInfo!!.posterUrl)
+        assertEquals(8.7, seasonBundle.seasonInfo!!.rating!!, 0.01)
+        assertEquals(1, seasonBundle.episodes.size)
+    }
 }

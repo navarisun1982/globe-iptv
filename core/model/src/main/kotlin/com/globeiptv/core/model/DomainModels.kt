@@ -139,8 +139,20 @@ data class MetadataRecord(
     val tmdbId: String? = null,
     val totalSeasons: Int? = null,
     val seasonEpisodeCounts: Map<Int, Int> = emptyMap(),
+    val seasons: List<SeasonInfo> = emptyList(),
     val attribution: String = "",
     val fetchedAt: Long = 0L,
+)
+
+@Serializable
+data class SeasonInfo(
+    val seasonNumber: Int,
+    val name: String,
+    val overview: String? = null,
+    val airDate: String? = null,
+    val episodeCount: Int = 0,
+    val posterUrl: String? = null,
+    val rating: Double? = null,
 )
 
 @Serializable
