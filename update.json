@@ -1,11 +1,11 @@
 {
-  "versionCode": 47,
-  "versionName": "1.3.7.5",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.5/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.5/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.5: Major Chromecast streaming fix — adds Private Network Access (PNA) & full CORS headers to the local proxy, always proxies HLS & redirected streams with #EXTM3U content sniffing and disguised segment MIME normalization, fixes subtitle NetworkOnMainThreadException, suspends local playback before casting to avoid max_connections=1 drops, and adds detailed Cast error diagnostics.",
-  "changelogAr": "الإصدار 1.3.7.5: إصلاح جذري لمشكلة فصل البث على الكرومكاست بعد 10 ثوانٍ — إضافة ترويسات Private Network Access وCORS الكاملة للبروكسي المحلي، تمرير روابط HLS والروابط المُعاد توجيهها عبر البروكسي مع اكتشاف قوائم #EXTM3U والمقاطع المموّهة، إصلاح تحميل الترجمة في الخلفية، إيقاف اتصال الموبايل قبل البث لتفادي طرد السيرفر (max_connections=1)، ورسائل تشخيص أوضح للأخطاء.",
+  "versionCode": 48,
+  "versionName": "1.3.7.6",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.6/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.6/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.6: Complete instant Arabic localization & RTL layout across Mobile and Android TV — adds a shared GlobeLocaleProvider i18n engine so switching to Arabic immediately translates every screen, menu, filter, genre, player control, cast dialog, Trakt view, account panel, and settings screen with full RTL mirroring and zero restart.",
+  "changelogAr": "الإصدار 1.3.7.6: ترجمة عربية كاملة وفورية مع دعم اتجاه RTL على الموبايل وأندرويد TV — محرك ترجمة فوري يترجم جميع الشاشات والقوائم والفلاتر والتصنيفات والمشغل والبث للتلفزيون وحساب Trakt والإعدادات والتحديثات فوراً عند اختيار العربية بدون إعادة تشغيل التطبيق.",
   "forceUpdate": false,
-  "sha256Mobile": "881c2aec3da573751627d38c85edd83eca988c3eb9fd043909267605ecbf44be",
-  "sha256Tv": "d3785b10598bfd9bc3af0ec4a6011d46fe891429653c8d8197fba40dc20b1a53"
+  "sha256Mobile": "d2ce70aeb521a97cff95c91c25cf6bf37dbe8b27ddde02895cf6ff736c94f0e3",
+  "sha256Tv": "fa99dbddcfc3bfae4cb1ceea2d13467836ae66c51832495698b28bd585c10863"
 }

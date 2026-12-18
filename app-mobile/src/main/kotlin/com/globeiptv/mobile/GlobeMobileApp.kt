@@ -206,7 +206,16 @@ import com.globeiptv.core.database.FavoriteItemEntity
 import com.globeiptv.core.database.MediaEntryEntity
 import com.globeiptv.core.designsystem.GlobeColors
 import com.globeiptv.core.designsystem.GlobeMetrics
+import com.globeiptv.core.designsystem.GlobeLocaleProvider
+import com.globeiptv.core.designsystem.LocalIsArabic
 import com.globeiptv.core.designsystem.LtrTemporalBox
+import com.globeiptv.core.designsystem.localizedLabel
+import com.globeiptv.core.designsystem.tr
+import com.globeiptv.core.designsystem.trLang
+import com.globeiptv.core.designsystem.translateAspectMode
+import com.globeiptv.core.designsystem.translateGenre
+import com.globeiptv.core.designsystem.translateSubtitleLanguage
+import com.globeiptv.core.designsystem.translateUiStatus
 import com.globeiptv.core.designsystem.StreamingServiceLogo
 import com.globeiptv.core.model.AppLanguage
 import com.globeiptv.core.model.CastMember
@@ -315,6 +324,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var unifiedCastManager: com.globeiptv.core.pairing.UnifiedCastSessionManager
 
+    @Inject
+    lateinit var appSettingsRepository: com.globeiptv.feature.settings.AppSettingsRepository
+
     @Volatile
     private var isOnPlayerRoute: Boolean = false
 
@@ -339,16 +351,19 @@ class MainActivity : ComponentActivity() {
             openRemoteSeq.value += 1
         }
         setContent {
-            MaterialTheme(colorScheme = GlobeMobileColorScheme) {
-                var showSplash by rememberSaveable { mutableStateOf(true) }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    GlobeMobileRoot(
-                        unifiedCastManager = unifiedCastManager,
-                        openRemoteSeq = openRemoteSeq.value,
-                        onPlayerRouteChanged = { isOnPlayerRoute = it },
-                    )
-                    if (showSplash) {
-                        GlobeMobileSplashOverlay(onFinished = { showSplash = false })
+            val appSettings by appSettingsRepository.settings.collectAsStateWithLifecycle()
+            GlobeLocaleProvider(language = appSettings.language) {
+                MaterialTheme(colorScheme = GlobeMobileColorScheme) {
+                    var showSplash by rememberSaveable { mutableStateOf(true) }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        GlobeMobileRoot(
+                            unifiedCastManager = unifiedCastManager,
+                            openRemoteSeq = openRemoteSeq.value,
+                            onPlayerRouteChanged = { isOnPlayerRoute = it },
+                        )
+                        if (showSplash) {
+                            GlobeMobileSplashOverlay(onFinished = { showSplash = false })
+                        }
                     }
                 }
             }
@@ -550,7 +565,7 @@ private fun GlobeMobileSplashOverlay(onFinished: () -> Unit) {
                     letterSpacing = 4.sp,
                 )
                 Text(
-                    text = "LIVE TV  •  MOVIES  •  SERIES",
+                    text = tr("LIVE TV  •  MOVIES  •  SERIES", "بث مباشر  •  أفلام  •  مسلسلات"),
                     color = GlobeColors.ElectricCyan,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -659,7 +674,7 @@ private fun GlobeMobileRoot(
             containerColor = GlobeColors.SurfaceContainer,
             title = {
                 Text(
-                    "Sign In Required to Watch",
+                    tr("Sign In Required to Watch", "يجب تسجيل الدخول للمشاهدة"),
                     color = GlobeColors.ElectricCyan,
                     fontWeight = FontWeight.Black,
                 )
@@ -667,21 +682,21 @@ private fun GlobeMobileRoot(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Create a free account (2 providers) or sign in to watch movies, series & live TV. Guests can browse posters only.",
+                        tr("Create a free account (2 providers) or sign in to watch movies, series & live TV. Guests can browse posters only.", "أنشئ حساباً مجانياً (مزوّدان) أو سجّل الدخول لمشاهدة الأفلام والمسلسلات والبث المباشر. يمكن للزوار تصفح البوسترات فقط."),
                         color = GlobeColors.OnSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
                         value = gateUser,
                         onValueChange = { gateUser = it },
-                        label = { Text("Username") },
+                        label = { Text(tr("Username", "اسم المستخدم")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = gatePass,
                         onValueChange = { gatePass = it },
-                        label = { Text("Password") },
+                        label = { Text(tr("Password", "كلمة المرور")) },
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -699,14 +714,14 @@ private fun GlobeMobileRoot(
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(if (authUiState.isBusy) "..." else "Sign In", fontWeight = FontWeight.Black)
+                            Text(if (authUiState.isBusy) "..." else tr("Sign In", "تسجيل الدخول"), fontWeight = FontWeight.Black)
                         }
                         OutlinedButton(
                             onClick = { settingsViewModel.registerOnline(gateUser, gatePass) },
                             enabled = !authUiState.isBusy,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Register Free", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                            Text(tr("Register Free", "إنشاء حساب مجاني"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -719,7 +734,7 @@ private fun GlobeMobileRoot(
                         showAuthGateDialog = false
                     },
                 ) {
-                    Text("Browse Posters Only", color = GlobeColors.OnSurfaceVariant)
+                    Text(tr("Browse Posters Only", "تصفح البوسترات فقط"), color = GlobeColors.OnSurfaceVariant)
                 }
             },
         )
@@ -779,7 +794,7 @@ private fun GlobeMobileRoot(
                         color = GlobeColors.ElectricCyan,
                     )
                     Text(
-                        text = "Dark Cinema • v${updateViewModel.installedVersionName}",
+                        text = tr("Dark Cinema • v${updateViewModel.installedVersionName}", "سينما داكنة • v${updateViewModel.installedVersionName}"),
                         style = MaterialTheme.typography.bodySmall,
                         color = GlobeColors.OnSurfaceVariant,
                     )
@@ -795,17 +810,17 @@ private fun GlobeMobileRoot(
                     val badgeAccent: Color = GlobeColors.ElectricCyan,
                 )
                 val categoryItems = listOf(
-                    DrawerNavEntry(HomeTab.ALL, stringResource(R.string.nav_home), icon = Icons.Rounded.SpaceDashboard),
-                    DrawerNavEntry(HomeTab.MOVIES, stringResource(R.string.tab_movies), icon = Icons.Rounded.LocalMovies),
-                    DrawerNavEntry(HomeTab.TV_SERIES, stringResource(R.string.tab_series), icon = Icons.Rounded.VideoLibrary),
-                    DrawerNavEntry(HomeTab.ARABIC, stringResource(R.string.tab_arabic), badgeText = "ع", badgeAccent = Color(0xFF00E676)),
-                    DrawerNavEntry(HomeTab.TURKISH, stringResource(R.string.tab_turkish), badgeText = "☪", badgeAccent = Color(0xFFFF5252)),
-                    DrawerNavEntry(HomeTab.INDIAN, stringResource(R.string.tab_indian), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
-                    DrawerNavEntry(HomeTab.KOREAN_DRAMA, stringResource(R.string.tab_kdrama), badgeText = "☯", badgeAccent = Color(0xFF40C4FF)),
-                    DrawerNavEntry(HomeTab.KIDS_ANIMATION, stringResource(R.string.tab_kids), icon = Icons.Rounded.AutoAwesome),
-                    DrawerNavEntry(HomeTab.CALENDAR, "Calendar", badgeText = "📅", badgeAccent = GlobeColors.ElectricCyan),
-                    DrawerNavEntry(HomeTab.TRAKT_LISTS, "Trakt Lists", badgeText = "📋", badgeAccent = Color(0xFFED1C24)),
-                    DrawerNavEntry(HomeTab.LIVE_TV, stringResource(R.string.tab_live), icon = Icons.Rounded.Sensors),
+                    DrawerNavEntry(HomeTab.ALL, tr("Home", "الرئيسية"), icon = Icons.Rounded.SpaceDashboard),
+                    DrawerNavEntry(HomeTab.MOVIES, tr("Movies", "أفلام"), icon = Icons.Rounded.LocalMovies),
+                    DrawerNavEntry(HomeTab.TV_SERIES, tr("TV Series", "مسلسلات"), icon = Icons.Rounded.VideoLibrary),
+                    DrawerNavEntry(HomeTab.ARABIC, tr("Arabic", "محتوى عربي"), badgeText = "ع", badgeAccent = Color(0xFF00E676)),
+                    DrawerNavEntry(HomeTab.TURKISH, tr("Turkish", "تركي"), badgeText = "☪", badgeAccent = Color(0xFFFF5252)),
+                    DrawerNavEntry(HomeTab.INDIAN, tr("Indian", "هندي"), badgeText = "IN", badgeAccent = Color(0xFFFFAB40)),
+                    DrawerNavEntry(HomeTab.KOREAN_DRAMA, tr("K-Drama", "دراما كورية"), badgeText = "☯", badgeAccent = Color(0xFF40C4FF)),
+                    DrawerNavEntry(HomeTab.KIDS_ANIMATION, tr("Kids", "أطفال وأنيميشن"), icon = Icons.Rounded.AutoAwesome),
+                    DrawerNavEntry(HomeTab.CALENDAR, tr("Calendar", "جدول الحلقات"), badgeText = "📅", badgeAccent = GlobeColors.ElectricCyan),
+                    DrawerNavEntry(HomeTab.TRAKT_LISTS, tr("Trakt Lists", "قوائم Trakt"), badgeText = "📋", badgeAccent = Color(0xFFED1C24)),
+                    DrawerNavEntry(HomeTab.LIVE_TV, tr("Live TV", "بث مباشر"), icon = Icons.Rounded.Sensors),
                 )
                 categoryItems.forEach { entry ->
                     val selected = currentRoute == "home" && homeState.selectedTab == entry.tab
@@ -846,12 +861,12 @@ private fun GlobeMobileRoot(
                 Spacer(Modifier.height(8.dp))
 
                 val utilityItems = listOf(
-                    Triple("discover", "Discover", Icons.Rounded.TravelExplore),
-                    Triple("favorites", stringResource(R.string.nav_favorites), Icons.Rounded.Bookmark),
-                    Triple("downloads", "Downloads", Icons.Rounded.CloudDownload),
-                    Triple("playlists", stringResource(R.string.nav_playlists), Icons.Rounded.Subscriptions),
-                    Triple("account", stringResource(R.string.nav_account), Icons.Rounded.PersonPin),
-                    Triple("settings", stringResource(R.string.nav_settings), Icons.Rounded.Tune),
+                    Triple("discover", tr("Discover", "استكشف"), Icons.Rounded.TravelExplore),
+                    Triple("favorites", tr("Favorites", "المفضلة"), Icons.Rounded.Bookmark),
+                    Triple("downloads", tr("Downloads", "التحميلات"), Icons.Rounded.CloudDownload),
+                    Triple("playlists", tr("Playlists", "الاشتراكات"), Icons.Rounded.Subscriptions),
+                    Triple("account", tr("Account", "الحساب"), Icons.Rounded.PersonPin),
+                    Triple("settings", tr("Settings", "الإعدادات"), Icons.Rounded.Tune),
                 )
                 utilityItems.forEach { (route, label, icon) ->
                     val selected = currentRoute == route
@@ -948,7 +963,7 @@ private fun GlobeMobileRoot(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = castState.title.ifBlank { "Casting to TV" },
+                                        text = castState.title.ifBlank { tr("Casting to TV", "البث إلى التلفزيون") },
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -966,7 +981,7 @@ private fun GlobeMobileRoot(
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Text(
-                                            text = "Playing on ${castState.deviceName}",
+                                            text = tr("Playing on ${castState.deviceName}", "قيد التشغيل على ${castState.deviceName}"),
                                             color = GlobeColors.ElectricCyan,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
@@ -984,7 +999,7 @@ private fun GlobeMobileRoot(
                                 ) {
                                     Icon(
                                         imageVector = if (castState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (castState.isPlaying) "Pause" else "Play",
+                                        contentDescription = if (castState.isPlaying) tr("Pause", "إيقاف مؤقت") else tr("Play", "تشغيل"),
                                         tint = GlobeColors.OnPrimary,
                                         modifier = Modifier.size(24.dp),
                                     )
@@ -1000,7 +1015,7 @@ private fun GlobeMobileRoot(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Stop,
-                                        contentDescription = "Stop Casting",
+                                        contentDescription = tr("Stop Casting", "إيقاف البث"),
                                         tint = GlobeColors.Error,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -1165,14 +1180,14 @@ private fun MobileHomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingRemoveCw by remember { mutableStateOf<com.globeiptv.core.database.ContinueWatchingEntity?>(null) }
     val tabs = listOf(
-        HomeTab.ALL to stringResource(R.string.tab_all),
-        HomeTab.MOVIES to stringResource(R.string.tab_movies),
-        HomeTab.TV_SERIES to stringResource(R.string.tab_series),
-        HomeTab.ARABIC to stringResource(R.string.tab_arabic),
-        HomeTab.KOREAN_DRAMA to stringResource(R.string.tab_kdrama),
-        HomeTab.INDIAN to stringResource(R.string.tab_indian),
-        HomeTab.TURKISH to stringResource(R.string.tab_turkish),
-        HomeTab.KIDS_ANIMATION to stringResource(R.string.tab_kids),
+        HomeTab.ALL to tr("All", "الكل"),
+        HomeTab.MOVIES to tr("Movies", "أفلام"),
+        HomeTab.TV_SERIES to tr("TV Series", "مسلسلات"),
+        HomeTab.ARABIC to tr("Arabic", "محتوى عربي"),
+        HomeTab.KOREAN_DRAMA to tr("K-Drama", "دراما كورية"),
+        HomeTab.INDIAN to tr("Indian", "هندي"),
+        HomeTab.TURKISH to tr("Turkish", "تركي"),
+        HomeTab.KIDS_ANIMATION to tr("Kids", "أطفال وأنيميشن"),
     )
 
     Box(
@@ -1200,9 +1215,9 @@ private fun MobileHomeScreen(
                     Text(
                         text = tabs.firstOrNull { it.first == state.selectedTab }?.second
                             ?: when (state.selectedTab) {
-                                HomeTab.LIVE_TV -> stringResource(R.string.tab_live)
-                                HomeTab.CALENDAR -> "Calendar (My Shows)"
-                                HomeTab.TRAKT_LISTS -> "Trakt Lists"
+                                HomeTab.LIVE_TV -> tr("Live TV", "بث مباشر")
+                                HomeTab.CALENDAR -> tr("Calendar (My Shows)", "جدول الحلقات (مسلسلاتي)")
+                                HomeTab.TRAKT_LISTS -> tr("Trakt Lists", "قوائم Trakt")
                                 else -> "GLOBE IPTV"
                             },
                         style = MaterialTheme.typography.headlineSmall,
@@ -1252,7 +1267,7 @@ private fun MobileHomeScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = GlobeColors.ElectricCyan)
                             Spacer(Modifier.height(12.dp))
-                            Text("Loading Movies, Series, K-Drama & Kids...", color = GlobeColors.OnSurfaceVariant)
+                            Text(tr("Loading Movies, Series, K-Drama & Kids...", "جارٍ تحميل الأفلام والمسلسلات والدراما الكورية والأطفال..."), color = GlobeColors.OnSurfaceVariant)
                         }
                     }
                 }
@@ -1278,13 +1293,13 @@ private fun MobileHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${state.selectedService!!.displayName} Catalog",
+                            text = tr("${state.selectedService!!.displayName} Catalog", "كتالوج ${state.selectedService!!.displayName}"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Black,
                             color = GlobeColors.ElectricCyan,
                         )
                         TextButton(onClick = { viewModel.selectService(null) }) {
-                            Text("Clear Filter", color = GlobeColors.OnSurfaceVariant)
+                            Text(tr("Clear Filter", "إزالة الفلتر"), color = GlobeColors.OnSurfaceVariant)
                         }
                     }
                 }
@@ -1297,7 +1312,7 @@ private fun MobileHomeScreen(
                 } else if (state.serviceItems.isEmpty()) {
                     item {
                         Text(
-                            text = "No titles found for ${state.selectedService!!.displayName} right now.",
+                            text = tr("No titles found for ${state.selectedService!!.displayName} right now.", "لم يتم العثور على أعمال لـ ${state.selectedService!!.displayName} حالياً."),
                             color = GlobeColors.OnSurfaceVariant,
                             modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
                         )
@@ -1348,7 +1363,7 @@ private fun MobileHomeScreen(
                         item(key = "trakt_recommended_row") {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = "Recommended For You",
+                                    title = tr("Recommended For You", "مقترح لك"),
                                     itemsList = state.recommendedForYou,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1370,7 +1385,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_movies),
+                                    title = tr("Movies", "أفلام"),
                                     itemsList = state.discovery.movies,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1381,7 +1396,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_series),
+                                    title = tr("TV Series", "مسلسلات"),
                                     itemsList = state.discovery.series,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1392,7 +1407,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_arabic),
+                                    title = tr("Arabic", "محتوى عربي"),
                                     itemsList = state.discovery.arabic,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1403,7 +1418,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_kdrama),
+                                    title = tr("K-Drama", "دراما كورية"),
                                     itemsList = state.discovery.koreanDrama,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1414,7 +1429,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_indian),
+                                    title = tr("Indian", "هندي"),
                                     itemsList = state.discovery.indian,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1425,7 +1440,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_turkish),
+                                    title = tr("Turkish", "تركي"),
                                     itemsList = state.discovery.turkish,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1436,7 +1451,7 @@ private fun MobileHomeScreen(
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
                                 DiscoverySectionRow(
-                                    title = stringResource(R.string.tab_kids),
+                                    title = tr("Kids", "أطفال وأنيميشن"),
                                     itemsList = state.discovery.kidsAnimation,
                                     onClick = { onOpenDiscoveryDetail(it.id) },
                                 )
@@ -1446,7 +1461,7 @@ private fun MobileHomeScreen(
                     if (state.moviesPreview.isNotEmpty()) {
                         item {
                             Box(Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding)) {
-                                SectionRow("My M3U Movies", state.moviesPreview, onClick = { onOpenDetail(it.id) })
+                                SectionRow(tr("My M3U Movies", "أفلام قوائم M3U"), state.moviesPreview, onClick = { onOpenDetail(it.id) })
                             }
                         }
                     }
@@ -1467,11 +1482,11 @@ private fun MobileHomeScreen(
                     ) {
                         item {
                             val subOptions = buildList {
-                                add(CategorySubFilter.ALL to stringResource(R.string.tab_all))
-                                add(CategorySubFilter.MOVIES to stringResource(R.string.tab_movies))
-                                add(CategorySubFilter.SERIES to stringResource(R.string.tab_series))
+                                add(CategorySubFilter.ALL to tr("All", "الكل"))
+                                add(CategorySubFilter.MOVIES to tr("Movies", "أفلام"))
+                                add(CategorySubFilter.SERIES to tr("TV Series", "مسلسلات"))
                                 if (state.selectedTab == HomeTab.ARABIC) {
-                                    add(CategorySubFilter.PROGRAMS to stringResource(R.string.tab_programs))
+                                    add(CategorySubFilter.PROGRAMS to tr("Programs", "برامج"))
                                 }
                             }
                             LazyRow(
@@ -1558,9 +1573,9 @@ private fun MobileHomeScreen(
                                     .padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Connect Trakt.tv", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(tr("Connect Trakt.tv", "ربط حساب Trakt.tv"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Text(
-                                    "Link your Trakt account in Settings to see new and upcoming episodes for your shows (past 7 days + next 7 days).",
+                                    tr("Link your Trakt account in Settings to see new and upcoming episodes for your shows (past 7 days + next 7 days).", "اربط حساب Trakt من الإعدادات لعرض الحلقات الجديدة والقادمة لمسلسلاتك (آخر 7 أيام والـ 7 أيام القادمة)."),
                                     color = GlobeColors.OnSurfaceVariant,
                                     fontSize = 13.sp,
                                 )
@@ -1575,7 +1590,7 @@ private fun MobileHomeScreen(
                     } else if (state.calendarEpisodes.isEmpty()) {
                         item {
                             Text(
-                                text = "No episodes airing in the past 7 days or next 7 days for your Trakt shows.",
+                                text = tr("No episodes airing in the past 7 days or next 7 days for your Trakt shows.", "لا توجد حلقات تُعرض خلال آخر 7 أيام أو الـ 7 أيام القادمة لمسلسلاتك على Trakt."),
                                 color = GlobeColors.OnSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
                             )
@@ -1606,9 +1621,9 @@ private fun MobileHomeScreen(
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(ep.showTitle, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("$code · ${ep.episodeTitle.ifBlank { "Episode ${ep.episode}" }}", color = GlobeColors.ElectricCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$code · ${ep.episodeTitle.ifBlank { tr("Episode ${ep.episode}", "الحلقة ${ep.episode}") }}", color = GlobeColors.ElectricCyan, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        text = "${ep.airDate} · ${if (ep.isUpcoming) "Upcoming" else "Aired"}",
+                                        text = "${ep.airDate} · ${if (ep.isUpcoming) tr("Upcoming", "قادمة") else tr("Aired", "عُرضت")}",
                                         color = if (ep.isUpcoming) Color(0xFFF5C518) else Color(0xFF66BB6A),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -1630,11 +1645,11 @@ private fun MobileHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TextButton(onClick = { viewModel.openTraktList(null) }) {
-                                    Text("← Back to Lists", color = GlobeColors.ElectricCyan)
+                                    Text(tr("← Back to Lists", "→ العودة إلى القوائم"), color = GlobeColors.ElectricCyan)
                                 }
                                 val isPinned = selList.listKey in state.pinnedTraktListKeys
                                 OutlinedButton(onClick = { viewModel.togglePinTraktList(selList) }) {
-                                    Text(if (isPinned) "✓ Pinned on Home" else "📌 Pin to Home (max 3)")
+                                    Text(if (isPinned) tr("✓ Pinned on Home", "✓ مثبّتة في الرئيسية") else tr("📌 Pin to Home (max 3)", "📌 تثبيت في الرئيسية (بحد أقصى 3)"))
                                 }
                             }
                         }
@@ -1677,9 +1692,9 @@ private fun MobileHomeScreen(
                                     .padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Trakt Lists", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(tr("Trakt Lists", "قوائم Trakt"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Text(
-                                    "Enter your Trakt Client ID (and optionally sign in) in Settings to browse your custom lists & popular global lists, and pin up to 3 on Home.",
+                                    tr("Enter your Trakt Client ID (and optionally sign in) in Settings to browse your custom lists & popular global lists, and pin up to 3 on Home.", "سجّل الدخول بحساب Trakt في الإعدادات لتصفح قوائمك المخصصة والقوائم العالمية الشائعة، وتثبيت حتى 3 قوائم في الرئيسية."),
                                     color = GlobeColors.OnSurfaceVariant,
                                     fontSize = 13.sp,
                                 )
@@ -1689,7 +1704,7 @@ private fun MobileHomeScreen(
                         if (state.myTraktLists.isNotEmpty()) {
                             item {
                                 Text(
-                                    "My Trakt Lists",
+                                    tr("My Trakt Lists", "قوائمي على Trakt"),
                                     color = GlobeColors.ElectricCyan,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 15.sp,
@@ -1711,10 +1726,10 @@ private fun MobileHomeScreen(
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(list.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        Text("${list.itemCount} items", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                                        Text(tr("${list.itemCount} items", "${list.itemCount} عنصر"), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                                     }
                                     OutlinedButton(onClick = { viewModel.togglePinTraktList(list) }) {
-                                        Text(if (isPinned) "✓ Pinned" else "📌 Pin", fontSize = 12.sp)
+                                        Text(if (isPinned) tr("✓ Pinned", "✓ مثبّتة") else tr("📌 Pin", "📌 تثبيت"), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -1722,7 +1737,7 @@ private fun MobileHomeScreen(
                         if (state.popularTraktLists.isNotEmpty()) {
                             item {
                                 Text(
-                                    "Popular Trakt Lists",
+                                    tr("Popular Trakt Lists", "قوائم Trakt الشائعة"),
                                     color = GlobeColors.ElectricCyan,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 15.sp,
@@ -1744,10 +1759,10 @@ private fun MobileHomeScreen(
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(list.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${list.itemCount} items · by ${list.ownerSlug}", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(tr("${list.itemCount} items · by ${list.ownerSlug}", "${list.itemCount} عنصر · بواسطة ${list.ownerSlug}"), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     OutlinedButton(onClick = { viewModel.togglePinTraktList(list) }) {
-                                        Text(if (isPinned) "✓ Pinned" else "📌 Pin", fontSize = 12.sp)
+                                        Text(if (isPinned) tr("✓ Pinned", "✓ مثبّتة") else tr("📌 Pin", "📌 تثبيت"), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -1763,10 +1778,10 @@ private fun MobileHomeScreen(
                                 modifier = Modifier.padding(horizontal = GlobeMetrics.MobilePagePadding),
                             ) {
                                 Column(Modifier.padding(20.dp)) {
-                                    Text("No M3U Live Channels yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                                    Text(tr("No M3U Live Channels yet", "لا توجد قنوات بث مباشر M3U بعد"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        "Add your M3U / M3U8 subscription in Playlists to watch Live TV channels.",
+                                        tr("Add your M3U / M3U8 subscription in Playlists to watch Live TV channels.", "أضف اشتراك M3U / M3U8 في قسم الاشتراكات لمشاهدة قنوات البث المباشر."),
                                         color = GlobeColors.OnSurfaceVariant,
                                     )
                                     Spacer(Modifier.height(12.dp))
@@ -1777,7 +1792,7 @@ private fun MobileHomeScreen(
                                             contentColor = GlobeColors.OnPrimary,
                                         ),
                                     ) {
-                                        Text("Open Playlists")
+                                        Text(tr("Open Playlists", "فتح الاشتراكات"))
                                     }
                                 }
                             }
@@ -1809,7 +1824,7 @@ private fun MobileHomeScreen(
                                         Text(channel.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(channel.groupName, color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                     }
-                                    Text("LIVE", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(tr("LIVE", "مباشر"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -1876,11 +1891,11 @@ private fun MobileHomeScreen(
         AlertDialog(
             onDismissRequest = { pendingRemoveCw = null },
             containerColor = GlobeColors.SurfaceContainerHigh,
-            title = { Text("Continue Watching", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Continue Watching", "متابعة المشاهدة"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Manage \"${cw.title}\" in Continue Watching:",
+                        tr("Manage \"${cw.title}\" in Continue Watching:", "إدارة \"${cw.title}\" في متابعة المشاهدة:"),
                         color = GlobeColors.OnSurface,
                     )
                     Button(
@@ -1894,7 +1909,7 @@ private fun MobileHomeScreen(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (isSeriesCw) "✓ Mark Series Watched" else "✓ Mark Watched", fontWeight = FontWeight.Bold)
+                        Text(if (isSeriesCw) tr("✓ Mark Series Watched", "✓ تحديد المسلسل كمشاهَد") else tr("✓ Mark Watched", "✓ تحديد كمشاهَد"), fontWeight = FontWeight.Bold)
                     }
                     if (state.isTraktConnected && isSeriesCw && !cw.imdbId.isNullOrBlank()) {
                         OutlinedButton(
@@ -1904,7 +1919,7 @@ private fun MobileHomeScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Remove & Drop on Trakt", color = Color(0xFFFF6B6B))
+                            Text(tr("Remove & Drop on Trakt", "إزالة وإسقاط من Trakt"), color = Color(0xFFFF6B6B))
                         }
                     }
                     Button(
@@ -1918,13 +1933,13 @@ private fun MobileHomeScreen(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Remove from Continue Watching")
+                        Text(tr("Remove from Continue Watching", "إزالة من متابعة المشاهدة"))
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { pendingRemoveCw = null }) {
-                    Text("Cancel", color = GlobeColors.OnSurfaceVariant)
+                    Text(tr("Cancel", "إلغاء"), color = GlobeColors.OnSurfaceVariant)
                 }
             },
         )
@@ -1945,13 +1960,13 @@ private fun MobileContinueWatchingRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Continue Watching",
+                text = tr("Continue Watching", "متابعة المشاهدة"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Black,
                 color = GlobeColors.ElectricCyan,
             )
             Text(
-                text = "Hold to remove",
+                text = tr("Hold to remove", "اضغط مطولاً للإزالة"),
                 style = MaterialTheme.typography.labelSmall,
                 color = GlobeColors.OnSurfaceVariant,
             )
@@ -1966,7 +1981,7 @@ private fun MobileContinueWatchingRow(
                 }
                 val epBadge = if (item.season != null && item.episode != null) {
                     val code = "S${item.season.toString().padStart(2, '0')}E${item.episode.toString().padStart(2, '0')}"
-                    if (isUpNext) "UP NEXT · $code" else code
+                    if (isUpNext) tr("UP NEXT · $code", "التالي · $code") else code
                 } else null
                 Box(
                     modifier = Modifier
@@ -2041,7 +2056,7 @@ private fun MobileContinueWatchingRow(
                         )
                         if (isUpNext) {
                             Text(
-                                text = "Next episode ready",
+                                text = tr("Next episode ready", "الحلقة التالية جاهزة"),
                                 color = Color(0xFFF5C518),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -2076,7 +2091,7 @@ private fun MobileWatchlistRow(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "My Watchlist",
+            text = tr("My Watchlist", "قائمتي للمشاهدة"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Black,
             color = GlobeColors.OnSurface,
@@ -2135,7 +2150,7 @@ private fun MobilePopularServicesRow(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Popular Services",
+            text = tr("Popular Services", "المنصات الشهيرة"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = GlobeColors.OnSurface,
@@ -2235,7 +2250,7 @@ private fun MobileFullBleedHero(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Watch", fontWeight = FontWeight.Black)
+                Text(tr("Watch", "مشاهدة"), fontWeight = FontWeight.Black)
             }
         }
     }
@@ -2276,7 +2291,7 @@ private fun MobileFeaturedHeroCard(
                 .padding(16.dp),
         ) {
             Text(
-                text = "FEATURED",
+                text = tr("FEATURED", "مميز"),
                 color = GlobeColors.ElectricCyan,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
@@ -2463,7 +2478,7 @@ private fun MobileSearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = viewModel::onQueryChanged,
-            label = { Text("Search movies, series, K-Drama, or M3U...") },
+            label = { Text(tr("Search movies, series, K-Drama, or M3U...", "ابحث عن أفلام، مسلسلات، دراما كورية، أو قنوات M3U...")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -2477,7 +2492,7 @@ private fun MobileSearchScreen(
             if (onlineResults.isNotEmpty()) {
                 item {
                     Text(
-                        "Movies & TV Series (${onlineResults.size})",
+                        tr("Movies & TV Series (${onlineResults.size})", "الأفلام والمسلسلات (${onlineResults.size})"),
                         color = GlobeColors.ElectricCyan,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall,
@@ -2491,7 +2506,7 @@ private fun MobileSearchScreen(
                 item {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "My M3U Subscriptions",
+                        tr("My M3U Subscriptions", "اشتراكاتي M3U"),
                         color = GlobeColors.ElectricCyan,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall,
@@ -2514,7 +2529,7 @@ private fun MobileSearchScreen(
             }
             if (!isSearchingOnline && query.trim().length >= 2 && onlineResults.isEmpty() && results.itemCount == 0) {
                 item {
-                    Text("No results found for \"$query\".", color = GlobeColors.OnSurfaceVariant)
+                    Text(tr("No results found for \"$query\".", "لم يتم العثور على نتائج لـ \"$query\"."), color = GlobeColors.OnSurfaceVariant)
                 }
             }
         }
@@ -2551,12 +2566,12 @@ private fun MobileDiscoverScreen(
                     Icon(Icons.Default.Menu, contentDescription = "Menu", tint = GlobeColors.OnSurface)
                 }
                 Column {
-                    Text("Discover", style = MaterialTheme.typography.titleLarge, color = GlobeColors.OnSurface, fontWeight = FontWeight.Black)
-                    Text("${state.items.size} titles loaded • Scroll for more", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                    Text(tr("Discover", "استكشف"), style = MaterialTheme.typography.titleLarge, color = GlobeColors.OnSurface, fontWeight = FontWeight.Black)
+                    Text(tr("${state.items.size} titles loaded • Scroll for more", "تم تحميل ${state.items.size} عمل • مرّر للمزيد"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                 }
             }
             TextButton(onClick = viewModel::resetFilters) {
-                Text("Reset", color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Reset", "إعادة ضبط"), color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -2566,7 +2581,7 @@ private fun MobileDiscoverScreen(
                 FilterChip(
                     selected = state.filter.type == t,
                     onClick = { viewModel.updateFilter { it.copy(type = t) } },
-                    label = { Text(t.label, fontSize = 11.sp) },
+                    label = { Text(t.localizedLabel(LocalIsArabic.current), fontSize = 11.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = GlobeColors.ElectricCyan,
                         selectedLabelColor = GlobeColors.OnPrimary,
@@ -2577,7 +2592,7 @@ private fun MobileDiscoverScreen(
                 FilterChip(
                     selected = state.filter.sort == s,
                     onClick = { viewModel.updateFilter { it.copy(sort = s) } },
-                    label = { Text("⇅ ${s.label}", fontSize = 11.sp) },
+                    label = { Text("⇅ ${s.localizedLabel(LocalIsArabic.current)}", fontSize = 11.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = GlobeColors.PrimaryContainer,
                         selectedLabelColor = GlobeColors.ElectricCyan,
@@ -2592,14 +2607,14 @@ private fun MobileDiscoverScreen(
                 FilterChip(
                     selected = state.filter.genre == null,
                     onClick = { viewModel.updateFilter { it.copy(genre = null) } },
-                    label = { Text("All Genres", fontSize = 11.sp) },
+                    label = { Text(tr("All Genres", "كل التصنيفات"), fontSize = 11.sp) },
                 )
             }
             items(genres) { g ->
                 FilterChip(
                     selected = state.filter.genre == g,
                     onClick = { viewModel.updateFilter { it.copy(genre = if (it.genre == g) null else g) } },
-                    label = { Text(g, fontSize = 11.sp) },
+                    label = { Text(translateGenre(g, LocalIsArabic.current), fontSize = 11.sp) },
                 )
             }
         }
@@ -2610,7 +2625,7 @@ private fun MobileDiscoverScreen(
                 FilterChip(
                     selected = state.filter.year == null,
                     onClick = { viewModel.updateFilter { it.copy(year = null) } },
-                    label = { Text("All Years", fontSize = 11.sp) },
+                    label = { Text(tr("All Years", "كل السنوات"), fontSize = 11.sp) },
                 )
             }
             items(years) { y ->
@@ -2640,8 +2655,8 @@ private fun MobileDiscoverScreen(
         } else if (state.items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(state.error ?: "No titles match these filters.", color = GlobeColors.OnSurfaceVariant)
-                    Button(onClick = viewModel::resetFilters) { Text("Reset Filters") }
+                    Text(state.error ?: tr("No titles match these filters.", "لا توجد أعمال تطابق هذه الفلاتر."), color = GlobeColors.OnSurfaceVariant)
+                    Button(onClick = viewModel::resetFilters) { Text(tr("Reset Filters", "إعادة ضبط الفلاتر")) }
                 }
             }
         } else {
@@ -2747,6 +2762,7 @@ private fun MobileDetailScreen(
     viewModel: DetailViewModel = hiltViewModel(),
     downloadsViewModel: com.globeiptv.feature.player.DownloadsViewModel = hiltViewModel(),
 ) {
+    val isArabic = LocalIsArabic.current
     LaunchedEffect(entryId, discoveryId) {
         if (entryId != null) {
             viewModel.loadEntry(entryId)
@@ -2872,7 +2888,7 @@ private fun MobileDetailScreen(
                 if (result.contains("Ultra", ignoreCase = true)) {
                     "🔒 $result"
                 } else {
-                    "⬇ Download started — check Downloads in the menu"
+                    trLang(isArabic, "⬇ Download started — check Downloads in the menu", "⬇ بدأ التحميل — راجع قسم التحميلات في القائمة")
                 }
             },
         )
@@ -2951,15 +2967,15 @@ private fun MobileDetailScreen(
             }
             state.metadata?.director?.takeIf { it.isNotBlank() }?.let { dir ->
                 Spacer(Modifier.height(6.dp))
-                Text("Director: $dir", color = GlobeColors.OnSurface, style = MaterialTheme.typography.bodySmall)
+                Text(tr("Director: $dir", "المخرج: $dir"), color = GlobeColors.OnSurface, style = MaterialTheme.typography.bodySmall)
             }
             if (!state.metadata?.cast.isNullOrEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text("Cast: ${state.metadata!!.cast.joinToString(", ")}", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text(tr("Cast: ${state.metadata!!.cast.joinToString(", ")}", "طاقم التمثيل: ${state.metadata!!.cast.joinToString("، ")}"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             state.metadata?.awards?.takeIf { it.isNotBlank() }?.let { awards ->
                 Spacer(Modifier.height(4.dp))
-                Text("Awards: $awards", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                Text(tr("Awards: $awards", "الجوائز: $awards"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
         // Real Season Tabs & Episodes Picker for Series & K-Drama
@@ -2986,9 +3002,9 @@ private fun MobileDetailScreen(
                             val seasonWatched = viewModel.isSeasonWatched(seasonNum)
                             val (sWatchedCount, sTotalCount) = viewModel.seasonWatchedStats(seasonNum)
                             val tabLabel = when {
-                                seasonWatched -> "✓ Season $seasonNum"
-                                sWatchedCount > 0 && sTotalCount > 0 -> "Season $seasonNum ($sWatchedCount/$sTotalCount)"
-                                else -> "Season $seasonNum"
+                                seasonWatched -> tr("✓ Season $seasonNum", "✓ الموسم $seasonNum")
+                                sWatchedCount > 0 && sTotalCount > 0 -> tr("Season $seasonNum ($sWatchedCount/$sTotalCount)", "الموسم $seasonNum ($sWatchedCount/$sTotalCount)")
+                                else -> tr("Season $seasonNum", "الموسم $seasonNum")
                             }
                             Button(
                                 onClick = { viewModel.selectSeason(seasonNum) },
@@ -3059,7 +3075,7 @@ private fun MobileDetailScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = sInfo?.name?.takeIf { it.isNotBlank() } ?: "Season ${state.selectedSeason}",
+                                        text = sInfo?.name?.takeIf { it.isNotBlank() } ?: tr("Season ${state.selectedSeason}", "الموسم ${state.selectedSeason}"),
                                         color = GlobeColors.OnSurface,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
@@ -3079,7 +3095,7 @@ private fun MobileDetailScreen(
                                         }
                                         if (epTotal > 0) {
                                             Text(
-                                                text = "$epTotal Episodes",
+                                                text = tr("$epTotal Episodes", "$epTotal حلقة"),
                                                 color = GlobeColors.OnSurfaceVariant,
                                                 fontSize = 11.sp,
                                             )
@@ -3096,9 +3112,9 @@ private fun MobileDetailScreen(
                                     if (epTotal > 0) {
                                         Text(
                                             text = if (isSelectedSeasonWatched) {
-                                                "✓ Season ${state.selectedSeason} Completed ($epTotal/$epTotal)"
+                                                tr("✓ Season ${state.selectedSeason} Completed ($epTotal/$epTotal)", "✓ اكتمل الموسم ${state.selectedSeason} ($epTotal/$epTotal)")
                                             } else {
-                                                "Watched: $sWatched / $epTotal episodes"
+                                                tr("Watched: $sWatched / $epTotal episodes", "تمت مشاهدة: $sWatched / $epTotal حلقة")
                                             },
                                             color = if (isSelectedSeasonWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
                                             fontSize = 11.sp,
@@ -3136,9 +3152,9 @@ private fun MobileDetailScreen(
                                 ) {
                                     Text(
                                         text = if (isSelectedSeasonWatched) {
-                                            "✓ Season ${state.selectedSeason} Watched"
+                                            tr("✓ Season ${state.selectedSeason} Watched", "✓ تمت مشاهدة الموسم ${state.selectedSeason}")
                                         } else {
-                                            "Mark Season ${state.selectedSeason} Watched"
+                                            tr("Mark Season ${state.selectedSeason} Watched", "تحديد الموسم ${state.selectedSeason} كمشاهَد")
                                         },
                                         color = if (isSelectedSeasonWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
                                         fontSize = 12.sp,
@@ -3157,7 +3173,7 @@ private fun MobileDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
-                        Text("Loading seasons...", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        Text(tr("Loading seasons...", "جارٍ تحميل المواسم..."), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }
@@ -3169,13 +3185,13 @@ private fun MobileDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = GlobeColors.ElectricCyan)
-                        Text("Loading Season ${state.selectedSeason} episodes...", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        Text(tr("Loading Season ${state.selectedSeason} episodes...", "جارٍ تحميل حلقات الموسم ${state.selectedSeason}..."), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             } else if (state.seasonEpisodes.isNotEmpty()) {
                 item {
                     Text(
-                        text = "Episodes — Season ${state.selectedSeason} (${state.seasonEpisodes.size})",
+                        text = tr("Episodes — Season ${state.selectedSeason} (${state.seasonEpisodes.size})", "الحلقات — الموسم ${state.selectedSeason} (${state.seasonEpisodes.size})"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = GlobeColors.OnSurface,
@@ -3261,7 +3277,7 @@ private fun MobileDetailScreen(
                                             .background(Color.Black.copy(alpha = 0.78f))
                                             .padding(horizontal = 5.dp, vertical = 1.dp),
                                     ) {
-                                        Text("${mins}m", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(tr("${mins}m", "${mins} د"), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -3313,7 +3329,7 @@ private fun MobileDetailScreen(
                                             .padding(horizontal = 10.dp, vertical = 5.dp),
                                     ) {
                                         Text(
-                                            text = if (isEpWatched) "✓ Watched" else "Mark Watched",
+                                            text = if (isEpWatched) tr("✓ Watched", "✓ مشاهَدة") else tr("Mark Watched", "تحديد كمشاهَدة"),
                                             color = if (isEpWatched) Color(0xFF66BB6A) else GlobeColors.ElectricCyan,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
@@ -3327,7 +3343,7 @@ private fun MobileDetailScreen(
             } else if (maxEp != null && maxEp > 0) {
                 item {
                     Text(
-                        text = "Episodes — Season ${state.selectedSeason} ($maxEp)",
+                        text = tr("Episodes — Season ${state.selectedSeason} ($maxEp)", "الحلقات — الموسم ${state.selectedSeason} ($maxEp)"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = GlobeColors.OnSurface,
@@ -3393,7 +3409,7 @@ private fun MobileDetailScreen(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Watch", fontWeight = FontWeight.Bold)
+                        Text(tr("Watch", "مشاهدة"), fontWeight = FontWeight.Bold)
                     }
                 }
                 item {
@@ -3403,7 +3419,7 @@ private fun MobileDetailScreen(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Trailer")
+                        Text(tr("Trailer", "الإعلان"))
                     }
                 }
                 item {
@@ -3414,19 +3430,19 @@ private fun MobileDetailScreen(
                             tint = if (state.isFavorite) Color(0xFFFF4D6D) else GlobeColors.ElectricCyan,
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(if (state.isFavorite) "Saved" else "Favorite", color = GlobeColors.OnSurface)
+                        Text(if (state.isFavorite) tr("Saved", "محفوظ") else tr("Favorite", "المفضلة"), color = GlobeColors.OnSurface)
                     }
                 }
                 item {
                     val (seriesWatchedCount, seriesTotalCount) = if (isSeries) viewModel.seriesWatchedStats() else (0 to 0)
                     val watchedLabel = if (isSeries) {
                         when {
-                            state.isWatched -> "✓ Series Watched"
-                            seriesWatchedCount > 0 && seriesTotalCount > 0 -> "Mark Series Watched ($seriesWatchedCount/$seriesTotalCount)"
-                            else -> "Mark Series Watched"
+                            state.isWatched -> tr("✓ Series Watched", "✓ تمت مشاهدة المسلسل")
+                            seriesWatchedCount > 0 && seriesTotalCount > 0 -> tr("Mark Series Watched ($seriesWatchedCount/$seriesTotalCount)", "تحديد المسلسل كمشاهَد ($seriesWatchedCount/$seriesTotalCount)")
+                            else -> tr("Mark Series Watched", "تحديد المسلسل كمشاهَد")
                         }
                     } else {
-                        if (state.isWatched) "✓ Watched" else "Mark Watched"
+                        if (state.isWatched) tr("✓ Watched", "✓ مشاهَد") else tr("Mark Watched", "تحديد كمشاهَد")
                     }
                     OutlinedButton(onClick = viewModel::toggleWatched) {
                         Text(
@@ -3441,7 +3457,7 @@ private fun MobileDetailScreen(
                         var showRateDialog by remember { mutableStateOf(false) }
                         OutlinedButton(onClick = { showRateDialog = true }) {
                             Text(
-                                text = state.lastSubmittedRating?.let { "★ $it/10" } ?: "★ Rate",
+                                text = state.lastSubmittedRating?.let { "★ $it/10" } ?: tr("★ Rate", "★ تقييم"),
                                 color = Color(0xFFF5C518),
                                 fontWeight = FontWeight.Bold,
                             )
@@ -3450,7 +3466,7 @@ private fun MobileDetailScreen(
                             AlertDialog(
                                 onDismissRequest = { showRateDialog = false },
                                 containerColor = GlobeColors.SurfaceContainerHigh,
-                                title = { Text("Rate on Trakt.tv", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
+                                title = { Text(tr("Rate on Trakt.tv", "التقييم على Trakt.tv"), color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
                                 text = {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text(title, color = GlobeColors.OnSurface, fontWeight = FontWeight.SemiBold)
@@ -3475,7 +3491,7 @@ private fun MobileDetailScreen(
                                 confirmButton = {},
                                 dismissButton = {
                                     TextButton(onClick = { showRateDialog = false }) {
-                                        Text("Cancel", color = GlobeColors.OnSurfaceVariant)
+                                        Text(tr("Cancel", "إلغاء"), color = GlobeColors.OnSurfaceVariant)
                                     }
                                 },
                             )
@@ -3488,10 +3504,10 @@ private fun MobileDetailScreen(
                 AlertDialog(
                     onDismissRequest = viewModel::dismissPostWatchRating,
                     containerColor = GlobeColors.SurfaceContainerHigh,
-                    title = { Text("How was it? ★", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
+                    title = { Text(tr("How was it? ★", "ما رأيك؟ ★"), color = Color(0xFFF5C518), fontWeight = FontWeight.Bold) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Rate \"${prompt.title}\" on Trakt.tv (1–10):", color = GlobeColors.OnSurface)
+                            Text(tr("Rate \"${prompt.title}\" on Trakt.tv (1–10):", "قيّم \"${prompt.title}\" على Trakt.tv (1–10):"), color = GlobeColors.OnSurface)
                             (1..10).chunked(5).forEach { rowScores ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     rowScores.forEach { score ->
@@ -3510,7 +3526,7 @@ private fun MobileDetailScreen(
                     confirmButton = {},
                     dismissButton = {
                         TextButton(onClick = viewModel::dismissPostWatchRating) {
-                            Text("Skip", color = GlobeColors.OnSurfaceVariant)
+                            Text(tr("Skip", "تخطي"), color = GlobeColors.OnSurfaceVariant)
                         }
                     },
                 )
@@ -3527,7 +3543,7 @@ private fun MobileDetailScreen(
         if (state.franchiseItems.isNotEmpty()) {
             item {
                 DiscoverySectionRow(
-                    title = "More in this Series",
+                    title = tr("More in this Series", "المزيد في هذه السلسلة"),
                     itemsList = state.franchiseItems,
                     onClick = { onOpenDiscoveryDetail(it.id) },
                 )
@@ -3537,7 +3553,7 @@ private fun MobileDetailScreen(
         if (state.similarItems.isNotEmpty()) {
             item {
                 DiscoverySectionRow(
-                    title = "More Like This",
+                    title = tr("More Like This", "أعمال مشابهة"),
                     itemsList = state.similarItems,
                     onClick = { onOpenDiscoveryDetail(it.id) },
                 )
@@ -3632,7 +3648,7 @@ private fun MobileSourcesScreen(
                         )
                         if (isSeries) {
                             Text(
-                                text = "Season $selectedSeason • Episode $selectedEpisode",
+                                text = tr("Season $selectedSeason • Episode $selectedEpisode", "الموسم $selectedSeason • الحلقة $selectedEpisode"),
                                 color = GlobeColors.ElectricCyan,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -3787,7 +3803,7 @@ private fun MobileSourcesScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("No playable sources found", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(tr("No playable sources found", "لم يتم العثور على مصادر تشغيل متاحة"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             if (statusNotes.isNotEmpty()) {
                                 statusNotes.take(5).forEach { note ->
                                     Text(note, color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
@@ -3798,11 +3814,11 @@ private fun MobileSourcesScreen(
                                     onClick = onRefresh,
                                     colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                                 ) {
-                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                    Text(tr("Retry", "إعادة المحاولة"), fontWeight = FontWeight.Bold)
                                 }
                                 if (isAdminSignedIn) {
                                     OutlinedButton(onClick = onOpenSettings) {
-                                        Text("Provider Lab", color = GlobeColors.ElectricCyan)
+                                        Text(tr("Provider Lab", "مختبر المزوّدين"), color = GlobeColors.ElectricCyan)
                                     }
                                 }
                             }
@@ -3817,7 +3833,7 @@ private fun MobileSourcesScreen(
 @Composable
 private fun MobileCastingRow(members: List<CastMember>) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Casting", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
+        Text(tr("Casting", "طاقم التمثيل"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = GlobeColors.OnSurface)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(members, key = { "${it.name}_${it.role}" }) { member ->
                 Column(
@@ -3987,7 +4003,7 @@ private fun MobilePlayerScreen(
             containerColor = GlobeColors.SurfaceContainer,
             title = {
                 Text(
-                    "Switch Source (${state.availableSources.size})",
+                    tr("Switch Source (${state.availableSources.size})", "تبديل المصدر (${state.availableSources.size})"),
                     color = GlobeColors.OnSurface,
                     fontWeight = FontWeight.Bold,
                 )
@@ -4027,13 +4043,13 @@ private fun MobilePlayerScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (candidate.isDirectM3u) "M3U Direct" else "Server #${idx + 1}",
+                                    text = if (candidate.isDirectM3u) tr("M3U Direct", "رابط M3U مباشر") else tr("Server #${idx + 1}", "سيرفر #${idx + 1}"),
                                     color = GlobeColors.OnSurfaceVariant,
                                     fontSize = 11.sp,
                                 )
                             }
                             if (isActive) {
-                                Text("● Active", color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(tr("● Active", "● نشط"), color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -4041,7 +4057,7 @@ private fun MobilePlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showSourcesDialog = false }) {
-                    Text("Close", color = GlobeColors.ElectricCyan)
+                    Text(tr("Close", "إغلاق"), color = GlobeColors.ElectricCyan)
                 }
             },
         )
@@ -4051,7 +4067,7 @@ private fun MobilePlayerScreen(
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
             containerColor = GlobeColors.SurfaceContainer,
-            title = { Text("Video Quality", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Video Quality", "جودة الفيديو"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.videoQualities.forEach { q ->
@@ -4083,7 +4099,7 @@ private fun MobilePlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showQualityDialog = false }) {
-                    Text("Close", color = GlobeColors.ElectricCyan)
+                    Text(tr("Close", "إغلاق"), color = GlobeColors.ElectricCyan)
                 }
             },
         )
@@ -4093,12 +4109,12 @@ private fun MobilePlayerScreen(
         AlertDialog(
             onDismissRequest = { showTracksDialog = false },
             containerColor = GlobeColors.SurfaceContainer,
-            title = { Text("Audio & Subtitles", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
+            title = { Text(tr("Audio & Subtitles", "الصوت والترجمة"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { Text("Audio Tracks", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) }
+                    item { Text(tr("Audio Tracks", "مسارات الصوت"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold) }
                     if (state.audioTracks.isEmpty()) {
-                        item { Text("Default Audio", color = GlobeColors.OnSurfaceVariant) }
+                        item { Text(tr("Default Audio", "الصوت الافتراضي"), color = GlobeColors.OnSurfaceVariant) }
                     } else {
                         items(state.audioTracks) { track ->
                             TextButton(onClick = { viewModel.selectTrack(track); showTracksDialog = false }) {
@@ -4111,17 +4127,17 @@ private fun MobilePlayerScreen(
                     }
                     item {
                         Spacer(Modifier.height(6.dp))
-                        Text("Subtitles", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                        Text(tr("Subtitles", "الترجمة"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                     }
                     item {
-                        Text("Font Size", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Font Size", "حجم الخط"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(SubtitleSizeOption.entries) { sz ->
                                 val selected = appSettings.subtitleSize == sz
                                 FilterChip(
                                     selected = selected,
                                     onClick = { viewModel.setSubtitleSize(sz) },
-                                    label = { Text(sz.label, fontSize = 12.sp) },
+                                    label = { Text(sz.localizedLabel(LocalIsArabic.current), fontSize = 12.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GlobeColors.ElectricCyan,
                                         selectedLabelColor = GlobeColors.OnPrimary,
@@ -4131,14 +4147,14 @@ private fun MobilePlayerScreen(
                         }
                     }
                     item {
-                        Text("Font Color", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        Text(tr("Font Color", "لون الخط"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SubtitleColorOption.entries.forEach { col ->
                                 val selected = appSettings.subtitleColor == col
                                 FilterChip(
                                     selected = selected,
                                     onClick = { viewModel.setSubtitleColor(col) },
-                                    label = { Text(col.label, fontSize = 12.sp) },
+                                    label = { Text(col.localizedLabel(LocalIsArabic.current), fontSize = 12.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = Color(col.argb),
                                         selectedLabelColor = Color.Black,
@@ -4155,7 +4171,7 @@ private fun MobilePlayerScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Load .SRT / .VTT Subtitle File", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                            Text(tr("Load .SRT / .VTT Subtitle File", "تحميل ملف ترجمة .SRT / .VTT"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                         }
                     }
                     state.subtitleStatus?.let { st ->
@@ -4165,13 +4181,13 @@ private fun MobilePlayerScreen(
                     }
                     state.externalSubtitleLabel?.let { extLabel ->
                         item {
-                            Text("Active: ✓ $extLabel", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text(tr("Active: ✓ $extLabel", "نشطة: ✓ $extLabel"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         }
                         item {
                             val offsetText = String.format(java.util.Locale.US, "%+.1fs", state.subtitleOffsetMs / 1000.0)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    "Subtitle Sync Timing: $offsetText",
+                                    tr("Subtitle Sync Timing: $offsetText", "مزامنة توقيت الترجمة: $offsetText"),
                                     color = GlobeColors.OnSurface,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
@@ -4198,7 +4214,7 @@ private fun MobilePlayerScreen(
                                 }
                                 if (state.onlineSubtitles.size > 1) {
                                     TextButton(onClick = { viewModel.tryNextOnlineSubtitle() }) {
-                                        Text("↻ Try Next Synced Subtitle", color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(tr("↻ Try Next Synced Subtitle", "↻ تجربة الترجمة المتزامنة التالية"), color = GlobeColors.ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -4206,12 +4222,12 @@ private fun MobilePlayerScreen(
                     }
                     item {
                         TextButton(onClick = { viewModel.disableSubtitles(); showTracksDialog = false }) {
-                            Text("Off (Disable Subtitles)", color = GlobeColors.OnSurfaceVariant)
+                            Text(tr("Off (Disable Subtitles)", "إيقاف (تعطيل الترجمة)"), color = GlobeColors.OnSurfaceVariant)
                         }
                     }
                     if (state.onlineSubtitles.isNotEmpty()) {
                         item {
-                            Text("Online Subtitles (${appSettings.subtitleLanguage} • Best Sync first)", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(tr("Online Subtitles (${appSettings.subtitleLanguage} • Best Sync first)", "ترجمات أونلاين (${translateSubtitleLanguage(appSettings.subtitleLanguage, true)} • الأفضل تزامناً أولاً)"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                         items(state.onlineSubtitles) { sub ->
                             val isActive = state.externalSubtitleLabel == sub.label
@@ -4227,7 +4243,7 @@ private fun MobilePlayerScreen(
                     if (state.subtitleTracks.isEmpty() && state.onlineSubtitles.isEmpty() && state.externalSubtitleLabel == null) {
                         item {
                             Text(
-                                "No embedded or online subtitles found. Tap 'Load .SRT / .VTT Subtitle File' above to attach one.",
+                                tr("No embedded or online subtitles found. Tap 'Load .SRT / .VTT Subtitle File' above to attach one.", "لم يتم العثور على ترجمات مدمجة أو أونلاين. اضغط على «تحميل ملف ترجمة .SRT / .VTT» بالأعلى لإرفاق ملف."),
                                 color = GlobeColors.OnSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -4249,7 +4265,7 @@ private fun MobilePlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showTracksDialog = false }) {
-                    Text("Close", color = GlobeColors.ElectricCyan)
+                    Text(tr("Close", "إغلاق"), color = GlobeColors.ElectricCyan)
                 }
             },
         )
@@ -4261,17 +4277,17 @@ private fun MobilePlayerScreen(
                 onDismissRequest = { showCastDialog = false },
                 containerColor = GlobeColors.SurfaceContainer,
                 title = {
-                    Text("Pro / Ultra Feature", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
+                    Text(tr("Pro / Ultra Feature", "ميزة باقة Pro / Ultra"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black)
                 },
                 text = {
                     Text(
-                        "Cast to TV (Chromecast, Globe TV & DLNA) is available on Pro (15 Providers) and Ultra plans. Current plan: ${appSettings.effectivePlan.label}.",
+                        tr("Cast to TV (Chromecast, Globe TV & DLNA) is available on Pro (15 Providers) and Ultra plans. Current plan: ${appSettings.effectivePlan.label}.", "البث إلى التلفزيون (Chromecast و Globe TV و DLNA) متاح في باقتي Pro و Ultra. باقتك الحالية: ${appSettings.effectivePlan.localizedLabel(true)}."),
                         color = GlobeColors.OnSurfaceVariant,
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = { showCastDialog = false }) {
-                        Text("OK", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                        Text(tr("OK", "حسناً"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                     }
                 },
             )
@@ -4300,7 +4316,7 @@ private fun MobilePlayerScreen(
                             modifier = Modifier.size(22.dp),
                         )
                         Text(
-                            if (dlnaState.isConnected) "Connected to TV" else "Cast to TV",
+                            if (dlnaState.isConnected) tr("Connected to TV", "متصل بالتلفزيون") else tr("Cast to TV", "البث إلى التلفزيون"),
                             color = GlobeColors.OnSurface,
                             fontWeight = FontWeight.Bold,
                         )
@@ -4315,7 +4331,7 @@ private fun MobilePlayerScreen(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            if (isDlnaDiscovering) "Scanning" else "Rescan",
+                            if (isDlnaDiscovering) tr("Scanning", "جارٍ البحث") else tr("Rescan", "إعادة البحث"),
                             color = GlobeColors.ElectricCyan,
                             fontWeight = FontWeight.Bold,
                         )
@@ -4357,7 +4373,7 @@ private fun MobilePlayerScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        "Active TV Session • ${dlnaState.targetType.name.replace('_', ' ')}",
+                                        tr("Active TV Session • ${dlnaState.targetType.name.replace('_', ' ')}", "جلسة تلفزيون نشطة • ${dlnaState.targetType.name.replace('_', ' ')}"), 
                                         color = GlobeColors.ElectricCyan,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
@@ -4377,7 +4393,7 @@ private fun MobilePlayerScreen(
                             ) {
                                 Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Disconnect & Stop TV", fontWeight = FontWeight.Bold)
+                                Text(tr("Disconnect & Stop TV", "قطع الاتصال وإيقاف التلفزيون"), fontWeight = FontWeight.Bold)
                             }
                         }
                         HorizontalDivider(color = GlobeColors.SurfaceContainerHigh)
@@ -4402,9 +4418,9 @@ private fun MobilePlayerScreen(
                             }
                             Text(
                                 if (isDlnaDiscovering) {
-                                    "Looking for Chromecast, Globe TV & DLNA on Wi-Fi..."
+                                    tr("Looking for Chromecast, Globe TV & DLNA on Wi-Fi...", "جارٍ البحث عن أجهزة Chromecast و Globe TV و DLNA على الواي فاي...")
                                 } else {
-                                    "No TV found yet — make sure your TV is ON and on the same Wi-Fi."
+                                    tr("No TV found yet — make sure your TV is ON and on the same Wi-Fi.", "لم يتم العثور على تلفزيون بعد — تأكد من تشغيل التلفزيون واتصاله بنفس شبكة الواي فاي.")
                                 },
                                 color = GlobeColors.OnSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall,
@@ -4414,7 +4430,7 @@ private fun MobilePlayerScreen(
                         // 1. Chromecast (Google Cast)
                         if (chromecastDevices.isNotEmpty()) {
                             Text(
-                                "Chromecast (Google Cast • Auto-Switch TV)",
+                                tr("Chromecast (Google Cast • Auto-Switch TV)", "Chromecast (Google Cast • تشغيل تلقائي على التلفزيون)"),
                                 color = Color(0xFF81C784),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -4463,7 +4479,7 @@ private fun MobilePlayerScreen(
                         // 2. Globe TV App
                         if (castDevices.isNotEmpty()) {
                             Text(
-                                "Globe TV App (Full Control & Subtitles)",
+                                tr("Globe TV App (Full Control & Subtitles)", "تطبيق Globe TV (تحكم كامل مع الترجمة)"),
                                 color = GlobeColors.ElectricCyan,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -4499,7 +4515,7 @@ private fun MobilePlayerScreen(
                                             )
                                         }
                                         Text(
-                                            "Globe TV App • 2-Way Remote & Subtitles • ${dev.host}",
+                                            tr("Globe TV App • 2-Way Remote & Subtitles • ${dev.host}", "تطبيق Globe TV • ريموت وترجمة • ${dev.host}"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = GlobeColors.OnPrimary.copy(alpha = 0.85f),
                                         )
@@ -4511,7 +4527,7 @@ private fun MobilePlayerScreen(
                         // 3. Direct Cast (DLNA)
                         if (dlnaDevices.isNotEmpty()) {
                             Text(
-                                "Direct Cast (DLNA • Built-in TV Player)",
+                                tr("Direct Cast (DLNA • Built-in TV Player)", "بث مباشر (DLNA • مشغل التلفزيون المدمج)"),
                                 color = GlobeColors.OnSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -4535,7 +4551,7 @@ private fun MobilePlayerScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            "Direct Cast (DLNA) • No TV App • ${dev.manufacturer.ifBlank { "Smart TV" }} (${dev.host})",
+                                            tr("Direct Cast (DLNA) • No TV App • ${dev.manufacturer.ifBlank { "Smart TV" }} (${dev.host})", "بث مباشر (DLNA) • بدون تطبيق • ${dev.manufacturer.ifBlank { "تلفزيون ذكي" }} (${dev.host})"),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = GlobeColors.ElectricCyan,
                                         )
@@ -4548,9 +4564,9 @@ private fun MobilePlayerScreen(
                     // Subtitle status line
                     Text(
                         text = if (hasActiveSub) {
-                            "CC: ${activeSubLabel ?: "Subtitles"} active"
+                            tr("CC: ${activeSubLabel ?: "Subtitles"} active", "الترجمة: ${activeSubLabel ?: "مفعّلة"} نشطة")
                         } else {
-                            "CC: Subtitles will sync automatically when enabled"
+                            tr("CC: Subtitles will sync automatically when enabled", "الترجمة: ستتم مزامنتها تلقائياً عند التفعيل")
                         },
                         color = if (hasActiveSub) Color(0xFF81C784) else GlobeColors.OnSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
@@ -4562,7 +4578,7 @@ private fun MobilePlayerScreen(
                     OutlinedTextField(
                         value = manualTvIp,
                         onValueChange = { manualTvIp = it },
-                        label = { Text("Or enter Globe TV IP") },
+                        label = { Text(tr("Or enter Globe TV IP", "أو أدخل عنوان IP لتلفزيون Globe TV")) },
                         placeholder = { Text("192.168.1.50") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -4574,7 +4590,7 @@ private fun MobilePlayerScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Cast to IP", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                        Text(tr("Cast to IP", "البث إلى IP"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                     }
                     castStatus?.let { st ->
                         Text(
@@ -4588,7 +4604,7 @@ private fun MobilePlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showCastDialog = false }) {
-                    Text("Close", color = GlobeColors.ElectricCyan)
+                    Text(tr("Close", "إغلاق"), color = GlobeColors.ElectricCyan)
                 }
             },
         )
@@ -4728,11 +4744,11 @@ private fun MobilePlayerScreen(
                         if (isLoadingNextEpisode) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.OnPrimary)
                             Spacer(Modifier.width(8.dp))
-                            Text("Loading ${nextCtx.formattedNextCode()}...", fontWeight = FontWeight.Bold)
+                            Text(tr("Loading ${nextCtx.formattedNextCode()}...", "جارٍ تحميل ${nextCtx.formattedNextCode()}..."), fontWeight = FontWeight.Bold)
                         } else {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Next Episode • ${nextCtx.formattedNextCode()}", fontWeight = FontWeight.Bold)
+                            Text(tr("Next Episode • ${nextCtx.formattedNextCode()}", "الحلقة التالية • ${nextCtx.formattedNextCode()}"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -4769,7 +4785,7 @@ private fun MobilePlayerScreen(
                         Column(Modifier.weight(1f)) {
                             Text(state.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (state.isLive) {
-                                Text("● LIVE", color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                Text(tr("● LIVE", "● مباشر"), color = GlobeColors.ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                             }
                         }
                     }
@@ -4824,7 +4840,7 @@ private fun MobilePlayerScreen(
                         IconButton(onClick = { showCastDialog = true }) {
                             Icon(
                                 imageVector = if (dlnaState.isConnected) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-                                contentDescription = if (dlnaState.isConnected) "Connected to TV" else "Cast to TV",
+                                contentDescription = if (dlnaState.isConnected) tr("Connected to TV", "متصل بالتلفزيون") else tr("Cast to TV", "البث إلى التلفزيون"),
                                 tint = if (dlnaState.isConnected) GlobeColors.ElectricCyan else Color.White,
                             )
                         }
@@ -5024,7 +5040,7 @@ private fun MobilePlayerScreen(
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
-                                    text = dlnaState.deviceName.ifBlank { "Smart TV" },
+                                    text = dlnaState.deviceName.ifBlank { tr("Smart TV", "تلفزيون ذكي") },
                                     color = GlobeColors.ElectricCyan,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
@@ -5158,7 +5174,7 @@ private fun MobilePlayerScreen(
                             Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = GlobeColors.ElectricCyan, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (isLoadingNextEpisode) "Loading ${nextCtx.formattedNextCode()}..." else "Next Episode • ${nextCtx.formattedNextCode()}",
+                                if (isLoadingNextEpisode) tr("Loading ${nextCtx.formattedNextCode()}...", "جارٍ تحميل ${nextCtx.formattedNextCode()}...") else tr("Next Episode • ${nextCtx.formattedNextCode()}", "الحلقة التالية • ${nextCtx.formattedNextCode()}"),
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -5214,7 +5230,7 @@ private fun MobilePlayerScreen(
                                     .background(GlobeColors.ElectricCyan),
                             )
                             Text(
-                                if (dlnaState.isLive) "LIVE on ${dlnaState.deviceName}" else "Playing on ${dlnaState.deviceName}",
+                                if (dlnaState.isLive) tr("LIVE on ${dlnaState.deviceName}", "بث مباشر على ${dlnaState.deviceName}") else tr("Playing on ${dlnaState.deviceName}", "قيد التشغيل على ${dlnaState.deviceName}"),
                                 color = GlobeColors.ElectricCyan,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelMedium,
@@ -5303,7 +5319,7 @@ private fun MobilePlayerScreen(
                             ) {
                                 Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Stop TV", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(tr("Stop TV", "إيقاف التلفزيون"), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
                     }
@@ -5329,13 +5345,13 @@ private fun MobileDownloadsScreen(
     ) {
         item {
             Text(
-                text = "Offline Downloads (${downloads.size})",
+                text = tr("Offline Downloads (${downloads.size})", "التحميلات بدون إنترنت (${downloads.size})"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Black,
                 color = GlobeColors.OnSurface,
             )
             Text(
-                text = "Downloaded movies & episodes play without Internet.",
+                text = tr("Downloaded movies & episodes play without Internet.", "الأفلام والحلقات المحمّلة تعمل بدون إنترنت."),
                 style = MaterialTheme.typography.bodySmall,
                 color = GlobeColors.OnSurfaceVariant,
             )
@@ -5344,9 +5360,9 @@ private fun MobileDownloadsScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("No offline downloads yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text(tr("No offline downloads yet", "لا توجد تحميلات بدون إنترنت بعد"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                         Text(
-                            "Tap the ⬇ download icon next to any source when watching a movie or episode to save it offline.",
+                            tr("Tap the ⬇ download icon next to any source when watching a movie or episode to save it offline.", "اضغط على أيقونة التحميل ⬇ بجانب أي مصدر عند مشاهدة فيلم أو حلقة لحفظه للمشاهدة بدون إنترنت."),
                             color = GlobeColors.OnSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -5378,11 +5394,11 @@ private fun MobileDownloadsScreen(
                             Text(item.title, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             val statusText = when (item.status) {
                                 com.globeiptv.core.player.OfflineDownloadStatus.DOWNLOADING ->
-                                    "Downloading ${item.progressPercent}% • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}"
+                                    tr("Downloading ${item.progressPercent}% • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}", "جارٍ التحميل ${item.progressPercent}% • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}")
                                 com.globeiptv.core.player.OfflineDownloadStatus.COMPLETED ->
-                                    "✓ Ready Offline • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}"
+                                    tr("✓ Ready Offline • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}", "✓ جاهز بدون إنترنت • ${String.format(java.util.Locale.US, "%.1f MB", sizeMb)}")
                                 com.globeiptv.core.player.OfflineDownloadStatus.FAILED ->
-                                    "✕ Failed: ${item.errorMessage ?: "Unknown error"}"
+                                    tr("✕ Failed: ${item.errorMessage ?: "Unknown error"}", "✕ فشل: ${item.errorMessage ?: "خطأ غير معروف"}")
                             }
                             Text(
                                 text = statusText,
@@ -5439,13 +5455,13 @@ private fun MobilePlaylistsScreen(
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Load Free Public Channels (iptv-org)",
+                        text = tr("Load Free Public Channels (iptv-org)", "تحميل قنوات مجانية عامة (iptv-org)"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = GlobeColors.ElectricCyan,
                     )
                     Text(
-                        text = "One-tap open-source free-to-air live TV playlists.",
+                        text = tr("One-tap open-source free-to-air live TV playlists.", "قوائم قنوات بث مباشر مجانية مفتوحة المصدر بضغطة واحدة."),
                         style = MaterialTheme.typography.bodySmall,
                         color = GlobeColors.OnSurfaceVariant,
                     )
@@ -5455,21 +5471,21 @@ private fun MobilePlaylistsScreen(
                                 onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.ARABIC) },
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text("Arabic TV", fontWeight = FontWeight.Bold)
+                                Text(tr("Arabic TV", "قنوات عربية"), fontWeight = FontWeight.Bold)
                             }
                         }
                         item {
                             OutlinedButton(
                                 onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.EGYPT) },
                             ) {
-                                Text("Egypt TV", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                                Text(tr("Egypt TV", "قنوات مصرية"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                             }
                         }
                         item {
                             OutlinedButton(
                                 onClick = { viewModel.loadFreePublicChannels(com.globeiptv.feature.playlists.PublicIptvPreset.GLOBAL) },
                             ) {
-                                Text("Global TV", color = GlobeColors.OnSurface)
+                                Text(tr("Global TV", "قنوات عالمية"), color = GlobeColors.OnSurface)
                             }
                         }
                     }
@@ -5477,11 +5493,11 @@ private fun MobilePlaylistsScreen(
             }
         }
         item {
-            Text("M3U / M3U8 Subscriptions", style = MaterialTheme.typography.titleLarge, color = GlobeColors.OnSurface)
+            Text(tr("M3U / M3U8 Subscriptions", "اشتراكات M3U / M3U8"), style = MaterialTheme.typography.titleLarge, color = GlobeColors.OnSurface)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Playlist Name") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("Playlist Name", "اسم القائمة")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("M3U / M3U8 URL") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text(tr("M3U / M3U8 URL", "رابط M3U / M3U8")) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
@@ -5493,12 +5509,12 @@ private fun MobilePlaylistsScreen(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
             ) {
-                Text("Add & Import Playlist")
+                Text(tr("Add & Import Playlist", "إضافة واستيراد القائمة"))
             }
             progress?.let { p ->
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = if (p.errorMessage != null) "Error: ${p.errorMessage}" else "Imported ${p.insertedCount} entries",
+                    text = if (p.errorMessage != null) tr("Error: ${p.errorMessage}", "خطأ: ${p.errorMessage}") else tr("Imported ${p.insertedCount} entries", "تم استيراد ${p.insertedCount} قناة/عنصر"),
                     color = if (p.errorMessage != null) GlobeColors.Error else GlobeColors.ElectricCyan,
                 )
             }
@@ -5515,7 +5531,7 @@ private fun MobilePlaylistsScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(pl.name, color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                        Text("${pl.entryCount} entries", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text(tr("${pl.entryCount} entries", "${pl.entryCount} عنصر"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                     Button(
                         onClick = { viewModel.refreshPlaylist(pl) },
@@ -5524,7 +5540,7 @@ private fun MobilePlaylistsScreen(
                             contentColor = GlobeColors.OnSurface,
                         ),
                     ) {
-                        Text("Refresh")
+                        Text(tr("Refresh", "تحديث"))
                     }
                 }
             }
@@ -5569,7 +5585,7 @@ private fun MobileTrailerScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
                 Text(
-                    text = if (title.isNotBlank()) "$title — Trailer" else "Trailer",
+                    text = if (title.isNotBlank()) tr("$title — Trailer", "$title — الإعلان") else tr("Trailer", "الإعلان"),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -5595,7 +5611,7 @@ private fun MobileTrailerScreen(
             contentAlignment = Alignment.Center,
         ) {
             if (youtubeId.isBlank()) {
-                Text("No trailer available for this title yet.", color = GlobeColors.OnSurfaceVariant)
+                Text(tr("No trailer available for this title yet.", "لا يتوفر إعلان لهذا العمل حالياً."), color = GlobeColors.OnSurfaceVariant)
             } else if (embedError != null) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -5603,12 +5619,12 @@ private fun MobileTrailerScreen(
                     modifier = Modifier.padding(24.dp),
                 ) {
                     Text(
-                        text = "YouTube blocked in-app playback ($embedError)",
+                        text = tr("YouTube blocked in-app playback ($embedError)", "حظر يوتيوب التشغيل داخل التطبيق ($embedError)"),
                         color = GlobeColors.OnSurface,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Tap below to watch the trailer directly in the YouTube app or browser.",
+                        text = tr("Tap below to watch the trailer directly in the YouTube app or browser.", "اضغط بالأسفل لمشاهدة الإعلان مباشرة في تطبيق يوتيوب أو المتصفح."),
                         color = GlobeColors.OnSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -5618,7 +5634,7 @@ private fun MobileTrailerScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Open in YouTube", fontWeight = FontWeight.Bold)
+                        Text(tr("Open in YouTube", "فتح في يوتيوب"), fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
@@ -5695,13 +5711,13 @@ private fun MobileFavoritesScreen(
                 }
                 Column {
                     Text(
-                        text = stringResource(R.string.nav_favorites),
+                        text = tr("Favorites", "المفضلة"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black,
                         color = GlobeColors.ElectricCyan,
                     )
                     Text(
-                        text = "${favorites.size} saved title(s)",
+                        text = tr("${favorites.size} saved title(s)", "${favorites.size} عمل محفوظ"),
                         style = MaterialTheme.typography.bodySmall,
                         color = GlobeColors.OnSurfaceVariant,
                     )
@@ -5712,10 +5728,10 @@ private fun MobileFavoritesScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(20.dp)) {
-                        Text("No favorites yet", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text(tr("No favorites yet", "لا توجد مفضلات بعد"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Tap the Favorite button on any Movie, TV Series, K-Drama, Kids title, or Channel to save it here.",
+                            tr("Tap the Favorite button on any Movie, TV Series, K-Drama, Kids title, or Channel to save it here.", "اضغط على زر المفضلة في أي فيلم أو مسلسل أو دراما كورية أو عمل أطفال أو قناة لحفظه هنا."),
                             color = GlobeColors.OnSurfaceVariant,
                         )
                     }
@@ -5824,11 +5840,8 @@ private fun MobileSettingsScreen(
         }
     }
 
-    val aspectLabel = when (settings.preferredAspectMode) {
-        1 -> "Fill Screen"
-        2 -> "Zoom 16:9"
-        else -> "Fit (Original)"
-    }
+    val isArabic = LocalIsArabic.current
+    val aspectLabel = translateAspectMode(settings.preferredAspectMode, isArabic)
 
     LazyColumn(
         modifier = Modifier
@@ -5839,27 +5852,27 @@ private fun MobileSettingsScreen(
     ) {
         item {
             Text(
-                text = stringResource(R.string.nav_settings),
+                text = tr("Settings", "الإعدادات"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Black,
                 color = GlobeColors.OnSurface,
             )
             status?.let {
                 Spacer(Modifier.height(4.dp))
-                Text(it, color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                Text(translateUiStatus(it, isArabic), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
             }
         }
 
         // ── GENERAL ──
-        item { SettingsSectionHeader("GENERAL") }
+        item { SettingsSectionHeader(tr("GENERAL", "عام")) }
         item {
             SettingsCardTile(
                 title = "App Language / اللغة",
-                subtitle = settings.language.name,
+                subtitle = settings.language.localizedLabel(isArabic),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
-                        AppLanguage.SYSTEM to "System",
+                        AppLanguage.SYSTEM to tr("System", "تلقائي"),
                         AppLanguage.ARABIC to "العربية",
                         AppLanguage.ENGLISH to "EN",
                     ).forEach { (lang, label) ->
@@ -5878,31 +5891,31 @@ private fun MobileSettingsScreen(
         }
         item {
             SettingsCheckTile(
-                title = "HD Posters Only",
-                subtitle = "Load high-resolution movie & series artwork",
+                title = tr("HD Posters Only", "بوسترات عالية الدقة فقط"),
+                subtitle = tr("Load high-resolution movie & series artwork", "تحميل صور الأفلام والمسلسلات بدقة عالية"),
                 checked = settings.hdPostersOnly,
                 onCheckedChange = viewModel::setHdPostersOnly,
             )
         }
         item {
             SettingsCheckTile(
-                title = "Hide Watched Movies & Series",
-                subtitle = "Remove already-watched titles from catalog lists",
+                title = tr("Hide Watched Movies & Series", "إخفاء الأفلام والمسلسلات المشاهَدة"),
+                subtitle = tr("Remove already-watched titles from catalog lists", "إزالة الأعمال التي تمت مشاهدتها من قوائم الكتالوج"),
                 checked = settings.hideWatchedItems,
                 onCheckedChange = viewModel::setHideWatchedItems,
             )
         }
         item {
             SettingsCheckTile(
-                title = "Hide Watched Episodes",
-                subtitle = "Hide completed episodes inside series views",
+                title = tr("Hide Watched Episodes", "إخفاء الحلقات المشاهَدة"),
+                subtitle = tr("Hide completed episodes inside series views", "إخفاء الحلقات المكتملة داخل صفحة المسلسل"),
                 checked = settings.hideWatchedEpisodes,
                 onCheckedChange = viewModel::setHideWatchedEpisodes,
             )
         }
 
         // ── TRAKT.TV SYNC ──
-        item { SettingsSectionHeader("TRAKT.TV SYNC") }
+        item { SettingsSectionHeader(tr("TRAKT.TV SYNC", "مزامنة TRAKT.TV")) }
         item {
             Column(
                 modifier = Modifier
@@ -5914,9 +5927,9 @@ private fun MobileSettingsScreen(
             ) {
                 Text(
                     text = if (settings.isTraktConnected) {
-                        "✓ Connected to Trakt as @${settings.traktUsername.ifBlank { "user" }}"
+                        tr("✓ Connected to Trakt as @${settings.traktUsername.ifBlank { "user" }}", "✓ متصل بحساب Trakt: @${settings.traktUsername.ifBlank { "user" }}")
                     } else {
-                        "Sign in with one tap to sync watched history, Continue Watching, Watchlist, Calendar & Recommendations"
+                        tr("Sign in with one tap to sync watched history, Continue Watching, Watchlist, Calendar & Recommendations", "سجّل الدخول بضغطة واحدة لمزامنة سجل المشاهدة ومتابعة المشاهدة وقائمة المشاهدة وجدول الحلقات والتوصيات")
                     },
                     color = if (settings.isTraktConnected) GlobeColors.ElectricCyan else GlobeColors.OnSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
@@ -5935,19 +5948,19 @@ private fun MobileSettingsScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${st.moviesWatched}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Movies", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                            Text(tr("Movies", "أفلام"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${st.episodesWatched}", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Episodes", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                            Text(tr("Episodes", "حلقات"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(timeLabel, color = Color(0xFFF5C518), fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Watched", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                            Text(tr("Watched", "مشاهَد"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${st.ratingsCount}", color = Color(0xFF66BB6A), fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Ratings", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                            Text(tr("Ratings", "تقييمات"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         }
                     }
                 }
@@ -5962,7 +5975,7 @@ private fun MobileSettingsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Activation Code", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                        Text(tr("Activation Code", "رمز التفعيل"), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                         Text(dc.userCode, color = GlobeColors.ElectricCyan, fontSize = 28.sp, fontWeight = FontWeight.Black)
                         Button(
                             onClick = {
@@ -5981,11 +5994,11 @@ private fun MobileSettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Copy Code & Open Trakt")
+                            Text(tr("Copy Code & Open Trakt", "نسخ الرمز وفتح Trakt"))
                         }
-                        Text("Paste the code on ${dc.verificationUrl} and tap Allow", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                        Text(tr("Paste the code on ${dc.verificationUrl} and tap Allow", "الصق الرمز في ${dc.verificationUrl} واضغط سماح (Allow)"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                         TextButton(onClick = viewModel::cancelTraktDeviceLogin) {
-                            Text("Cancel", color = Color(0xFFFF6B6B))
+                            Text(tr("Cancel", "إلغاء"), color = Color(0xFFFF6B6B))
                         }
                     }
                 }
@@ -6005,7 +6018,7 @@ private fun MobileSettingsScreen(
                             enabled = !traktState.isBusy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if (traktState.isBusy) "Waiting for Trakt..." else "Sign in with Trakt")
+                            Text(if (traktState.isBusy) tr("Waiting for Trakt...", "بانتظار Trakt...") else tr("Sign in with Trakt", "تسجيل الدخول عبر Trakt"))
                         }
                     } else {
                         Button(
@@ -6013,10 +6026,10 @@ private fun MobileSettingsScreen(
                             enabled = !traktState.isBusy,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(if (traktState.isBusy) "Syncing..." else "Sync Now")
+                            Text(if (traktState.isBusy) tr("Syncing...", "جارٍ المزامنة...") else tr("Sync Now", "مزامنة الآن"))
                         }
                         OutlinedButton(onClick = viewModel::disconnectTrakt) {
-                            Text("Disconnect")
+                            Text(tr("Disconnect", "فصل الحساب"))
                         }
                     }
                 }
@@ -6024,87 +6037,87 @@ private fun MobileSettingsScreen(
         }
         item {
             SettingsCheckTile(
-                title = "Android 8 Low-RAM Buffer (12 MB)",
-                subtitle = "Prevents OOM crashes on 1–2 GB RAM devices",
+                title = tr("Android 8 Low-RAM Buffer (12 MB)", "وضع توفير الذاكرة للأجهزة الضعيفة (12 MB)"),
+                subtitle = tr("Prevents OOM crashes on 1–2 GB RAM devices", "يمنع توقف التطبيق على أجهزة الذاكرة 1–2 جيجابايت"),
                 checked = settings.lowRamBufferMode,
                 onCheckedChange = viewModel::setLowRamBuffer,
             )
         }
 
         // ── CONTENT PLAYBACK ──
-        item { SettingsSectionHeader("CONTENT PLAYBACK") }
+        item { SettingsSectionHeader(tr("CONTENT PLAYBACK", "تشغيل المحتوى")) }
         item {
             SettingsClickTile(
-                title = "Default Player",
-                subtitle = settings.defaultPlayer.label,
+                title = tr("Default Player", "المشغل الافتراضي"),
+                subtitle = settings.defaultPlayer.localizedLabel(isArabic),
                 onClick = viewModel::cycleDefaultPlayer,
             )
         }
         item {
             SettingsClickTile(
-                title = "Preferred Aspect Ratio",
+                title = tr("Preferred Aspect Ratio", "نسبة العرض المفضلة"),
                 subtitle = aspectLabel,
                 onClick = viewModel::cycleAspectMode,
             )
         }
         item {
             SettingsClickTile(
-                title = "Seek Forward / Rewind Step",
-                subtitle = "${settings.seekStepSeconds} seconds",
+                title = tr("Seek Forward / Rewind Step", "مدة التقديم والترجيع"),
+                subtitle = tr("${settings.seekStepSeconds} seconds", "${settings.seekStepSeconds} ثانية"),
                 onClick = viewModel::cycleSeekStep,
             )
         }
         item {
             SettingsCheckTile(
-                title = "Auto-Resume Playback",
-                subtitle = "Resume movies & series where you left off",
+                title = tr("Auto-Resume Playback", "استئناف التشغيل تلقائياً"),
+                subtitle = tr("Resume movies & series where you left off", "استكمال الأفلام والمسلسلات من حيث توقفت"),
                 checked = settings.autoResumePlayback,
                 onCheckedChange = viewModel::setAutoResume,
             )
         }
         item {
             SettingsCheckTile(
-                title = "Auto-Play Next Episode",
-                subtitle = "Automatically start the next episode in a series",
+                title = tr("Auto-Play Next Episode", "تشغيل الحلقة التالية تلقائياً"),
+                subtitle = tr("Automatically start the next episode in a series", "بدء الحلقة التالية تلقائياً في المسلسلات"),
                 checked = settings.autoPlayNextEpisode,
                 onCheckedChange = viewModel::setAutoPlayNextEpisode,
             )
         }
 
         // ── SUBTITLES ──
-        item { SettingsSectionHeader("SUBTITLES") }
+        item { SettingsSectionHeader(tr("SUBTITLES", "الترجمة")) }
         item {
             SettingsCheckTile(
-                title = "Auto-Enable Subtitles",
-                subtitle = "Automatically select preferred subtitle track when available",
+                title = tr("Auto-Enable Subtitles", "تفعيل الترجمة تلقائياً"),
+                subtitle = tr("Automatically select preferred subtitle track when available", "اختيار مسار الترجمة المفضل تلقائياً عند توفره"),
                 checked = settings.autoEnableSubtitles,
                 onCheckedChange = viewModel::setAutoEnableSubtitles,
             )
         }
         item {
             SettingsClickTile(
-                title = "Subtitle Language",
-                subtitle = settings.subtitleLanguage,
+                title = tr("Subtitle Language", "لغة الترجمة"),
+                subtitle = translateSubtitleLanguage(settings.subtitleLanguage, isArabic),
                 onClick = viewModel::cycleSubtitleLanguage,
             )
         }
         item {
             SettingsClickTile(
-                title = "Subtitle Text Size",
-                subtitle = settings.subtitleSize.label,
+                title = tr("Subtitle Text Size", "حجم خط الترجمة"),
+                subtitle = settings.subtitleSize.localizedLabel(isArabic),
                 onClick = viewModel::cycleSubtitleSize,
             )
         }
         item {
             SettingsClickTile(
-                title = "Subtitle Text Color",
-                subtitle = settings.subtitleColor.label,
+                title = tr("Subtitle Text Color", "لون خط الترجمة"),
+                subtitle = settings.subtitleColor.localizedLabel(isArabic),
                 onClick = viewModel::cycleSubtitleColor,
             )
         }
         item {
             SettingsClickTile(
-                title = "Subtitle Encoding",
+                title = tr("Subtitle Encoding", "ترميز الترجمة"),
                 subtitle = settings.subtitleEncoding,
                 onClick = viewModel::cycleSubtitleEncoding,
             )
@@ -6113,13 +6126,13 @@ private fun MobileSettingsScreen(
         // ── FREE METADATA & JSON SCRAPER ──
         item {
             SettingsSectionHeader(
-                if (settings.isAdminSignedIn) "METADATA & JSON SCRAPER" else "METADATA",
+                if (settings.isAdminSignedIn) tr("METADATA & JSON SCRAPER", "البيانات الوصفية ومزوّدو JSON") else tr("METADATA", "البيانات الوصفية"),
             )
         }
         item {
             SettingsCheckTile(
-                title = "Auto IMDb Rating & Cast Info",
-                subtitle = "Fetch free IMDb ratings, cast, director & trailers",
+                title = tr("Auto IMDb Rating & Cast Info", "تقييمات IMDb ومعلومات طاقم التمثيل تلقائياً"),
+                subtitle = tr("Fetch free IMDb ratings, cast, director & trailers", "جلب تقييمات IMDb وطاقم العمل والمخرج والإعلانات مجاناً"),
                 checked = settings.imdbEnrichmentEnabled,
                 onCheckedChange = viewModel::setImdbEnrichment,
             )
@@ -6127,14 +6140,14 @@ private fun MobileSettingsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Optional Free API Keys", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(value = tmdbKey, onValueChange = { tmdbKey = it }, label = { Text("TMDB API Key (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = omdbKey, onValueChange = { omdbKey = it }, label = { Text("OMDb API Key (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(tr("Optional Free API Keys", "مفاتيح API مجانية (اختياري)"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = tmdbKey, onValueChange = { tmdbKey = it }, label = { Text(tr("TMDB API Key (Optional)", "مفتاح TMDB API (اختياري)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = omdbKey, onValueChange = { omdbKey = it }, label = { Text(tr("OMDb API Key (Optional)", "مفتاح OMDb API (اختياري)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(
                         onClick = { viewModel.saveOptionalKeys(tmdbKey, omdbKey) },
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                     ) {
-                        Text("Save Keys", fontWeight = FontWeight.Bold)
+                        Text(tr("Save Keys", "حفظ المفاتيح"), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -6143,12 +6156,12 @@ private fun MobileSettingsScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("JSON Scraper Manager (Admin Only)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                        Text("${providers.size} provider(s) configured • Auto-syncs every 12h", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text(tr("JSON Scraper Manager (Admin Only)", "إدارة مزوّدي JSON (للمشرف فقط)"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text(tr("${providers.size} provider(s) configured • Auto-syncs every 12h", "${providers.size} مزوّد مُعدّ • مزامنة تلقائية كل 12 ساعة"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = providersUrl,
                         onValueChange = { providersUrl = it },
-                        label = { Text("providers.json URL (from Internet)") },
+                        label = { Text(tr("providers.json URL (from Internet)", "رابط providers.json (من الإنترنت)")) },
                         placeholder = { Text("https://example.com/providers.json") },
                         singleLine = true,
                         enabled = !scraperImportState.isLoading,
@@ -6175,9 +6188,9 @@ private fun MobileSettingsScreen(
                                         color = GlobeColors.OnPrimary,
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Importing...", fontWeight = FontWeight.Bold)
+                                    Text(tr("Importing...", "جارٍ الاستيراد..."), fontWeight = FontWeight.Bold)
                                 } else {
-                                    Text("Import URL", fontWeight = FontWeight.Bold)
+                                    Text(tr("Import URL", "استيراد الرابط"), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -6186,7 +6199,7 @@ private fun MobileSettingsScreen(
                                 onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                 enabled = !scraperImportState.isLoading,
                             ) {
-                                Text("Pick .json File", color = GlobeColors.OnSurface)
+                                Text(tr("Pick .json File", "اختيار ملف .json"), color = GlobeColors.OnSurface)
                             }
                         }
                         item {
@@ -6194,7 +6207,7 @@ private fun MobileSettingsScreen(
                                 onClick = viewModel::syncDefaultProvidersNow,
                                 enabled = !scraperImportState.isLoading,
                             ) {
-                                Text("Sync GitHub", color = GlobeColors.ElectricCyan)
+                                Text(tr("Sync GitHub", "مزامنة GitHub"), color = GlobeColors.ElectricCyan)
                             }
                         }
                     }
@@ -6236,7 +6249,7 @@ private fun MobileSettingsScreen(
                     OutlinedTextField(
                         value = providersJson,
                         onValueChange = { providersJson = it },
-                        label = { Text("Or paste providers.json ([...], {...}, or {\"providers\":[...]})") },
+                        label = { Text(tr("Or paste providers.json ([...], {...}, or {\"providers\":[...]})", "أو الصق محتوى providers.json")) },
                         maxLines = 3,
                         enabled = !scraperImportState.isLoading,
                         modifier = Modifier.fillMaxWidth(),
@@ -6246,7 +6259,7 @@ private fun MobileSettingsScreen(
                         enabled = !scraperImportState.isLoading,
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.OnSurface),
                     ) {
-                        Text("Import Pasted JSON")
+                        Text(tr("Import Pasted JSON", "استيراد JSON الملصوق"))
                     }
                     if (providers.isNotEmpty()) {
                         val onlineCnt = providerHealth.values.count { it.status == ProviderHealthStatus.ONLINE }
@@ -6263,17 +6276,17 @@ private fun MobileSettingsScreen(
                                 enabled = !isCheckingHealth,
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text(if (isCheckingHealth) "Checking (${providers.size})..." else "Check All Status (${providers.size})", fontSize = 12.sp)
+                                Text(if (isCheckingHealth) tr("Checking (${providers.size})...", "جارٍ الفحص (${providers.size})...") else tr("Check All Status (${providers.size})", "فحص حالة الجميع (${providers.size})"), fontSize = 12.sp)
                             }
                             if (downCnt + blockedCnt > 0) {
                                 OutlinedButton(onClick = { viewModel.disableDownProviders() }) {
-                                    Text("Disable Down (${downCnt + blockedCnt})", color = GlobeColors.Error, fontSize = 11.sp)
+                                    Text(tr("Disable Down (${downCnt + blockedCnt})", "تعطيل المتوقفة (${downCnt + blockedCnt})"), color = GlobeColors.Error, fontSize = 11.sp)
                                 }
                             }
                         }
                         if (providerHealth.isNotEmpty()) {
                             Text(
-                                text = "● $onlineCnt Online   ↻ $movedCnt Domain Changed   ⚠ $blockedCnt Blocked   ✕ $downCnt Down",
+                                text = tr("● $onlineCnt Online   ↻ $movedCnt Domain Changed   ⚠ $blockedCnt Blocked   ✕ $downCnt Down", "● $onlineCnt يعمل   ↻ $movedCnt تغيّر النطاق   ⚠ $blockedCnt محظور   ✕ $downCnt متوقف"),
                                 color = GlobeColors.OnSurfaceVariant,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -6323,7 +6336,7 @@ private fun MobileSettingsScreen(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { viewModel.testProvider(p) }) {
-                                    Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                    Text(tr("Test", "اختبار"), color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                 }
                                 Switch(
                                     checked = p.enabled,
@@ -6342,44 +6355,74 @@ private fun MobileSettingsScreen(
         }
 
         // ── SYSTEM ──
-        item { SettingsSectionHeader("SYSTEM") }
+        item { SettingsSectionHeader(tr("SYSTEM", "النظام")) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Check for Updates", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                    Text(tr("Check for Updates", "التحقق من التحديثات"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                     Text(
-                        "Installed: v${updateViewModel.installedVersionName} (code ${updateViewModel.installedVersionCode}) • Auto-checks on startup",
+                        tr("Installed: v${updateViewModel.installedVersionName} (code ${updateViewModel.installedVersionCode}) • Auto-checks on startup", "المثبّت: v${updateViewModel.installedVersionName} (الرمز ${updateViewModel.installedVersionCode}) • فحص تلقائي عند التشغيل"),
                         color = GlobeColors.OnSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Button(
                             onClick = { updateViewModel.checkForUpdate(AppPlatform.MOBILE, silentOnError = false) },
+                            modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                         ) {
                             Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Check for Updates", fontWeight = FontWeight.Bold)
+                            Text(
+                                tr("Check for Updates", "فحص التحديثات"),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         if (updateState is UpdateState.UpdateAvailable || updateState is UpdateState.ReadyToInstall) {
-                            OutlinedButton(onClick = updateViewModel::openUpdateDialog) {
-                                Text("Update Now", color = Color(0xFFF5C518))
+                            OutlinedButton(
+                                onClick = updateViewModel::openUpdateDialog,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    tr("Update Now", "تحديث الآن"),
+                                    color = Color(0xFFF5C518),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         } else if (updateState is UpdateState.UpToDate) {
-                            OutlinedButton(onClick = { updateViewModel.forceReinstallLatest(AppPlatform.MOBILE) }) {
-                                Text("Reinstall Latest", color = GlobeColors.ElectricCyan)
+                            OutlinedButton(
+                                onClick = { updateViewModel.forceReinstallLatest(AppPlatform.MOBILE) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    tr("Reinstall Latest", "إعادة تثبيت الأحدث"),
+                                    color = GlobeColors.ElectricCyan,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                     when (val st = updateState) {
-                        is UpdateState.Checking -> Text("Checking for updates...", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
-                        is UpdateState.UpToDate -> Text("You are up to date (v${st.currentVersionName})", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
-                        is UpdateState.UpdateAvailable -> Text("New version available: v${st.manifest.versionName}", color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)
+                        is UpdateState.Checking -> Text(tr("Checking for updates...", "جارٍ التحقق من التحديثات..."), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                        is UpdateState.UpToDate -> Text(tr("You are up to date (v${st.currentVersionName})", "تطبيقك محدّث إلى آخر إصدار (v${st.currentVersionName})"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                        is UpdateState.UpdateAvailable -> Text(tr("New version available: v${st.manifest.versionName}", "يتوفر إصدار جديد: v${st.manifest.versionName}"), color = Color(0xFFF5C518), fontWeight = FontWeight.Bold)
                         is UpdateState.Downloading -> {
                             LinearProgressIndicator(progress = { st.progressPercent / 100f }, modifier = Modifier.fillMaxWidth(), color = GlobeColors.ElectricCyan)
-                            Text("Downloading update... ${st.progressPercent}%", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                            Text(tr("Downloading update... ${st.progressPercent}%", "جارٍ تحميل التحديث... ${st.progressPercent}%"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
                         }
-                        is UpdateState.ReadyToInstall -> Text("Update downloaded — tap Update Now to install.", color = Color(0xFFF5C518), style = MaterialTheme.typography.bodySmall)
+                        is UpdateState.ReadyToInstall -> Text(tr("Update downloaded — tap Update Now to install.", "تم تحميل التحديث — اضغط تحديث الآن للتثبيت."), color = Color(0xFFF5C518), style = MaterialTheme.typography.bodySmall)
                         is UpdateState.Error -> Text(st.message, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall)
                         UpdateState.Idle -> Unit
                     }
@@ -6388,23 +6431,23 @@ private fun MobileSettingsScreen(
         }
         item {
             SettingsClickTile(
-                title = "Clear IMDb & Metadata Cache",
-                subtitle = "Free up local storage and refresh movie info",
+                title = tr("Clear IMDb & Metadata Cache", "مسح ذاكرة التخزين المؤقت للبيانات"),
+                subtitle = tr("Free up local storage and refresh movie info", "تحرير المساحة المحلية وتحديث معلومات الأفلام"),
                 onClick = viewModel::clearMetadataCache,
             )
         }
         item {
             SettingsClickTile(
-                title = "Reset All Settings",
-                subtitle = "Restore default playback, subtitle, and display options",
+                title = tr("Reset All Settings", "إعادة ضبط جميع الإعدادات"),
+                subtitle = tr("Restore default playback, subtitle, and display options", "استعادة إعدادات التشغيل والترجمة والعرض الافتراضية"),
                 onClick = viewModel::resetAllSettings,
             )
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("About Globe IPTV", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
-                    Text("Version ${updateViewModel.installedVersionName} • Author: Gamal Farag", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(tr("About Globe IPTV", "حول Globe IPTV"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                    Text(tr("Version ${updateViewModel.installedVersionName} • Author: Gamal Farag", "الإصدار ${updateViewModel.installedVersionName} • المطور: جمال فرج"), color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Text("Android 8.0+ • 1M-Entry FTS5 Engine • Free IMDb / Cinemeta / TVmaze / TMDB", color = GlobeColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -6474,7 +6517,7 @@ private fun MobileAccountScreen(
     ) {
         item {
             Text(
-                text = stringResource(R.string.nav_account),
+                text = tr("Account", "الحساب"),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Black,
                 color = GlobeColors.OnSurface,
@@ -6523,19 +6566,19 @@ private fun MobileAccountScreen(
                                     )
                                     val plan = settings.effectivePlan
                                     val expLabel = when {
-                                        settings.isAdminSignedIn -> "Admin • All Features"
-                                        settings.planExpiresAt <= 0L -> "Lifetime"
+                                        settings.isAdminSignedIn -> tr("Admin • All Features", "مشرف • جميع المميزات")
+                                        settings.planExpiresAt <= 0L -> tr("Lifetime", "مدى الحياة")
                                         else -> "Exp: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(settings.planExpiresAt))}"
                                     }
-                                    val provLabel = if (plan.maxProviders < 0) "Unlimited providers" else "${plan.maxProviders} providers"
+                                    val provLabel = if (plan.maxProviders < 0) tr("Unlimited providers", "مزوّدون غير محدودين") else tr("${plan.maxProviders} providers", "${plan.maxProviders} مزوّد")
                                     val perks = buildList {
                                         add(provLabel)
-                                        if (plan.canCast) add("Cast")
-                                        if (plan.canDownload) add("Downloads")
-                                        if (plan.canLiveTv) add("Live TV")
+                                        if (plan.canCast) add(tr("Cast", "البث للتلفزيون"))
+                                        if (plan.canDownload) add(tr("Downloads", "التحميلات"))
+                                        if (plan.canLiveTv) add(tr("Live TV", "بث مباشر"))
                                     }.joinToString(" • ")
                                     Text(
-                                        text = "${plan.label.uppercase()} ($expLabel) • $perks",
+                                        text = "${plan.localizedLabel(LocalIsArabic.current).uppercase()} ($expLabel) • $perks",
                                         color = if (settings.isAdminSignedIn || plan == com.globeiptv.core.model.SubscriptionPlan.ULTRA) Color(0xFFF5C518) else GlobeColors.ElectricCyan,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
@@ -6543,7 +6586,7 @@ private fun MobileAccountScreen(
                                 }
                             }
                             OutlinedButton(onClick = viewModel::signOut) {
-                                Text("Sign Out", color = GlobeColors.OnSurface)
+                                Text(tr("Sign Out", "تسجيل الخروج"), color = GlobeColors.OnSurface)
                             }
                         }
                         var showChangePassword by remember { mutableStateOf(false) }
@@ -6572,7 +6615,7 @@ private fun MobileAccountScreen(
                                     contentColor = GlobeColors.OnPrimary,
                                 ),
                             ) {
-                                Text("Sync Cloud Now", fontWeight = FontWeight.Bold)
+                                Text(tr("Sync Cloud Now", "مزامنة السحابة الآن"), fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -6582,7 +6625,7 @@ private fun MobileAccountScreen(
                                 enabled = !authState.isBusy,
                             ) {
                                 Text(
-                                    text = if (showChangePassword) "Hide Password" else "Change Password",
+                                    text = if (showChangePassword) tr("Hide Password", "إخفاء كلمة المرور") else tr("Change Password", "تغيير كلمة المرور"),
                                     color = GlobeColors.ElectricCyan,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -6592,7 +6635,7 @@ private fun MobileAccountScreen(
                             OutlinedTextField(
                                 value = currentPasswordInput,
                                 onValueChange = { currentPasswordInput = it; localPasswordError = null },
-                                label = { Text("Current Password") },
+                                label = { Text(tr("Current Password", "كلمة المرور الحالية")) },
                                 singleLine = true,
                                 enabled = !authState.isBusy,
                                 visualTransformation = PasswordVisualTransformation(),
@@ -6601,7 +6644,7 @@ private fun MobileAccountScreen(
                             OutlinedTextField(
                                 value = newPasswordInput,
                                 onValueChange = { newPasswordInput = it; localPasswordError = null },
-                                label = { Text("New Password (min 4 chars)") },
+                                label = { Text(tr("New Password (min 4 chars)", "كلمة المرور الجديدة (4 أحرف على الأقل)")) },
                                 singleLine = true,
                                 enabled = !authState.isBusy,
                                 visualTransformation = PasswordVisualTransformation(),
@@ -6610,7 +6653,7 @@ private fun MobileAccountScreen(
                             OutlinedTextField(
                                 value = confirmPasswordInput,
                                 onValueChange = { confirmPasswordInput = it; localPasswordError = null },
-                                label = { Text("Confirm New Password") },
+                                label = { Text(tr("Confirm New Password", "تأكيد كلمة المرور الجديدة")) },
                                 singleLine = true,
                                 enabled = !authState.isBusy,
                                 visualTransformation = PasswordVisualTransformation(),
@@ -6619,12 +6662,13 @@ private fun MobileAccountScreen(
                             localPasswordError?.let { err ->
                                 Text(err, color = GlobeColors.Error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                             }
+                            val isArabic = LocalIsArabic.current
                             Button(
                                 onClick = {
                                     when {
-                                        currentPasswordInput.isBlank() -> localPasswordError = "Enter your current password"
-                                        newPasswordInput.length < 4 -> localPasswordError = "New password must be at least 4 characters"
-                                        newPasswordInput != confirmPasswordInput -> localPasswordError = "New passwords do not match"
+                                        currentPasswordInput.isBlank() -> localPasswordError = trLang(isArabic, "Enter your current password", "أدخل كلمة المرور الحالية")
+                                        newPasswordInput.length < 4 -> localPasswordError = trLang(isArabic, "New password must be at least 4 characters", "يجب أن تتكون كلمة المرور الجديدة من 4 أحرف على الأقل")
+                                        newPasswordInput != confirmPasswordInput -> localPasswordError = trLang(isArabic, "New passwords do not match", "كلمتا المرور الجديدتان غير متطابقتين")
                                         else -> {
                                             localPasswordError = null
                                             viewModel.changeOnlinePassword(currentPasswordInput, newPasswordInput)
@@ -6638,7 +6682,7 @@ private fun MobileAccountScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GlobeColors.OnPrimary, strokeWidth = 2.dp)
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text("Update Password", fontWeight = FontWeight.Bold)
+                                Text(tr("Update Password", "تحديث كلمة المرور"), fontWeight = FontWeight.Bold)
                             }
                         }
                     } else {
@@ -6646,7 +6690,7 @@ private fun MobileAccountScreen(
                             FilterChip(
                                 selected = !isRegisterMode,
                                 onClick = { isRegisterMode = false },
-                                label = { Text("Sign In", fontWeight = FontWeight.Bold) },
+                                label = { Text(tr("Sign In", "تسجيل الدخول"), fontWeight = FontWeight.Bold) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GlobeColors.ElectricCyan,
                                     selectedLabelColor = GlobeColors.OnPrimary,
@@ -6655,7 +6699,7 @@ private fun MobileAccountScreen(
                             FilterChip(
                                 selected = isRegisterMode,
                                 onClick = { isRegisterMode = true },
-                                label = { Text("Create Account", fontWeight = FontWeight.Bold) },
+                                label = { Text(tr("Create Account", "إنشاء حساب"), fontWeight = FontWeight.Bold) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = GlobeColors.ElectricCyan,
                                     selectedLabelColor = GlobeColors.OnPrimary,
@@ -6664,9 +6708,9 @@ private fun MobileAccountScreen(
                         }
                         Text(
                             text = if (isRegisterMode) {
-                                "Create your personal Globe IPTV cloud account."
+                                tr("Create your personal Globe IPTV cloud account.", "أنشئ حسابك السحابي الشخصي في Globe IPTV.")
                             } else {
-                                "Sign in with your personal account or Admin account (navarisun)."
+                                tr("Sign in with your personal account or Admin account (navarisun).", "سجّل الدخول بحسابك الشخصي أو حساب المشرف.")
                             },
                             color = GlobeColors.OnSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
@@ -6674,7 +6718,7 @@ private fun MobileAccountScreen(
                         OutlinedTextField(
                             value = usernameInput,
                             onValueChange = { usernameInput = it },
-                            label = { Text("Username") },
+                            label = { Text(tr("Username", "اسم المستخدم")) },
                             singleLine = true,
                             enabled = !authState.isBusy,
                             modifier = Modifier.fillMaxWidth(),
@@ -6682,7 +6726,7 @@ private fun MobileAccountScreen(
                         OutlinedTextField(
                             value = passwordInput,
                             onValueChange = { passwordInput = it },
-                            label = { Text("Password") },
+                            label = { Text(tr("Password", "كلمة المرور")) },
                             singleLine = true,
                             enabled = !authState.isBusy,
                             visualTransformation = PasswordVisualTransformation(),
@@ -6703,7 +6747,7 @@ private fun MobileAccountScreen(
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = GlobeColors.OnPrimary, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                             }
-                            Text(if (isRegisterMode) "Create Account" else "Sign In", fontWeight = FontWeight.Bold)
+                            Text(if (isRegisterMode) tr("Create Account", "إنشاء حساب") else tr("Sign In", "تسجيل الدخول"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -6712,7 +6756,7 @@ private fun MobileAccountScreen(
 
         // ── ADMIN-ONLY CLOUD USER MANAGEMENT (CLOUDFLARE D1) ──
         if (settings.isAdminSignedIn) {
-            item { SettingsSectionHeader("ADMIN — CLOUD USERS (CLOUDFLARE D1)") }
+            item { SettingsSectionHeader(tr("ADMIN — CLOUD USERS (CLOUDFLARE D1)", "المشرف — مستخدمو السحابة")) }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -6722,20 +6766,20 @@ private fun MobileAccountScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Total Users: ${adminUsers.total}",
+                                text = tr("Total Users: ${adminUsers.total}", "إجمالي المستخدمين: ${adminUsers.total}"),
                                 color = Color(0xFFF5C518),
                                 fontWeight = FontWeight.Black,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             TextButton(onClick = { viewModel.loadAdminUsers(userSearchQuery) }) {
-                                Text("Refresh", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                                Text(tr("Refresh", "تحديث"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = userSearchQuery,
                                 onValueChange = { userSearchQuery = it },
-                                label = { Text("Search username...") },
+                                label = { Text(tr("Search username...", "ابحث باسم المستخدم...")) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
@@ -6743,7 +6787,7 @@ private fun MobileAccountScreen(
                                 onClick = { viewModel.loadAdminUsers(userSearchQuery) },
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text("Find", fontWeight = FontWeight.Bold)
+                                Text(tr("Find", "بحث"), fontWeight = FontWeight.Bold)
                             }
                         }
                         if (adminUsers.isLoading) {
@@ -6777,13 +6821,13 @@ private fun MobileAccountScreen(
                                         )
                                     }
                                     val expText = when {
-                                        u.isAdmin -> "All Features"
-                                        u.plan.equals("free", ignoreCase = true) -> "2 Providers"
-                                        u.planExpiresAt <= 0L -> "Lifetime"
+                                        u.isAdmin -> tr("All Features", "جميع المميزات")
+                                        u.plan.equals("free", ignoreCase = true) -> tr("2 Providers", "مزوّدان")
+                                        u.planExpiresAt <= 0L -> tr("Lifetime", "مدى الحياة")
                                         else -> "Exp: ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(u.planExpiresAt))}"
                                     }
                                     Text(
-                                        text = "${if (u.isActive) "Active" else "Suspended"} • $expText",
+                                        text = "${if (u.isActive) tr("Active", "نشط") else tr("Suspended", "موقوف")} • $expText",
                                         color = if (u.isActive) Color(0xFF4ADE80) else GlobeColors.Error,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -6793,7 +6837,7 @@ private fun MobileAccountScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         TextButton(onClick = { viewModel.setAdminUserRole(u.id, !u.isAdmin) }) {
                                             Text(
-                                                text = if (u.isAdmin) "Set User" else "Make Admin",
+                                                text = if (u.isAdmin) tr("Set User", "جعله مستخدماً") else tr("Make Admin", "جعله مشرفاً"),
                                                 color = Color(0xFFF5C518),
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -6812,7 +6856,7 @@ private fun MobileAccountScreen(
                                         }
                                     }
                                 } else {
-                                    Text("(You)", color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
+                                    Text(tr("(You)", "(أنت)"), color = GlobeColors.OnSurfaceVariant, fontSize = 11.sp)
                                 }
                             }
                             if (!isSelf && !u.isAdmin) {
@@ -6849,7 +6893,7 @@ private fun MobileAccountScreen(
             }
 
             // ── ADMIN-ONLY PROVIDER LAB & JSON FILE EXPORT ──
-            item { SettingsSectionHeader("ADMIN — PROVIDER LAB & EXPORT") }
+            item { SettingsSectionHeader(tr("ADMIN — PROVIDER LAB & EXPORT", "المشرف — مختبر المزوّدين والتصدير")) }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -6859,14 +6903,14 @@ private fun MobileAccountScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("Provider Lab", color = Color(0xFFF5C518), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-                                Text("Create, auto-detect, test, and export providers.json", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                                Text(tr("Provider Lab", "مختبر المزوّدين"), color = Color(0xFFF5C518), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+                                Text(tr("Create, auto-detect, test, and export providers.json", "إنشاء واكتشاف تلقائي واختبار وتصدير providers.json"), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                             }
                             Button(
                                 onClick = { viewModel.openProviderLab(null) },
                                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                             ) {
-                                Text("+ New Lab", fontWeight = FontWeight.Bold)
+                                Text(tr("+ New Lab", "+ مزوّد جديد"), fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -6879,7 +6923,7 @@ private fun MobileAccountScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Selected: ${selectedProviderIds.size} / ${providers.size}",
+                                    text = tr("Selected: ${selectedProviderIds.size} / ${providers.size}", "المحدد: ${selectedProviderIds.size} / ${providers.size}"),
                                     color = GlobeColors.ElectricCyan,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
@@ -6889,7 +6933,7 @@ private fun MobileAccountScreen(
                                         selectedProviderIds = if (allSelected) emptySet() else providers.map { it.id }.toSet()
                                     },
                                 ) {
-                                    Text(if (allSelected) "Unselect All" else "Select All", color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
+                                    Text(if (allSelected) tr("Unselect All", "إلغاء تحديد الكل") else tr("Select All", "تحديد الكل"), color = GlobeColors.ElectricCyan, fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -6900,7 +6944,7 @@ private fun MobileAccountScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50), contentColor = Color.White),
                                 ) {
                                     Text(
-                                        text = if (isPublishingToGitHub) "Publishing..." else "Publish to GitHub",
+                                        text = if (isPublishingToGitHub) tr("Publishing...", "جارٍ النشر...") else tr("Publish to GitHub", "نشر على GitHub"),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                     )
@@ -6910,7 +6954,7 @@ private fun MobileAccountScreen(
                                     enabled = selectedProviderIds.isNotEmpty(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color.Black),
                                 ) {
-                                    Text("Export JSON", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(tr("Export JSON", "تصدير JSON"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -6920,7 +6964,7 @@ private fun MobileAccountScreen(
                                     },
                                     enabled = selectedProviderIds.isNotEmpty(),
                                 ) {
-                                    Text("Copy", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                    Text(tr("Copy", "نسخ"), color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -6934,7 +6978,7 @@ private fun MobileAccountScreen(
                                     },
                                     enabled = selectedProviderIds.isNotEmpty(),
                                 ) {
-                                    Text("Share", color = GlobeColors.OnSurface, fontSize = 12.sp)
+                                    Text(tr("Share", "مشاركة"), color = GlobeColors.OnSurface, fontSize = 12.sp)
                                 }
                             }
 
@@ -6992,16 +7036,16 @@ private fun MobileAccountScreen(
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         TextButton(onClick = { viewModel.openProviderLab(p) }) {
-                                            Text("Lab", color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text(tr("Lab", "مختبر"), color = Color(0xFFF5C518), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
                                         TextButton(onClick = { viewModel.testProvider(p) }) {
-                                            Text("Test", color = GlobeColors.ElectricCyan, fontSize = 12.sp)
+                                            Text(tr("Test", "اختبار"), color = GlobeColors.ElectricCyan, fontSize = 12.sp)
                                         }
                                     }
                                 }
                             }
                         } else {
-                            Text("No providers yet. Tap '+ New Lab' to build one.", color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
+                            Text(tr("No providers yet. Tap '+ New Lab' to build one.", "لا يوجد مزوّدون بعد. اضغط «+ مزوّد جديد» لإنشاء واحد."), color = GlobeColors.OnSurfaceVariant, fontSize = 12.sp)
                         }
                     }
                 }
@@ -7013,11 +7057,11 @@ private fun MobileAccountScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = GlobeColors.SurfaceContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Change Account Password", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                        Text(tr("Change Account Password", "تغيير كلمة مرور الحساب"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
                             value = currentPassInput,
                             onValueChange = { currentPassInput = it },
-                            label = { Text("Current Password") },
+                            label = { Text(tr("Current Password", "كلمة المرور الحالية")) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
@@ -7025,7 +7069,7 @@ private fun MobileAccountScreen(
                         OutlinedTextField(
                             value = newPassInput,
                             onValueChange = { newPassInput = it },
-                            label = { Text("New Password (min 4 chars)") },
+                            label = { Text(tr("New Password (min 4 chars)", "كلمة المرور الجديدة (4 أحرف على الأقل)")) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
@@ -7039,7 +7083,7 @@ private fun MobileAccountScreen(
                             enabled = !authState.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.ElectricCyan),
                         ) {
-                            Text("Update Password")
+                            Text(tr("Update Password", "تحديث كلمة المرور"))
                         }
                     }
                 }
@@ -7070,7 +7114,7 @@ private fun ProviderLabDialog(
         containerColor = GlobeColors.SurfaceContainer,
         title = {
             Text(
-                "Admin Provider Lab & Auto-Detector",
+                tr("Admin Provider Lab & Auto-Detector", "مختبر المزوّدين والاكتشاف التلقائي"),
                 color = GlobeColors.ElectricCyan,
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
@@ -7084,11 +7128,11 @@ private fun ProviderLabDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // 1. Auto-Detector
-                Text("1. Auto-Detect Site", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(tr("1. Auto-Detect Site", "1. اكتشاف الموقع تلقائياً"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 OutlinedTextField(
                     value = state.autoDetectUrl,
                     onValueChange = { viewModel.updateLabInputs(autoDetectUrl = it) },
-                    label = { Text("Site / Search / Embed URL") },
+                    label = { Text(tr("Site / Search / Embed URL", "رابط الموقع / البحث / التضمين")) },
                     placeholder = { Text("https://site.com/?s=Dune or https://vidsrc.to/embed/movie/tt1160419") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -7103,25 +7147,25 @@ private fun ProviderLabDialog(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GlobeColors.OnPrimary)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Auto-Detect Selectors, Regex & Mode", fontWeight = FontWeight.Bold)
+                    Text(tr("Auto-Detect Selectors, Regex & Mode", "اكتشاف المحددات والنمط تلقائياً"), fontWeight = FontWeight.Bold)
                 }
 
                 HorizontalDivider(color = GlobeColors.OutlineVariant)
 
                 // 2. Test Target
-                Text("2. Live Test Target", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(tr("2. Live Test Target", "2. هدف الاختبار المباشر"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = state.testTitle,
                         onValueChange = { viewModel.updateLabInputs(testTitle = it) },
-                        label = { Text("Title") },
+                        label = { Text(tr("Title", "العنوان")) },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f),
                     )
                     OutlinedTextField(
                         value = state.testYear,
                         onValueChange = { viewModel.updateLabInputs(testYear = it) },
-                        label = { Text("Year") },
+                        label = { Text(tr("Year", "السنة")) },
                         singleLine = true,
                         modifier = Modifier.weight(0.7f),
                     )
@@ -7137,7 +7181,7 @@ private fun ProviderLabDialog(
                     FilterChip(
                         selected = state.testIsSeries,
                         onClick = { viewModel.updateLabInputs(testIsSeries = !state.testIsSeries) },
-                        label = { Text(if (state.testIsSeries) "Series" else "Movie") },
+                        label = { Text(if (state.testIsSeries) tr("Series", "مسلسل") else tr("Movie", "فيلم")) },
                     )
                 }
                 if (state.testIsSeries) {
@@ -7145,14 +7189,14 @@ private fun ProviderLabDialog(
                         OutlinedTextField(
                             value = state.testSeason,
                             onValueChange = { viewModel.updateLabInputs(testSeason = it) },
-                            label = { Text("Season") },
+                            label = { Text(tr("Season", "الموسم")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = state.testEpisode,
                             onValueChange = { viewModel.updateLabInputs(testEpisode = it) },
-                            label = { Text("Episode") },
+                            label = { Text(tr("Episode", "الحلقة")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -7164,7 +7208,7 @@ private fun ProviderLabDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.SurfaceContainerHigh, contentColor = GlobeColors.ElectricCyan),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Run Step-by-Step Diagnostic Trace", fontWeight = FontWeight.Bold)
+                    Text(tr("Run Step-by-Step Diagnostic Trace", "تشغيل الفحص التشخيصي خطوة بخطوة"), fontWeight = FontWeight.Bold)
                 }
 
                 // 3. Diagnostic Trace Output
@@ -7198,7 +7242,7 @@ private fun ProviderLabDialog(
                 HorizontalDivider(color = GlobeColors.OutlineVariant)
 
                 // 4. Live Config Editor
-                Text("3. Provider Config Editor", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(tr("3. Provider Config Editor", "3. محرر إعدادات المزوّد"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(modes) { m ->
                         FilterChip(
@@ -7293,7 +7337,7 @@ private fun ProviderLabDialog(
                 HorizontalDivider(color = GlobeColors.OutlineVariant)
 
                 // 5. Generated JSON Ready for providers.json
-                Text("4. Generated JSON (Ready for providers.json)", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(tr("4. Generated JSON (Ready for providers.json)", "4. ملف JSON الناتج (جاهز لـ providers.json)"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7316,7 +7360,7 @@ private fun ProviderLabDialog(
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Copy Provider JSON", color = GlobeColors.ElectricCyan, fontSize = 11.sp)
+                        Text(tr("Copy Provider JSON", "نسخ JSON المزوّد"), color = GlobeColors.ElectricCyan, fontSize = 11.sp)
                     }
                     OutlinedButton(
                         onClick = {
@@ -7325,7 +7369,7 @@ private fun ProviderLabDialog(
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Copy Full File", color = GlobeColors.OnSurface, fontSize = 11.sp)
+                        Text(tr("Copy Full File", "نسخ الملف بالكامل"), color = GlobeColors.OnSurface, fontSize = 11.sp)
                     }
                 }
                 copyFeedback?.let { fb ->
@@ -7338,12 +7382,12 @@ private fun ProviderLabDialog(
                 onClick = viewModel::saveLabDraft,
                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
             ) {
-                Text("Save Provider", fontWeight = FontWeight.Bold)
+                Text(tr("Save Provider", "حفظ المزوّد"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = viewModel::closeProviderLab) {
-                Text("Close", color = GlobeColors.OnSurface)
+                Text(tr("Close", "إغلاق"), color = GlobeColors.OnSurface)
             }
         },
     )
@@ -7478,7 +7522,7 @@ private fun MobileUpdateDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color(0xFFF5C518))
-                Text("Update Available — v${manifest.versionName}", color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
+                Text(tr("Update Available — v${manifest.versionName}", "يتوفر تحديث — v${manifest.versionName}"), color = GlobeColors.OnSurface, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -7493,10 +7537,10 @@ private fun MobileUpdateDialog(
                         modifier = Modifier.fillMaxWidth(),
                         color = GlobeColors.ElectricCyan,
                     )
-                    Text("Downloading APK... ${state.progressPercent}%", color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
+                    Text(tr("Downloading APK... ${state.progressPercent}%", "جارٍ تحميل التحديث... ${state.progressPercent}%"), color = GlobeColors.ElectricCyan, style = MaterialTheme.typography.bodySmall)
                 }
                 if (state is UpdateState.ReadyToInstall) {
-                    Text("Download complete! Tap Install Now to update without losing your data.", color = GlobeColors.ElectricCyan)
+                    Text(tr("Download complete! Tap Install Now to update without losing your data.", "اكتمل التحميل! اضغط «تثبيت الآن» للتحديث دون فقدان بياناتك."), color = GlobeColors.ElectricCyan)
                 }
             }
         },
@@ -7507,7 +7551,7 @@ private fun MobileUpdateDialog(
                         onClick = onDownload,
                         colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
                     ) {
-                        Text("Update Now", fontWeight = FontWeight.Bold)
+                        Text(tr("Update Now", "تحديث الآن"), fontWeight = FontWeight.Bold)
                     }
                 }
                 is UpdateState.ReadyToInstall -> {
@@ -7515,7 +7559,7 @@ private fun MobileUpdateDialog(
                         onClick = onInstall,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5C518), contentColor = Color(0xFF0A0A0F)),
                     ) {
-                        Text("Install Now", fontWeight = FontWeight.Black)
+                        Text(tr("Install Now", "تثبيت الآن"), fontWeight = FontWeight.Black)
                     }
                 }
                 else -> Unit
@@ -7524,7 +7568,7 @@ private fun MobileUpdateDialog(
         dismissButton = {
             if (!manifest.forceUpdate && state !is UpdateState.Downloading) {
                 TextButton(onClick = onDismiss) {
-                    Text("Later", color = GlobeColors.OnSurfaceVariant)
+                    Text(tr("Later", "لاحقاً"), color = GlobeColors.OnSurfaceVariant)
                 }
             }
         },
@@ -7548,7 +7592,7 @@ private fun MobileAdultPinScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = if (unlocked) "Adult Section Unlocked" else if (viewModel.isPinConfigured) "Enter 4-Digit PIN" else "Create 4-Digit PIN",
+            text = if (unlocked) tr("Adult Section Unlocked", "تم فتح القسم المحمي") else if (viewModel.isPinConfigured) tr("Enter 4-Digit PIN", "أدخل الرمز السري (4 أرقام)") else tr("Create 4-Digit PIN", "أنشئ رمزاً سرياً (4 أرقام)"),
             style = MaterialTheme.typography.titleLarge,
             color = GlobeColors.OnSurface,
         )
@@ -7573,7 +7617,7 @@ private fun MobileAdultPinScreen(
                 onClick = viewModel::lock,
                 colors = ButtonDefaults.buttonColors(containerColor = GlobeColors.ElectricCyan, contentColor = GlobeColors.OnPrimary),
             ) {
-                Text("Lock Adult Section")
+                Text(tr("Lock Adult Section", "قفل القسم المحمي"))
             }
         } else {
             val rows = listOf(listOf('1', '2', '3'), listOf('4', '5', '6'), listOf('7', '8', '9'), listOf('C', '0', '<'))
