@@ -1,11 +1,11 @@
 {
-  "versionCode": 46,
-  "versionName": "1.3.7.4",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.4/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.4/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.4: Automatic Cloud-Synced Trakt.tv connection across all your devices (Android Mobile, Android TV, and Samsung Tizen) via your Globe IPTV cloud account, with centralized server-side token refresh so connecting Trakt once on Mobile automatically connects your TV.",
-  "changelogAr": "الإصدار 1.3.7.4: مزامنة ربط Trakt.tv تلقائياً عبر حسابك السحابي في Globe IPTV بين الموبايل وAndroid TV وسامسونج Tizen مع تجديد مركزي للتوكن من السيرفر — اربط Trakt مرة واحدة من الموبايل وهيتوصل على التلفزيون أوتوماتيك.",
+  "versionCode": 47,
+  "versionName": "1.3.7.5",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.5/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.5/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.5: Major Chromecast streaming fix — adds Private Network Access (PNA) & full CORS headers to the local proxy, always proxies HLS & redirected streams with #EXTM3U content sniffing and disguised segment MIME normalization, fixes subtitle NetworkOnMainThreadException, suspends local playback before casting to avoid max_connections=1 drops, and adds detailed Cast error diagnostics.",
+  "changelogAr": "الإصدار 1.3.7.5: إصلاح جذري لمشكلة فصل البث على الكرومكاست بعد 10 ثوانٍ — إضافة ترويسات Private Network Access وCORS الكاملة للبروكسي المحلي، تمرير روابط HLS والروابط المُعاد توجيهها عبر البروكسي مع اكتشاف قوائم #EXTM3U والمقاطع المموّهة، إصلاح تحميل الترجمة في الخلفية، إيقاف اتصال الموبايل قبل البث لتفادي طرد السيرفر (max_connections=1)، ورسائل تشخيص أوضح للأخطاء.",
   "forceUpdate": false,
-  "sha256Mobile": "a0ee64f8de4451638f368fbade949d52e7cd96ce7f5a41da43ab986ae7adaab1",
-  "sha256Tv": "2ab385272a70a00955ec77f120b7aba1a6c3e7a45f0fe3e3116778805668da4a"
+  "sha256Mobile": "881c2aec3da573751627d38c85edd83eca988c3eb9fd043909267605ecbf44be",
+  "sha256Tv": "d3785b10598bfd9bc3af0ec4a6011d46fe891429653c8d8197fba40dc20b1a53"
 }

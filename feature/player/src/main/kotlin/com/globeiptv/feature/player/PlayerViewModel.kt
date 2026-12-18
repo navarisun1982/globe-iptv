@@ -592,6 +592,8 @@ class PlayerViewModel @Inject constructor(
         }
         val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
         val startPos = controller.currentPositionMs()
+        // Release local IPTV/CDN socket BEFORE probing & casting so max_connections=1 servers don't drop Chromecast
+        controller.suspendForCast()
         viewModelScope.launch {
             _castStatus.value = "Connecting to ${device.name}..."
             unifiedCastManager.castToChromecast(
@@ -608,6 +610,7 @@ class PlayerViewModel @Inject constructor(
                 controller.suspendForCast()
                 _castStatus.value = "✓ Casting to $devName"
             }.onFailure { err ->
+                controller.resumeFromCast(startPos)
                 _castStatus.value = "Chromecast failed: ${err.message}"
             }
         }

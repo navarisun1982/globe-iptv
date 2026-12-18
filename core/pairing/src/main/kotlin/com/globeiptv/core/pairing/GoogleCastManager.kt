@@ -122,12 +122,16 @@ class GoogleCastManager @Inject constructor(
     private var proxyExecutor: ExecutorService? = null
     private val activeUpstreamCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
     private var proxyWifiLock: WifiManager.WifiLock? = null
-    private val proxyPort = 8798
+    private val preferredProxyPort = 8798
+    @Volatile private var activeProxyPort = preferredProxyPort
     @Volatile private var proxyToken = ""
     @Volatile private var proxyTargetUrl = ""
     @Volatile private var proxyHeaders: Map<String, String> = emptyMap()
     @Volatile private var proxySubtitleUrl: String? = null
     @Volatile private var proxySubtitleVttCache: String? = null
+    @Volatile private var usedProxyForCurrentCast = false
+    @Volatile private var lastProxyError: String? = null
+    private val proxyHitCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val proxySegmentMap = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val proxySegmentCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
@@ -141,13 +145,14 @@ class GoogleCastManager @Inject constructor(
         val contentType: String,
         val hasCors: Boolean,
         val isActuallyHls: Boolean,
+        val wasRedirected: Boolean,
         val probeOk: Boolean,
     )
 
     private suspend fun probeStream(url: String, headers: Map<String, String>): StreamProbeResult = withContext(Dispatchers.IO) {
         val probeClient = okHttpClient.newBuilder()
-            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -164,21 +169,31 @@ class GoogleCastManager @Inject constructor(
                 if (!resp.isSuccessful && resp.code != 206) return@use null
                 val finalUrl = resp.request.url.toString()
                 val ct = resp.header("Content-Type").orEmpty()
+                val cleanCt = ct.substringBefore(";").trim().lowercase()
                 val acao = resp.header("Access-Control-Allow-Origin").orEmpty().trim()
-                val isHls = CastNetworkUtils.isHlsPlaylistUrl(finalUrl) || ct.contains("mpegurl", ignoreCase = true)
+                val isHls = CastNetworkUtils.isHlsPlaylistUrl(finalUrl) ||
+                    CastNetworkUtils.isHlsPlaylistUrl(url) ||
+                    ct.contains("mpegurl", ignoreCase = true)
+                val ambiguousCt = cleanCt.isBlank() ||
+                    cleanCt == "application/octet-stream" ||
+                    cleanCt == "binary/octet-stream" ||
+                    cleanCt.startsWith("text/plain")
+                // If Content-Type is ambiguous and URL doesn't say .m3u8, fall through to 256-byte sniff
+                if (!isHls && ambiguousCt) return@use null
                 StreamProbeResult(
                     finalUrl = finalUrl,
                     contentType = ct,
                     hasCors = acao == "*" || acao.startsWith("http", ignoreCase = true),
                     isActuallyHls = isHls,
+                    wasRedirected = !finalUrl.equals(url, ignoreCase = true),
                     probeOk = true,
                 )
             }
         }.getOrNull()
         if (headResult != null) return@withContext headResult
 
-        // Fallback: tiny 1-byte Range GET for servers that reject HEAD
-        val getBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-0")
+        // Fallback & content-sniff: small 256-byte Range GET for servers that reject HEAD or disguise #EXTM3U
+        val getBuilder = Request.Builder().url(url).get().header("Range", "bytes=0-255")
         hasUa = false
         headers.forEach { (k, v) ->
             if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
@@ -191,12 +206,28 @@ class GoogleCastManager @Inject constructor(
                 val finalUrl = resp.request.url.toString()
                 val ct = resp.header("Content-Type").orEmpty()
                 val acao = resp.header("Access-Control-Allow-Origin").orEmpty().trim()
-                val isHls = CastNetworkUtils.isHlsPlaylistUrl(finalUrl) || ct.contains("mpegurl", ignoreCase = true)
+                val peekBuf = ByteArray(256)
+                val peekRead = runCatching {
+                    resp.body?.byteStream()?.use { stream ->
+                        var total = 0
+                        while (total < peekBuf.size) {
+                            val r = stream.read(peekBuf, total, peekBuf.size - total)
+                            if (r <= 0) break
+                            total += r
+                        }
+                        total
+                    } ?: 0
+                }.getOrDefault(0)
+                val isHls = CastNetworkUtils.isHlsPlaylistUrl(finalUrl) ||
+                    CastNetworkUtils.isHlsPlaylistUrl(url) ||
+                    ct.contains("mpegurl", ignoreCase = true) ||
+                    CastNetworkUtils.looksLikeHlsPlaylistBytes(peekBuf, peekRead)
                 StreamProbeResult(
                     finalUrl = finalUrl,
                     contentType = ct,
                     hasCors = acao == "*" || acao.startsWith("http", ignoreCase = true),
                     isActuallyHls = isHls,
+                    wasRedirected = !finalUrl.equals(url, ignoreCase = true),
                     probeOk = true,
                 )
             }
@@ -205,6 +236,7 @@ class GoogleCastManager @Inject constructor(
             contentType = "",
             hasCors = false,
             isActuallyHls = CastNetworkUtils.isHlsPlaylistUrl(url),
+            wasRedirected = false,
             probeOk = false,
         )
     }
@@ -337,28 +369,39 @@ class GoogleCastManager @Inject constructor(
         subtitleLabel: String? = null,
         artworkUrl: String? = null,
     ): Result<String> = runCatching {
+        // Clear any stale error from a previous cast attempt
+        _status.value = _status.value.copy(errorMessage = null)
+        lastProxyError = null
+        proxyHitCount.set(0)
+
         val session = connectSession(deviceId) ?: error("Could not connect to Chromecast")
         val cleanSub = subtitleUrl?.takeIf { it.isNotBlank() }
         val sanitizedHeaders = CastNetworkUtils.sanitizeProxyHeaders(headers)
         val probe = probeStream(streamUrl, sanitizedHeaders)
-        val effectiveUrl = probe.finalUrl
+        // Keep original streamUrl for proxy when redirected so single-use/token redirects are resolved fresh
+        val effectiveUrl = if (probe.wasRedirected) streamUrl else probe.finalUrl
         val effectiveIsHls = isLive || probe.isActuallyHls
+        val cleanProbedCt = probe.contentType.substringBefore(";").trim().lowercase()
+        val isNativeProgressive = cleanProbedCt == "video/mp4" || cleanProbedCt == "video/webm"
 
-        // Play directly from CDN whenever safe (eliminates double Wi-Fi hop, crackling, and phone Wi-Fi bottleneck):
-        // - No custom Referer/Cookie/Auth headers needed
-        // - Probe succeeded
-        // - Either progressive stream with no subtitles, OR upstream explicitly sends Access-Control-Allow-Origin
-        val canDirectPlay = sanitizedHeaders.isEmpty() &&
+        // Only direct-play clean, non-redirected progressive MP4/WebM with explicit CORS and no custom headers/subtitles.
+        // HLS MUST always go through our local proxy because variant playlists & segments on IPTV/scraper CDNs
+        // frequently omit CORS headers, disguise segment MIME types, or reject Chromecast's User-Agent.
+        val canDirectPlay = !effectiveIsHls &&
+            cleanSub == null &&
+            sanitizedHeaders.isEmpty() &&
             probe.probeOk &&
-            ((!effectiveIsHls && cleanSub == null) || probe.hasCors)
+            probe.hasCors &&
+            !probe.wasRedirected &&
+            isNativeProgressive
 
+        usedProxyForCurrentCast = !canDirectPlay
         val (playableUrl, vttSubUrl) = if (canDirectPlay) {
-            val subOnly = if (cleanSub != null) ensureCorsProxy(effectiveUrl, emptyMap(), cleanSub, isHlsHint = effectiveIsHls).second else null
-            effectiveUrl to subOnly
+            probe.finalUrl to null
         } else {
             ensureCorsProxy(effectiveUrl, sanitizedHeaders, cleanSub, isHlsHint = effectiveIsHls)
         }
-        val mime = if (effectiveIsHls) "application/x-mpegurl" else detectMime(effectiveUrl, isLive, probe.contentType)
+        val mime = if (effectiveIsHls) "application/x-mpegurl" else detectMime(probe.finalUrl, isLive, probe.contentType)
 
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, title.ifBlank { "Globe IPTV" })
@@ -419,8 +462,14 @@ class GoogleCastManager @Inject constructor(
             rmc?.load(loadReq)?.setResultCallback { result ->
                 if (!result.status.isSuccess) {
                     val code = result.status.statusCode
-                    val msg = result.status.statusMessage?.takeIf { it.isNotBlank() }
-                        ?: "Chromecast failed to load stream (code $code) — try Globe TV App"
+                    val detailed = result.mediaError?.detailedErrorCode
+                    val reason = result.mediaError?.reason?.takeIf { it.isNotBlank() }
+                    val detailSuffix = buildString {
+                        if (detailed != null) append(" [err $detailed]")
+                        if (reason != null) append(" ($reason)")
+                    }
+                    val msg = result.status.statusMessage?.takeIf { it.isNotBlank() }?.let { "$it$detailSuffix" }
+                        ?: "Chromecast failed to load stream (code $code$detailSuffix) — try another source or Globe TV App"
                     _status.value = _status.value.copy(errorMessage = msg)
                 } else if (tracks.isNotEmpty()) {
                     // Explicitly activate track 1L as soon as load succeeds
@@ -516,7 +565,14 @@ class GoogleCastManager @Inject constructor(
                     val idleErr = if (rmc?.playerState == MediaStatus.PLAYER_STATE_IDLE &&
                         rmc.idleReason == MediaStatus.IDLE_REASON_ERROR
                     ) {
-                        "Chromecast could not play this stream/codec — try another source or Globe TV App"
+                        when {
+                            usedProxyForCurrentCast && proxyHitCount.get() == 0 ->
+                                "Chromecast could not reach phone proxy (${getLocalIpAddress()}:$activeProxyPort) — check Wi-Fi / disable router AP Isolation or VPN"
+                            !lastProxyError.isNullOrBlank() ->
+                                "Stream server rejected Chromecast ($lastProxyError) — try another source or Globe TV App"
+                            else ->
+                                "Chromecast could not decode this stream/codec — try another source (MP4/H.264) or Globe TV App"
+                        }
                     } else {
                         null
                     }
@@ -618,12 +674,12 @@ class GoogleCastManager @Inject constructor(
 
     private fun getLocalIpAddress(): String = CastNetworkUtils.findWifiLanIpv4(context)
 
-    private fun ensureCorsProxy(
+    private suspend fun ensureCorsProxy(
         targetUrl: String,
         headers: Map<String, String>,
         subtitleUrl: String?,
         isHlsHint: Boolean = false,
-    ): Pair<String, String?> {
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
         cancelAllActiveUpstreamCalls()
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
         proxyToken = token
@@ -635,12 +691,17 @@ class GoogleCastManager @Inject constructor(
         proxySegmentCounter.set(0L)
         acquireProxyWifiLock()
 
-        synchronized(this) {
+        synchronized(this@GoogleCastManager) {
             if (proxyServerSocket == null || proxyServerSocket?.isClosed == true) {
                 val ss = ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress("0.0.0.0", proxyPort), 64)
+                    runCatching {
+                        bind(InetSocketAddress("0.0.0.0", preferredProxyPort), 64)
+                    }.onFailure {
+                        bind(InetSocketAddress("0.0.0.0", 0), 64)
+                    }
                 }
+                activeProxyPort = ss.localPort
                 val exec = Executors.newCachedThreadPool()
                 proxyServerSocket = ss
                 proxyExecutor = exec
@@ -655,14 +716,17 @@ class GoogleCastManager @Inject constructor(
                     start()
                 }
                 proxyAcceptThread = acceptThread
+            } else {
+                activeProxyPort = proxyServerSocket?.localPort ?: preferredProxyPort
             }
         }
 
         val ip = getLocalIpAddress()
-        val extHint = if (isHlsHint || CastNetworkUtils.isHlsPlaylistUrl(targetUrl)) "&ext=.m3u8" else "&ext=.mp4"
-        val streamProxy = "http://$ip:$proxyPort/stream?t=$token$extHint"
-        val subProxy = if (!proxySubtitleVttCache.isNullOrBlank()) "http://$ip:$proxyPort/subtitle.vtt?t=$token" else null
-        return streamProxy to subProxy
+        val port = activeProxyPort
+        val ext = CastNetworkUtils.proxyPathExtensionForUrl(targetUrl, isHlsHint = isHlsHint)
+        val streamProxy = "http://$ip:$port/stream$ext?t=$token"
+        val subProxy = if (!proxySubtitleVttCache.isNullOrBlank()) "http://$ip:$port/subtitle.vtt?t=$token" else null
+        streamProxy to subProxy
     }
 
     private fun parseQueryParams(rawQuery: String): Map<String, String> {
@@ -685,14 +749,12 @@ class GoogleCastManager @Inject constructor(
         contentType: String = "text/plain; charset=utf-8",
         bodyBytes: ByteArray = ByteArray(0),
         extraHeaders: List<Pair<String, String>> = emptyList(),
+        requestedCorsHeaders: String? = null,
         omitBody: Boolean = false,
     ) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(statusLine).append("\r\n")
-        sb.append("Access-Control-Allow-Origin: *\r\n")
-        sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
-        sb.append("Access-Control-Allow-Headers: *\r\n")
-        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
+        sb.append(CastNetworkUtils.buildCorsAndPnaHeaders(requestedCorsHeaders))
         if (contentType.isNotBlank()) {
             sb.append("Content-Type: ").append(contentType).append("\r\n")
         }
@@ -724,29 +786,53 @@ class GoogleCastManager @Inject constructor(
                 val query = parseQueryParams(rawTarget.substringAfter('?', ""))
 
                 var rangeHeader: String? = null
+                var reqCorsHeaders: String? = null
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isEmpty()) break
-                    if (line.startsWith("Range:", ignoreCase = true)) {
-                        rangeHeader = line.substringAfter(':').trim()
+                    when {
+                        line.startsWith("Range:", ignoreCase = true) -> {
+                            rangeHeader = line.substringAfter(':').trim()
+                        }
+                        line.startsWith("Access-Control-Request-Headers:", ignoreCase = true) -> {
+                            reqCorsHeaders = line.substringAfter(':').trim()
+                        }
                     }
                 }
 
                 if (method == "OPTIONS") {
-                    writeSimpleResponse(out, "204 No Content", contentType = "")
+                    proxyHitCount.incrementAndGet()
+                    writeSimpleResponse(
+                        out = out,
+                        statusLine = "204 No Content",
+                        contentType = "",
+                        requestedCorsHeaders = reqCorsHeaders,
+                    )
                     return
                 }
 
                 val reqToken = query["t"].orEmpty()
                 if (reqToken != proxyToken) {
-                    writeSimpleResponse(out, "403 Forbidden", bodyBytes = "Forbidden".toByteArray())
+                    writeSimpleResponse(
+                        out = out,
+                        statusLine = "403 Forbidden",
+                        bodyBytes = "Forbidden".toByteArray(),
+                        requestedCorsHeaders = reqCorsHeaders,
+                    )
                     return
                 }
+
+                proxyHitCount.incrementAndGet()
 
                 if (path == "/subtitle.vtt") {
                     val vtt = proxySubtitleVttCache ?: proxySubtitleUrl?.let { loadSubtitleAsVtt(it) }
                     if (vtt.isNullOrBlank()) {
-                        writeSimpleResponse(out, "404 Not Found", bodyBytes = "Not found".toByteArray())
+                        writeSimpleResponse(
+                            out = out,
+                            statusLine = "404 Not Found",
+                            bodyBytes = "Not found".toByteArray(),
+                            requestedCorsHeaders = reqCorsHeaders,
+                        )
                         return
                     }
                     val bytes = vtt.toByteArray(Charsets.UTF_8)
@@ -755,86 +841,205 @@ class GoogleCastManager @Inject constructor(
                         statusLine = "200 OK",
                         contentType = "text/vtt; charset=utf-8",
                         bodyBytes = bytes,
+                        requestedCorsHeaders = reqCorsHeaders,
                         omitBody = method == "HEAD",
                     )
                     return
                 }
 
-                if (path != "/stream" || proxyTargetUrl.isBlank()) {
-                    writeSimpleResponse(out, "404 Not Found", bodyBytes = "Not found".toByteArray())
+                val isStreamPath = path == "/stream" || path.startsWith("/stream.")
+                if (!isStreamPath || proxyTargetUrl.isBlank()) {
+                    writeSimpleResponse(
+                        out = out,
+                        statusLine = "404 Not Found",
+                        bodyBytes = "Not found".toByteArray(),
+                        requestedCorsHeaders = reqCorsHeaders,
+                    )
                     return
                 }
 
                 val segId = query["id"]
                 val target = if (segId != null) {
                     proxySegmentMap[segId] ?: run {
-                        writeSimpleResponse(out, "403 Forbidden", bodyBytes = "Unknown segment".toByteArray())
+                        writeSimpleResponse(
+                            out = out,
+                            statusLine = "403 Forbidden",
+                            bodyBytes = "Unknown segment".toByteArray(),
+                            requestedCorsHeaders = reqCorsHeaders,
+                        )
                         return
                     }
                 } else {
                     proxyTargetUrl
                 }
 
-                val reqBuilder = Request.Builder().url(target)
-                if (method == "HEAD") reqBuilder.head() else reqBuilder.get()
-                var hasUa = false
-                proxyHeaders.forEach { (k, v) ->
-                    if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                    if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
-                }
-                if (!hasUa) reqBuilder.header("User-Agent", DEFAULT_BROWSER_UA)
-                if (!rangeHeader.isNullOrBlank() && method != "HEAD") {
-                    reqBuilder.header("Range", rangeHeader)
+                fun buildUpstreamRequest(useMethod: String, forceTinyRange: Boolean = false): Request {
+                    val reqBuilder = Request.Builder().url(target)
+                    if (useMethod == "HEAD") reqBuilder.head() else reqBuilder.get()
+                    var hasUa = false
+                    proxyHeaders.forEach { (k, v) ->
+                        if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+                        if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                    }
+                    if (!hasUa) reqBuilder.header("User-Agent", DEFAULT_BROWSER_UA)
+                    when {
+                        forceTinyRange -> reqBuilder.header("Range", "bytes=0-0")
+                        !rangeHeader.isNullOrBlank() && useMethod != "HEAD" -> reqBuilder.header("Range", rangeHeader)
+                    }
+                    return reqBuilder.build()
                 }
 
-                val upstreamCall = streamOkHttpClient.newCall(reqBuilder.build())
+                if (method == "HEAD") {
+                    val headCall = streamOkHttpClient.newCall(buildUpstreamRequest("HEAD"))
+                    activeUpstreamCalls.add(headCall)
+                    val headHandled = try {
+                        headCall.execute().use { upstream ->
+                            if (upstream.code == 403 || upstream.code == 405 || upstream.code == 501) {
+                                false
+                            } else {
+                                val finalTarget = upstream.request.url.toString()
+                                val ct = upstream.header("Content-Type").orEmpty()
+                                val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
+                                    CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                                    ct.contains("mpegurl", ignoreCase = true)
+                                val outCt = if (isPlaylist) {
+                                    "application/vnd.apple.mpegurl"
+                                } else {
+                                    CastNetworkUtils.normalizeSegmentContentType(ct, finalTarget, isHlsSegment = segId != null)
+                                }
+                                val len = upstream.header("Content-Length")?.trim()?.toLongOrNull()
+                                val reason = upstream.message.ifBlank { CastNetworkUtils.httpReasonPhrase(upstream.code) }
+                                val sb = StringBuilder()
+                                sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(reason).append("\r\n")
+                                sb.append(CastNetworkUtils.buildCorsAndPnaHeaders(reqCorsHeaders))
+                                sb.append("Accept-Ranges: bytes\r\n")
+                                sb.append("Content-Type: ").append(outCt).append("\r\n")
+                                if (len != null) sb.append("Content-Length: ").append(len).append("\r\n")
+                                sb.append("Connection: close\r\n\r\n")
+                                out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                                out.flush()
+                                true
+                            }
+                        }
+                    } finally {
+                        activeUpstreamCalls.remove(headCall)
+                        runCatching { headCall.cancel() }
+                    }
+                    if (headHandled) return
+
+                    // Upstream rejected HEAD — answer Chromecast HEAD using a tiny Range GET
+                    val fallbackCall = streamOkHttpClient.newCall(buildUpstreamRequest("GET", forceTinyRange = true))
+                    activeUpstreamCalls.add(fallbackCall)
+                    try {
+                        fallbackCall.execute().use { upstream ->
+                            val finalTarget = upstream.request.url.toString()
+                            val ct = upstream.header("Content-Type").orEmpty()
+                            val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
+                                CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                                ct.contains("mpegurl", ignoreCase = true)
+                            val outCt = if (isPlaylist) {
+                                "application/vnd.apple.mpegurl"
+                            } else {
+                                CastNetworkUtils.normalizeSegmentContentType(ct, finalTarget, isHlsSegment = segId != null)
+                            }
+                            val totalLen = upstream.header("Content-Range")
+                                ?.substringAfterLast('/')
+                                ?.trim()
+                                ?.toLongOrNull()
+                                ?: upstream.header("Content-Length")?.trim()?.toLongOrNull()
+                            val outCode = if (upstream.code == 206) 200 else upstream.code
+                            val sb = StringBuilder()
+                            sb.append("HTTP/1.1 ").append(outCode).append(" ").append(CastNetworkUtils.httpReasonPhrase(outCode)).append("\r\n")
+                            sb.append(CastNetworkUtils.buildCorsAndPnaHeaders(reqCorsHeaders))
+                            sb.append("Accept-Ranges: bytes\r\n")
+                            sb.append("Content-Type: ").append(outCt).append("\r\n")
+                            if (totalLen != null) sb.append("Content-Length: ").append(totalLen).append("\r\n")
+                            sb.append("Connection: close\r\n\r\n")
+                            out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+                            out.flush()
+                        }
+                    } finally {
+                        activeUpstreamCalls.remove(fallbackCall)
+                        runCatching { fallbackCall.cancel() }
+                    }
+                    return
+                }
+
+                val upstreamCall = streamOkHttpClient.newCall(buildUpstreamRequest("GET"))
                 activeUpstreamCalls.add(upstreamCall)
                 try {
                     upstreamCall.execute().use { upstream ->
                         val finalTarget = upstream.request.url.toString()
                         val ct = upstream.header("Content-Type").orEmpty()
-                        val isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
-                            CastNetworkUtils.isHlsPlaylistUrl(target) ||
-                            ct.contains("mpegurl", ignoreCase = true)
+                        val reason = upstream.message.ifBlank { CastNetworkUtils.httpReasonPhrase(upstream.code) }
 
-                        if (method == "HEAD") {
-                            val outCt = ct.takeIf { it.isNotBlank() }
-                                ?: if (isPlaylist) "application/vnd.apple.mpegurl" else "video/mp4"
-                            val len = upstream.header("Content-Length")?.trim()?.toLongOrNull()
-                            val sb = StringBuilder()
-                            sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(upstream.message.ifBlank { "OK" }).append("\r\n")
-                            sb.append("Access-Control-Allow-Origin: *\r\n")
-                            sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
-                            sb.append("Accept-Ranges: bytes\r\n")
-                            sb.append("Content-Type: ").append(outCt).append("\r\n")
-                            if (len != null) sb.append("Content-Length: ").append(len).append("\r\n")
-                            sb.append("Connection: close\r\n\r\n")
-                            out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
-                            out.flush()
-                            return
-                        }
-
-                        if (isPlaylist) {
-                            val rewritten = rewriteHls(upstream.body?.string().orEmpty(), finalTarget, reqToken)
-                            val bytes = rewritten.toByteArray(Charsets.UTF_8)
+                        if (!upstream.isSuccessful && upstream.code != 206) {
+                            lastProxyError = "HTTP ${upstream.code}"
                             writeSimpleResponse(
                                 out = out,
-                                statusLine = "${upstream.code} ${upstream.message.ifBlank { "OK" }}",
-                                contentType = "application/vnd.apple.mpegurl",
-                                bodyBytes = bytes,
+                                statusLine = "${upstream.code} $reason",
+                                bodyBytes = "Upstream HTTP ${upstream.code}".toByteArray(),
+                                requestedCorsHeaders = reqCorsHeaders,
                             )
                             return
                         }
 
                         val body = upstream.body ?: run {
-                            writeSimpleResponse(out, "502 Bad Gateway", bodyBytes = "Empty upstream".toByteArray())
+                            lastProxyError = "Empty upstream"
+                            writeSimpleResponse(
+                                out = out,
+                                statusLine = "502 Bad Gateway",
+                                bodyBytes = "Empty upstream".toByteArray(),
+                                requestedCorsHeaders = reqCorsHeaders,
+                            )
                             return
                         }
-                        val outCt = ct.substringBefore(";").trim().ifBlank { "video/mp4" }
+
+                        var isPlaylist = CastNetworkUtils.isHlsPlaylistUrl(finalTarget) ||
+                            CastNetworkUtils.isHlsPlaylistUrl(target) ||
+                            ct.contains("mpegurl", ignoreCase = true)
+
+                        val bufferedInput = BufferedInputStream(body.byteStream(), 64 * 1024)
+                        if (!isPlaylist && rangeHeader == null) {
+                            val cleanCt = ct.substringBefore(";").trim().lowercase()
+                            val couldBeDisguisedPlaylist = cleanCt.isBlank() ||
+                                cleanCt.startsWith("text/") ||
+                                cleanCt == "application/octet-stream" ||
+                                cleanCt == "binary/octet-stream" ||
+                                path.endsWith(".m3u8")
+                            if (couldBeDisguisedPlaylist) {
+                                bufferedInput.mark(256)
+                                val peek = ByteArray(256)
+                                val peekRead = bufferedInput.read(peek)
+                                bufferedInput.reset()
+                                if (peekRead > 0 && CastNetworkUtils.looksLikeHlsPlaylistBytes(peek, peekRead)) {
+                                    isPlaylist = true
+                                }
+                            }
+                        }
+
+                        if (isPlaylist) {
+                            val rawPlaylist = bufferedInput.use { it.readBytes().toString(Charsets.UTF_8) }
+                            val rewritten = rewriteHls(rawPlaylist, finalTarget, reqToken)
+                            val bytes = rewritten.toByteArray(Charsets.UTF_8)
+                            writeSimpleResponse(
+                                out = out,
+                                statusLine = "${upstream.code} $reason",
+                                contentType = "application/vnd.apple.mpegurl",
+                                bodyBytes = bytes,
+                                requestedCorsHeaders = reqCorsHeaders,
+                            )
+                            return
+                        }
+
+                        val outCt = CastNetworkUtils.normalizeSegmentContentType(
+                            rawContentType = ct,
+                            targetUrl = finalTarget,
+                            isHlsSegment = segId != null,
+                        )
                         val sb = StringBuilder()
-                        sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(upstream.message.ifBlank { "OK" }).append("\r\n")
-                        sb.append("Access-Control-Allow-Origin: *\r\n")
-                        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type\r\n")
+                        sb.append("HTTP/1.1 ").append(upstream.code).append(" ").append(reason).append("\r\n")
+                        sb.append(CastNetworkUtils.buildCorsAndPnaHeaders(reqCorsHeaders))
                         sb.append("Accept-Ranges: bytes\r\n")
                         sb.append("Content-Type: ").append(outCt).append("\r\n")
                         upstream.header("Content-Range")?.let { sb.append("Content-Range: ").append(it).append("\r\n") }
@@ -846,7 +1051,7 @@ class GoogleCastManager @Inject constructor(
                         out.flush()
 
                         val buf = ByteArray(64 * 1024)
-                        body.byteStream().use { input ->
+                        bufferedInput.use { input ->
                             while (true) {
                                 val read = input.read(buf)
                                 if (read <= 0) break
@@ -855,6 +1060,11 @@ class GoogleCastManager @Inject constructor(
                         }
                         out.flush()
                     }
+                } catch (t: Throwable) {
+                    if (lastProxyError == null && !upstreamCall.isCanceled()) {
+                        lastProxyError = t.javaClass.simpleName
+                    }
+                    throw t
                 } finally {
                     activeUpstreamCalls.remove(upstreamCall)
                     runCatching { upstreamCall.cancel() }
@@ -872,6 +1082,7 @@ class GoogleCastManager @Inject constructor(
     private fun rewriteHls(raw: String, baseUrl: String, token: String): String {
         val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return raw
         val ip = getLocalIpAddress()
+        val port = activeProxyPort
         return raw.lines().joinToString("\n") { line ->
             val trimmed = line.trim()
             when {
@@ -879,12 +1090,14 @@ class GoogleCastManager @Inject constructor(
                 trimmed.startsWith("#") -> Regex("""URI="([^"]+)"""").replace(line) { m ->
                     val resolved = runCatching { baseUri.resolve(m.groupValues[1]).toString() }.getOrDefault(m.groupValues[1])
                     val segId = registerSegmentUrl(resolved)
-                    """URI="http://$ip:$proxyPort/stream?t=$token&id=$segId""""
+                    val ext = CastNetworkUtils.proxyPathExtensionForUrl(resolved)
+                    """URI="http://$ip:$port/stream$ext?t=$token&id=$segId""""
                 }
                 else -> {
                     val resolved = runCatching { baseUri.resolve(trimmed).toString() }.getOrDefault(trimmed)
                     val segId = registerSegmentUrl(resolved)
-                    "http://$ip:$proxyPort/stream?t=$token&id=$segId"
+                    val ext = CastNetworkUtils.proxyPathExtensionForUrl(resolved)
+                    "http://$ip:$port/stream$ext?t=$token&id=$segId"
                 }
             }
         }

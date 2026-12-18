@@ -86,6 +86,110 @@ internal object CastNetworkUtils {
         return path.endsWith(".m3u8")
     }
 
+    fun looksLikeHlsPlaylistBytes(bytes: ByteArray, length: Int = bytes.size): Boolean {
+        val limit = length.coerceAtMost(bytes.size)
+        if (limit < 7) return false
+        var offset = 0
+        if (limit >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            offset = 3
+        }
+        while (offset < limit && (bytes[offset] == ' '.code.toByte() || bytes[offset] == '\t'.code.toByte() ||
+                bytes[offset] == '\r'.code.toByte() || bytes[offset] == '\n'.code.toByte())
+        ) {
+            offset++
+        }
+        if (limit - offset < 7) return false
+        val prefix = String(bytes, offset, 7, Charsets.ISO_8859_1)
+        return prefix.equals("#EXTM3U", ignoreCase = true)
+    }
+
+    fun httpReasonPhrase(code: Int): String = when (code) {
+        200 -> "OK"
+        204 -> "No Content"
+        206 -> "Partial Content"
+        301 -> "Moved Permanently"
+        302 -> "Found"
+        304 -> "Not Modified"
+        400 -> "Bad Request"
+        401 -> "Unauthorized"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        405 -> "Method Not Allowed"
+        416 -> "Range Not Satisfiable"
+        500 -> "Internal Server Error"
+        502 -> "Bad Gateway"
+        503 -> "Service Unavailable"
+        504 -> "Gateway Timeout"
+        else -> if (code in 200..299) "OK" else "Error"
+    }
+
+    fun buildCorsAndPnaHeaders(requestedHeaders: String? = null): String {
+        val allowHeaders = requestedHeaders
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.contains('\r') && !it.contains('\n') }
+            ?: "Range, Origin, Content-Type, Accept, User-Agent, X-Requested-With, Authorization"
+        return buildString {
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
+            append("Access-Control-Allow-Headers: ").append(allowHeaders).append("\r\n")
+            append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, Content-Type, Date\r\n")
+            append("Access-Control-Allow-Private-Network: true\r\n")
+            append("Access-Control-Max-Age: 86400\r\n")
+        }
+    }
+
+    fun normalizeSegmentContentType(
+        rawContentType: String,
+        targetUrl: String,
+        isHlsSegment: Boolean,
+    ): String {
+        val clean = rawContentType.substringBefore(";").trim().lowercase()
+        val path = targetUrl.substringBefore("?").substringBefore("#").lowercase()
+        val isDisguisedOrGeneric = clean.isBlank() ||
+            clean == "application/octet-stream" ||
+            clean == "binary/octet-stream" ||
+            clean.startsWith("image/") ||
+            clean.startsWith("text/html") ||
+            clean.startsWith("text/plain") ||
+            clean.contains("javascript")
+
+        if (isHlsSegment) {
+            if (!isDisguisedOrGeneric && (clean.startsWith("video/") || clean.startsWith("audio/") || clean == "text/vtt")) {
+                return clean
+            }
+            return when {
+                path.endsWith(".m4s") || path.endsWith(".mp4") || path.endsWith(".m4v") -> "video/mp4"
+                path.endsWith(".m4a") -> "audio/mp4"
+                path.endsWith(".aac") -> "audio/aac"
+                path.endsWith(".vtt") -> "text/vtt"
+                path.endsWith(".key") -> "application/octet-stream"
+                else -> "video/mp2t"
+            }
+        }
+
+        if (!isDisguisedOrGeneric) return clean
+        return when {
+            path.endsWith(".webm") -> "video/webm"
+            path.endsWith(".mkv") -> "video/x-matroska"
+            path.endsWith(".ts") || path.endsWith(".m2ts") -> "video/mp2t"
+            else -> "video/mp4"
+        }
+    }
+
+    fun proxyPathExtensionForUrl(url: String, isHlsHint: Boolean = false): String {
+        val path = url.substringBefore("?").substringBefore("#").lowercase()
+        return when {
+            isHlsHint || path.endsWith(".m3u8") -> ".m3u8"
+            path.endsWith(".m4s") -> ".m4s"
+            path.endsWith(".ts") || path.endsWith(".m2ts") -> ".ts"
+            path.endsWith(".key") -> ".key"
+            path.endsWith(".webm") -> ".webm"
+            path.endsWith(".mkv") -> ".mkv"
+            path.endsWith(".vtt") -> ".vtt"
+            else -> ".mp4"
+        }
+    }
+
     fun decompressIfGzip(bytes: ByteArray): ByteArray {
         if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
             return runCatching {
