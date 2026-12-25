@@ -109,11 +109,13 @@ class CastNotificationManager @Inject constructor(
                 .build()
 
             nm?.notify(NOTIF_ID, notification)
+            CastProxyForegroundService.startOrUpdate(context, notification)
         }
     }
 
     fun dismiss() {
         lastNotifiedSignature = null
+        CastProxyForegroundService.stop(context)
         runCatching { nm?.cancel(NOTIF_ID) }
     }
 

@@ -1,11 +1,11 @@
 {
-  "versionCode": 50,
-  "versionName": "1.3.7.8",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.8/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.8/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.8: Fixes 3-4 minute Cast loading hangs and Android TV OOM exits — enables WAKE_MODE_NETWORK Wi-Fi lock, 20s OkHttp keep-alive pings, 15s read timeout, an automatic 15s Buffering Stall Watchdog that reconnects seamlessly from the exact timestamp, android:largeHeap=true to prevent OOM exits during stream loading, and preserves active stream HTTP headers (Referer/Origin/Cookie/User-Agent) across all Mobile-to-TV Cast modes.",
-  "changelogAr": "الإصدار 1.3.7.8: إصلاح تعليق اللودينج بعد 3–4 دقائق أثناء الكاست وخروج تطبيق التلفزيون عند تحميل بعض المصادر — تفعيل حماية الواي فاي WAKE_MODE_NETWORK ونبضات keep-alive ومهلة 15 ثانية مع مراقب ذكي (Stall Watchdog) يعيد الاتصال تلقائياً من نفس الثانية، إضافة largeHeap لمنع خروج التطبيق بسبب الذاكرة، وحفظ هيدرز المصادر كاملة عند الكاست من الموبايل للتلفزيون.",
+  "versionCode": 51,
+  "versionName": "1.3.7.9",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.9/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.9/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.9: Adds CastProxyForegroundService + PARTIAL_WAKE_LOCK on Mobile to stop Android 12-15 from freezing Chromecast/DLNA proxy sockets when the phone screen locks after 3-4 minutes, plus built-in Android TV crash recorder and live /cast/debug diagnostic endpoint for instant troubleshooting without ADB.",
+  "changelogAr": "الإصدار 1.3.7.9: إضافة خدمة CastProxyForegroundService مع قفل استيقاظ على الموبايل لمنع أندرويد من تجميد Proxy الكاست (Chromecast / DLNA) عند قفل شاشة الموبايل بعد 3–4 دقائق، بالإضافة لمسجل أعطال ولوجز مباشر داخل تطبيق أندرويد TV على الشبكة المحلية لتشخيص أي مصدر أو تعليق فوراً بدون ADB.",
   "forceUpdate": false,
-  "sha256Mobile": "470f76aca0217557d851944a6c65675568facd9eadb0417560a2713b849410d0",
-  "sha256Tv": "3c49dcb59cd03b08bad9e08b22665dc32ecbd500be4bbf9ecacfa3ef7e530d76"
+  "sha256Mobile": "9da85a20a0b4ccdf9affac08bcb74389f91b12843b3c8a1ecbcdcf44e2d731f6",
+  "sha256Tv": "8da6735047cd74ebfa5830abb3f811c77525796f240f30fdb10317502a290980"
 }

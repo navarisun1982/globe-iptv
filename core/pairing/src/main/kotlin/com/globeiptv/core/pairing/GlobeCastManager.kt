@@ -131,6 +131,9 @@ class GlobeCastReceiver @Inject constructor(
     @Volatile
     var onCastReceived: ((CastPlayRequest) -> Unit)? = null
 
+    @Volatile
+    var debugSnapshotProvider: (() -> String)? = null
+
     val deviceName: String = "Globe TV (${Build.MODEL})"
 
     fun updatePlaybackStatus(
@@ -209,6 +212,11 @@ class GlobeCastReceiver @Inject constructor(
                             .put("name", deviceName)
                             .put("port", GlobeCastConstants.CAST_PORT)
                             .toString()
+                        call.respondText(json, ContentType.Application.Json)
+                    }
+                    get("/cast/debug") {
+                        val json = runCatching { debugSnapshotProvider?.invoke() }.getOrNull()
+                            ?: """{"ok":false,"error":"Diagnostics not attached"}"""
                         call.respondText(json, ContentType.Application.Json)
                     }
                     get("/cast/status") {

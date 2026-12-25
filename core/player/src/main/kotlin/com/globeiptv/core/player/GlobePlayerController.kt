@@ -425,11 +425,14 @@ class GlobePlayerController @Inject constructor(
                         retryCountForCurrentSource = 0
                         bufferingStallStartMs = 0L
                         pendingSeekTargetMs = null
+                        GlobeDiagnostics.log("PLAYER", "STATE_READY dur=${player.duration}ms pos=${player.currentPosition}ms")
                     } else if (playbackState == Player.STATE_BUFFERING && bufferingStallStartMs == 0L) {
                         bufferingStallStartMs = SystemClock.elapsedRealtime()
                         lastStallCheckPositionMs = player.currentPosition.coerceAtLeast(0L)
+                        GlobeDiagnostics.log("PLAYER", "STATE_BUFFERING pos=${player.currentPosition}ms")
                     } else if (playbackState != Player.STATE_BUFFERING) {
                         bufferingStallStartMs = 0L
+                        GlobeDiagnostics.log("PLAYER", "STATE=$playbackState pos=${player.currentPosition}ms")
                     }
                     _state.update { cur ->
                         cur.copy(
@@ -470,6 +473,11 @@ class GlobePlayerController @Inject constructor(
                         }
                     }
                     val qualities = buildVideoQualityOptions(videoHeights, selectedMaxVideoHeight)
+                    val trackSummary = tracks.groups.joinToString(" | ") { g ->
+                        val fmt = if (g.length > 0) g.getTrackFormat(0) else null
+                        "t=${g.type} mime=${fmt?.sampleMimeType} ${fmt?.width}x${fmt?.height} ch=${fmt?.channelCount} sup=${g.isSupported}"
+                    }
+                    GlobeDiagnostics.log("TRACKS", "audio=${audio.size} subs=${subs.size} [$trackSummary]")
                     _state.update {
                         it.copy(
                             audioTracks = audio,
@@ -501,6 +509,10 @@ class GlobePlayerController @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    GlobeDiagnostics.log(
+                        "ERROR",
+                        "code=${error.errorCodeName}(${error.errorCode}) cause=${error.cause?.javaClass?.simpleName}:${error.cause?.message?.take(140)}",
+                    )
                     val curUrl = _state.value.streamUrl
                     val isUnplayableFormat = error.cause is UnrecognizedInputFormatException
                     val isVideoDecoderErr = PlaybackDeviceProfile.isVideoDecoderError(error.errorCode)
@@ -1158,6 +1170,7 @@ class GlobePlayerController @Inject constructor(
         subtitleStatus: String? = null,
     ) {
         val player = getOrCreatePlayer()
+        GlobeDiagnostics.log("PLAY", "url=${streamUrl.take(120)} live=$isLive hdrs=${headers.keys.joinToString(",")} resume=$resumePositionMs")
         currentHeaders = headers
         autoSelectedTrackForCurrentMedia = false
         selectedMaxVideoHeight = null
@@ -1463,6 +1476,7 @@ class GlobePlayerController @Inject constructor(
                 bufferingStallStartMs = now
                 val curState = _state.value
                 val resumeAt = if (currentIsLive) 0L else maxOf(livePos, lastGoodPositionMs)
+                GlobeDiagnostics.log("STALL", "Stalled >15s at pos=$resumeAt attempt=$stallRecoveryCount")
                 if (stallRecoveryCount < 2) {
                     stallRecoveryCount++
                     playStreamInternal(

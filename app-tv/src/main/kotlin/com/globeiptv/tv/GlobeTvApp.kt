@@ -236,10 +236,17 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var traktSyncManager: com.globeiptv.feature.settings.TraktSyncManager
 
+    @Inject
+    lateinit var castReceiver: GlobeCastReceiver
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        com.globeiptv.core.player.GlobeDiagnostics.installCrashHandler(this)
+        castReceiver.debugSnapshotProvider = {
+            com.globeiptv.core.player.GlobeDiagnostics.buildDebugJson(this)
+        }
         // Defer background network/provider sync & cast service slightly on cold start
         // so the TV splash animation and first frame get uninterrupted Main-Thread & I/O priority.
         appScope.launch {
