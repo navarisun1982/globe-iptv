@@ -23,6 +23,8 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -279,6 +281,7 @@ class GlobePlayerController @Inject constructor(
             .build()
     }
     private var forcePcmStereoAudio: Boolean = false
+    private var preferSoftwareVideoDecoder: Boolean = false
     private var currentHeaders: Map<String, String> = emptyMap()
     private var autoEnableSubs: Boolean = true
     private var preferredSubLanguage: String = "Arabic"
@@ -369,6 +372,24 @@ class GlobePlayerController @Inject constructor(
         val loadControl = loadControlBuilder.build()
 
         val usePcmStereo = profile.preferPcmStereoAudio || forcePcmStereoAudio
+        val useSwVideo = preferSoftwareVideoDecoder
+        val codecSelector = if (useSwVideo) {
+            MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                val all = MediaCodecUtil.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+                if (mimeType.startsWith("video/")) {
+                    val sw = all.filter { info ->
+                        info.softwareOnly ||
+                            info.name.startsWith("OMX.google.", ignoreCase = true) ||
+                            info.name.startsWith("c2.android.", ignoreCase = true)
+                    }
+                    if (sw.isNotEmpty()) sw + all.filterNot { it in sw } else all
+                } else {
+                    all
+                }
+            }
+        } else {
+            MediaCodecSelector.DEFAULT
+        }
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -388,6 +409,7 @@ class GlobePlayerController @Inject constructor(
                 }
             }
         }
+            .setMediaCodecSelector(codecSelector)
             .setExtensionRendererMode(
                 if (profile.isTv) {
                     // On 32-bit Android 8 TVs, use native MediaCodec for AAC/MP3 first and fall back
@@ -554,10 +576,34 @@ class GlobePlayerController @Inject constructor(
                         return
                     }
 
-                    // 0b. Video decoder capability error (common on 4K/10-bit HEVC on TV boxes) -> step down resolution
+                    // 0b. Video decoder failure (e.g. OMX.MTK.VIDEO.DECODER.AVC failing on non-16-aligned
+                    // 850x480 or unsupported H.264/HEVC profiles on Android 8 TVs):
+                    // First switch cleanly to software video decoder (OMX.google.h264.decoder) by rebuilding
+                    // the player so the stuck hardware OMX instance is released!
+                    if (isVideoDecoderErr && !preferSoftwareVideoDecoder && curUrl.isNotBlank()) {
+                        preferSoftwareVideoDecoder = true
+                        val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+                        val curState = _state.value
+                        GlobeDiagnostics.log("FALLBACK", "Hardware video decoder failed -> rebuilding with software decoder (OMX.google)")
+                        release()
+                        playStreamInternal(
+                            title = currentTitle.ifBlank { curState.title },
+                            streamUrl = curUrl,
+                            isLive = currentIsLive,
+                            headers = currentHeaders,
+                            resumePositionMs = resumeAt,
+                            preserveOnlineSubs = curState.onlineSubtitles,
+                            activeSourceName = curState.activeSourceName,
+                            failoverStatus = "Switching to software video decoder...",
+                            subtitleStatus = curState.subtitleStatus,
+                        )
+                        return
+                    }
+
+                    // 0c. If software decoder also exceeded capabilities on multi-variant HLS/DASH, step down resolution
                     if (isVideoDecoderErr && curUrl.isNotBlank()) {
                         val fallbackHeight = PlaybackDeviceProfile.nextFallbackMaxVideoHeight(selectedMaxVideoHeight)
-                        if (fallbackHeight != null) {
+                        if (fallbackHeight != null && _state.value.videoQualities.isNotEmpty()) {
                             selectedMaxVideoHeight = fallbackHeight
                             val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                             player.trackSelectionParameters = player.trackSelectionParameters
@@ -569,7 +615,7 @@ class GlobePlayerController @Inject constructor(
                                     isBuffering = true,
                                     errorMessage = null,
                                     selectedMaxVideoHeight = fallbackHeight,
-                                    failoverStatus = "Hardware decoder fallback — retrying at ${fallbackHeight}p...",
+                                    failoverStatus = "Decoder fallback — retrying at ${fallbackHeight}p...",
                                 )
                             }
                             if (!currentIsLive && resumeAt > 0L) {
@@ -863,7 +909,10 @@ class GlobePlayerController @Inject constructor(
         return runCatching {
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
+                val contentLen = resp.body?.contentLength() ?: -1L
+                if (contentLen > 2L * 1024L * 1024L) return null
                 val rawBytes = resp.body?.bytes() ?: return null
+                if (rawBytes.size > 2 * 1024 * 1024) return null
                 val bytes = decompressIfGzip(rawBytes)
                 SubtitleSyncEngine.decodeToUtf8(bytes)
             }
@@ -1116,6 +1165,10 @@ class GlobePlayerController @Inject constructor(
     ) {
         if (candidates.isEmpty()) return
         val safeIdx = startIndex.coerceIn(0, candidates.lastIndex)
+        if (preferSoftwareVideoDecoder) {
+            preferSoftwareVideoDecoder = false
+            release()
+        }
         fallbackCandidates = candidates
         currentCandidateIndex = safeIdx
         currentTitle = title
@@ -1148,6 +1201,10 @@ class GlobePlayerController @Inject constructor(
         subtitleStatus: String? = null,
     ) {
         if (subtitleUri == null) {
+            if (preferSoftwareVideoDecoder) {
+                preferSoftwareVideoDecoder = false
+                release()
+            }
             fallbackCandidates = emptyList()
             currentCandidateIndex = 0
             activeRawSubtitleText = null
