@@ -3,8 +3,11 @@ package com.globeiptv.core.player
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Debug
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -13,14 +16,17 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Lightweight in-memory playback event ring buffer + persistent crash recorder
- * exposed via GlobeCastReceiver (/cast/debug) for zero-ADB Android TV diagnostics.
+ * Lightweight in-memory + disk-persisted playback event ring buffer & crash recorder
+ * exposed via GlobeCastReceiver (/cast/debug) so even native crashes (SIGSEGV/LMKD)
+ * leave the exact last events before process death.
  */
 object GlobeDiagnostics {
     private const val PREFS_NAME = "globe_tv_diagnostics"
     private const val KEY_LAST_CRASH = "last_crash_trace"
     private const val KEY_LAST_CRASH_AT = "last_crash_at"
     private const val MAX_EVENTS = 80
+    private const val CURRENT_LOG_FILE = "diag_current_session.log"
+    private const val PREV_LOG_FILE = "diag_prev_session.log"
 
     private val lock = Any()
     private val events = ArrayDeque<String>(MAX_EVENTS + 4)
@@ -29,14 +35,32 @@ object GlobeDiagnostics {
     @Volatile
     private var crashHandlerInstalled = false
 
+    @Volatile
+    private var logFile: File? = null
+
+    @Volatile
+    private var prevSessionLines: List<String> = emptyList()
+
     fun log(tag: String, message: String) {
         val ts = synchronized(timeFmt) { timeFmt.format(Date()) }
-        val line = "$ts [$tag] $message"
+        val rt = Runtime.getRuntime()
+        val jvmMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
+        val natMb = Debug.getNativeHeapAllocatedSize() / (1024L * 1024L)
+        val thr = Thread.activeCount()
+        val line = "$ts [$tag] (jvm=${jvmMb}M nat=${natMb}M thr=$thr) $message"
         synchronized(lock) {
             if (events.size >= MAX_EVENTS) {
                 events.removeFirst()
             }
             events.addLast(line)
+            logFile?.let { file ->
+                runCatching {
+                    FileOutputStream(file, true).use { fos ->
+                        fos.write((line + "\n").toByteArray(Charsets.UTF_8))
+                        fos.flush()
+                    }
+                }
+            }
         }
     }
 
@@ -44,6 +68,18 @@ object GlobeDiagnostics {
         if (crashHandlerInstalled) return
         crashHandlerInstalled = true
         val appCtx = context.applicationContext
+        runCatching {
+            val curFile = File(appCtx.filesDir, CURRENT_LOG_FILE)
+            val prevFile = File(appCtx.filesDir, PREV_LOG_FILE)
+            if (curFile.exists() && curFile.length() > 0L) {
+                prevSessionLines = curFile.readLines().takeLast(40)
+                curFile.copyTo(prevFile, overwrite = true)
+            } else if (prevFile.exists()) {
+                prevSessionLines = prevFile.readLines().takeLast(40)
+            }
+            curFile.writeText("")
+            logFile = curFile
+        }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
@@ -72,8 +108,10 @@ object GlobeDiagnostics {
         val profile = runCatching { PlaybackDeviceProfile.detect(appCtx) }.getOrNull()
 
         val evArray = JSONArray()
+        val prevArray = JSONArray()
         synchronized(lock) {
             events.forEach { evArray.put(it) }
+            prevSessionLines.forEach { prevArray.put(it) }
         }
 
         val root = JSONObject()
@@ -89,6 +127,7 @@ object GlobeDiagnostics {
         root.put("preferPcmStereo", profile?.preferPcmStereoAudio ?: false)
         root.put("lastCrashAt", lastCrashAt ?: JSONObject.NULL)
         root.put("lastCrash", lastCrash ?: JSONObject.NULL)
+        root.put("prevSessionEvents", prevArray)
         root.put("events", evArray)
         return root.toString(2)
     }

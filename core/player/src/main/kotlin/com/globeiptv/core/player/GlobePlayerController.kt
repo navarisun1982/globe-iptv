@@ -388,7 +388,15 @@ class GlobePlayerController @Inject constructor(
                 }
             }
         }
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setExtensionRendererMode(
+                if (profile.isTv) {
+                    // On 32-bit Android 8 TVs, use native MediaCodec for AAC/MP3 first and fall back
+                    // to FFmpeg automatically for AC3/EAC3/DTS/TrueHD/Opus (since AudioSink is PCM-only).
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                },
+            )
             .setEnableDecoderFallback(true)
 
         val audioAttributes = AudioAttributes.Builder()

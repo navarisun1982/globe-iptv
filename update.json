@@ -1,11 +1,11 @@
 {
-  "versionCode": 52,
-  "versionName": "1.3.8.0",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.0/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.0/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.8.0: Root-cause fix for Android 8.0 32-bit TV crashes & freezes (OutOfMemoryError: pthread_create 1040KB stack failed: Try again) — caps Dispatchers.IO parallelism to 10 threads on TV, replaces unbounded OkHttp Dispatcher with a bounded 10-thread pool (reused by Coil to eliminate duplicate thread pools), caches streamHttpClient, and removes largeHeap on 32-bit TV to preserve native thread stack virtual address space.",
-  "changelogAr": "الإصدار 1.3.8.0: الحل الجذري لخروج وتهنيج تطبيق أندرويد TV (32-bit / Android 8.0) الناتج عن خطأ pthread_create (استنفاد عدد الـ Threads) — تحديد خيوط Dispatchers.IO بـ 10 خيوط على التلفزيون، استبدال Thread Pool غير المحدود في OkHttp بـ Pool محدود بـ 10 خيوط ومشاركته مع Coil، وإلغاء largeHeap على التلفزيون لحفظ مساحة العناوين الافتراضية لخيوط التشغيل.",
+  "versionCode": 53,
+  "versionName": "1.3.8.1",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.1/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.1/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.8.1: Switches Android TV audio renderer mode to EXTENSION_RENDERER_MODE_ON (uses native MediaCodec for AAC/MP3 first and falls back to FFmpeg for AC3/EAC3/DTS/TrueHD/Opus) to avoid 32-bit JNI native crashes, and persists playback events (URL, tracks, JVM/native memory, thread count) to disk so prevSessionEvents survives even native crashes or OS kills.",
+  "changelogAr": "الإصدار 1.3.8.1: تحويل ديكودر الصوت على أندرويد TV إلى EXTENSION_RENDERER_MODE_ON (استخدام ديكودر النظام أولاً لـ AAC/MP3 مع التراجع التلقائي إلى FFmpeg لـ AC3/EAC3/DTS) لتجنب الانهيارات اللحظية على 32-bit، مع حفظ أحداث التشغيل والذاكرة على القرص (prevSessionEvents) لرؤية سبب أي توقف فوري.",
   "forceUpdate": false,
-  "sha256Mobile": "5be8a385f466a274c46ef9ade021455467902c3f2965b06cb9ae95e7013dd5f0",
-  "sha256Tv": "34ef3e6249dbad805e117162a31ccf37c7c6a8a9aa8f4da95fc662d25a3069d2"
+  "sha256Mobile": "866a5f5da87fa232b5eebbbb23972693d28ce1b0575ced776787280a238f4df6",
+  "sha256Tv": "2c4bc303d3dc5c003c5afc4ecbbf816f1899096df8a104a2e9e0430548c2442f"
 }
