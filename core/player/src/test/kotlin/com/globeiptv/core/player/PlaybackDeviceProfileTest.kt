@@ -15,10 +15,12 @@ class PlaybackDeviceProfileTest {
         val tv = PlaybackDeviceProfile.fromFlags(isTv = true, isLowRamDevice = false)
         assertTrue(tv.isTv)
         assertTrue(tv.preferPcmStereoAudio)
-        assertEquals(12_000, tv.minBufferMs)
+        assertEquals(15_000, tv.minBufferMs)
         assertEquals(30_000, tv.maxBufferMs)
-        assertEquals(8_000, tv.backBufferMs)
-        assertEquals(24 * 1024 * 1024, tv.targetBufferBytes)
+        assertEquals(5_000, tv.backBufferMs)
+        assertFalse(tv.retainBackBufferFromKeyframe)
+        assertEquals(C.LENGTH_UNSET, tv.targetBufferBytes)
+        assertEquals(15_000L, PlaybackDeviceProfile.BUFFERING_STALL_TIMEOUT_MS)
     }
 
     @Test
@@ -29,6 +31,7 @@ class PlaybackDeviceProfileTest {
         assertEquals(20_000, mobile.minBufferMs)
         assertEquals(60_000, mobile.maxBufferMs)
         assertEquals(15_000, mobile.backBufferMs)
+        assertTrue(mobile.retainBackBufferFromKeyframe)
         assertEquals(C.LENGTH_UNSET, mobile.targetBufferBytes)
     }
 

@@ -20,12 +20,13 @@ data class PlaybackDeviceProfile(
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
     val backBufferMs: Int,
+    val retainBackBufferFromKeyframe: Boolean,
     val targetBufferBytes: Int,
     val preferPcmStereoAudio: Boolean,
 ) {
     companion object {
         private const val LOW_RAM_THRESHOLD_BYTES = 2_500L * 1024L * 1024L
-        private const val TV_TARGET_BUFFER_BYTES = 24 * 1024 * 1024
+        const val BUFFERING_STALL_TIMEOUT_MS = 15_000L
 
         fun fromFlags(isTv: Boolean, isLowRamDevice: Boolean): PlaybackDeviceProfile {
             val constrained = isTv || isLowRamDevice
@@ -33,12 +34,13 @@ data class PlaybackDeviceProfile(
                 PlaybackDeviceProfile(
                     isTv = isTv,
                     isLowRamDevice = isLowRamDevice,
-                    minBufferMs = 12_000,
+                    minBufferMs = 15_000,
                     maxBufferMs = 30_000,
                     bufferForPlaybackMs = 1_500,
                     bufferForPlaybackAfterRebufferMs = 3_000,
-                    backBufferMs = 8_000,
-                    targetBufferBytes = TV_TARGET_BUFFER_BYTES,
+                    backBufferMs = 5_000,
+                    retainBackBufferFromKeyframe = false,
+                    targetBufferBytes = C.LENGTH_UNSET,
                     preferPcmStereoAudio = isTv,
                 )
             } else {
@@ -50,6 +52,7 @@ data class PlaybackDeviceProfile(
                     bufferForPlaybackMs = 1_500,
                     bufferForPlaybackAfterRebufferMs = 3_000,
                     backBufferMs = 15_000,
+                    retainBackBufferFromKeyframe = true,
                     targetBufferBytes = C.LENGTH_UNSET,
                     preferPcmStereoAudio = false,
                 )

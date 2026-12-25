@@ -1,11 +1,11 @@
 {
-  "versionCode": 49,
-  "versionName": "1.3.7.7",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.7/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.7/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.7.7: Major Android TV audio, stream compatibility & smoothness overhaul — fixes missing audio in release builds by preserving Media3 FFmpeg audio decoder in R8/ProGuard and forcing TV-safe stereo PCM output, adds automatic hardware decoder fallback (4K -> 1080p -> 720p) and TV-tuned RAM buffering, optimizes WebView stream sniffing for low-RAM TVs (1 serialized 360p WebView with 15s timeout), and eliminates splash/UI lag with GPU-only animations and deferred cold-start sync.",
-  "changelogAr": "الإصدار 1.3.7.7: تطوير شامل للصوت وتوافق المصادر وسلاسة الأداء على أندرويد TV — إصلاح مشكلة البث بدون صوت بحفظ ديكودر الصوت FFmpeg في نسخة الـ Release وتفعيل مخرج Stereo PCM الآمن للتلفزيون، إضافة تراجع تلقائي للديكودر (4K ← 1080p ← 720p) وبافر ملائم للرام، تحسين استخراج الروابط على أجهزة التلفزيون الضعيفة، وإزالة اللاجينج في أنميشن اللوجو والواجهة والمشغل.",
+  "versionCode": 50,
+  "versionName": "1.3.7.8",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.8/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.7.8/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.7.8: Fixes 3-4 minute Cast loading hangs and Android TV OOM exits — enables WAKE_MODE_NETWORK Wi-Fi lock, 20s OkHttp keep-alive pings, 15s read timeout, an automatic 15s Buffering Stall Watchdog that reconnects seamlessly from the exact timestamp, android:largeHeap=true to prevent OOM exits during stream loading, and preserves active stream HTTP headers (Referer/Origin/Cookie/User-Agent) across all Mobile-to-TV Cast modes.",
+  "changelogAr": "الإصدار 1.3.7.8: إصلاح تعليق اللودينج بعد 3–4 دقائق أثناء الكاست وخروج تطبيق التلفزيون عند تحميل بعض المصادر — تفعيل حماية الواي فاي WAKE_MODE_NETWORK ونبضات keep-alive ومهلة 15 ثانية مع مراقب ذكي (Stall Watchdog) يعيد الاتصال تلقائياً من نفس الثانية، إضافة largeHeap لمنع خروج التطبيق بسبب الذاكرة، وحفظ هيدرز المصادر كاملة عند الكاست من الموبايل للتلفزيون.",
   "forceUpdate": false,
-  "sha256Mobile": "ae2dab5d352290972c2dd1222cc8687e8b6a52157b421eda0316f4590099754c",
-  "sha256Tv": "aeb4eeed5db3c4388e36fa0982daa55999b4a338325d900461404cbbd69a240f"
+  "sha256Mobile": "470f76aca0217557d851944a6c65675568facd9eadb0417560a2713b849410d0",
+  "sha256Tv": "3c49dcb59cd03b08bad9e08b22665dc32ecbd500be4bbf9ecacfa3ef7e530d76"
 }

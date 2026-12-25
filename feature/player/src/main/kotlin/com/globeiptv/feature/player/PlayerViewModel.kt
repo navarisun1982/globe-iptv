@@ -590,7 +590,9 @@ class PlayerViewModel @Inject constructor(
             _castStatus.value = "No active video to cast"
             return
         }
-        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers
+            ?.takeIf { it.isNotEmpty() }
+            ?: controller.activeHeaders()
         val startPos = controller.currentPositionMs()
         // Release local IPTV/CDN socket BEFORE probing & casting so max_connections=1 servers don't drop Chromecast
         controller.suspendForCast()
@@ -622,7 +624,9 @@ class PlayerViewModel @Inject constructor(
             _castStatus.value = "No active video to cast"
             return
         }
-        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers
+            ?.takeIf { it.isNotEmpty() }
+            ?: controller.activeHeaders()
         val startPos = controller.currentPositionMs()
         viewModelScope.launch {
             _castStatus.value = "Connecting to ${device.name}..."
@@ -681,7 +685,7 @@ class PlayerViewModel @Inject constructor(
             ?: cur.availableSources.getOrNull(cur.activeSourceIndex)
         val streamUrl = candidate?.streamUrl?.takeIf { it.isNotBlank() } ?: cur.streamUrl
         if (streamUrl.isBlank()) return
-        val headers = candidate?.headers.orEmpty()
+        val headers = candidate?.headers?.takeIf { it.isNotEmpty() } ?: controller.activeHeaders()
         val resumeMs = activeCast.positionMs.coerceAtLeast(0L)
         viewModelScope.launch {
             unifiedCastManager.castMediaToCurrentTarget(
@@ -731,7 +735,9 @@ class PlayerViewModel @Inject constructor(
             _castStatus.value = "No active video to cast"
             return
         }
-        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers.orEmpty()
+        val activeHeaders = cur.availableSources.getOrNull(cur.activeSourceIndex)?.headers
+            ?.takeIf { it.isNotEmpty() }
+            ?: controller.activeHeaders()
         val s = settingsRepository.settings.value
         val subUrl = cur.externalSubtitleUrl?.takeIf { it.isNotBlank() }
         val subLabel = cur.externalSubtitleLabel

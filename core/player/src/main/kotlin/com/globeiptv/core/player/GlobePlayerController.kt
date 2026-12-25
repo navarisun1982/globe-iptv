@@ -288,6 +288,9 @@ class GlobePlayerController @Inject constructor(
     private var userManuallyDisabledSubs: Boolean = false
     private var autoSelectedTrackForCurrentMedia: Boolean = false
     private var retryCountForCurrentSource: Int = 0
+    private var stallRecoveryCount: Int = 0
+    private var bufferingStallStartMs: Long = 0L
+    private var lastStallCheckPositionMs: Long = -1L
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekUntilMs: Long = 0L
     private var lastGoodPositionMs: Long = 0L
@@ -296,6 +299,8 @@ class GlobePlayerController @Inject constructor(
     fun claimSession(): Long = activeSessionId.incrementAndGet()
 
     fun isActiveSession(sessionId: Long): Boolean = sessionId != 0L && activeSessionId.get() == sessionId
+
+    fun activeHeaders(): Map<String, String> = currentHeaders
 
     fun pause() {
         exoPlayer?.let { p ->
@@ -348,7 +353,7 @@ class GlobePlayerController @Inject constructor(
                 profile.bufferForPlaybackMs,
                 profile.bufferForPlaybackAfterRebufferMs,
             )
-            .setBackBuffer(profile.backBufferMs, true)
+            .setBackBuffer(profile.backBufferMs, profile.retainBackBufferFromKeyframe)
             .setPrioritizeTimeOverSizeThresholds(true)
         if (profile.targetBufferBytes != C.LENGTH_UNSET) {
             loadControlBuilder.setTargetBufferBytes(profile.targetBufferBytes)
@@ -387,6 +392,7 @@ class GlobePlayerController @Inject constructor(
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
         player.volume = 1.0f
@@ -404,6 +410,8 @@ class GlobePlayerController @Inject constructor(
                     }
                     if (isPlaying) {
                         retryCountForCurrentSource = 0
+                        stallRecoveryCount = 0
+                        bufferingStallStartMs = 0L
                     }
                 }
 
@@ -415,7 +423,13 @@ class GlobePlayerController @Inject constructor(
                     val isReady = playbackState == Player.STATE_READY
                     if (isReady) {
                         retryCountForCurrentSource = 0
+                        bufferingStallStartMs = 0L
                         pendingSeekTargetMs = null
+                    } else if (playbackState == Player.STATE_BUFFERING && bufferingStallStartMs == 0L) {
+                        bufferingStallStartMs = SystemClock.elapsedRealtime()
+                        lastStallCheckPositionMs = player.currentPosition.coerceAtLeast(0L)
+                    } else if (playbackState != Player.STATE_BUFFERING) {
+                        bufferingStallStartMs = 0L
                     }
                     _state.update { cur ->
                         cur.copy(
@@ -1165,14 +1179,18 @@ class GlobePlayerController @Inject constructor(
         player.trackSelectionParameters = trackParams.build()
 
         val streamClient = okHttpClient.newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
         val httpDsFactory = OkHttpDataSource.Factory(streamClient).apply {
             val sanitized = sanitizePlaybackHeaders(headers)
+            val hasCustomUa = sanitized.keys.any { it.equals("User-Agent", ignoreCase = true) }
             val merged = buildMap {
-                put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                if (!hasCustomUa) {
+                    put("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                }
                 putAll(sanitized)
             }
             setDefaultRequestProperties(merged)
@@ -1197,11 +1215,26 @@ class GlobePlayerController @Inject constructor(
                 .build()
             mediaItemBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
-        val mediaSource = DefaultMediaSourceFactory(dsFactory, extractorsFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
-            .createMediaSource(mediaItemBuilder.build())
+        val mediaSource = runCatching {
+            DefaultMediaSourceFactory(dsFactory, extractorsFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
+                .createMediaSource(mediaItemBuilder.build())
+        }.getOrElse { err ->
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    playWhenReady = false,
+                    failoverStatus = null,
+                    errorMessage = "Unsupported stream URL: ${err.localizedMessage ?: err::class.simpleName}",
+                )
+            }
+            return
+        }
 
         retryCountForCurrentSource = 0
+        bufferingStallStartMs = SystemClock.elapsedRealtime()
+        lastStallCheckPositionMs = resumePositionMs.coerceAtLeast(0L)
         pendingSeekTargetMs = null
         lastGoodPositionMs = resumePositionMs.coerceAtLeast(0L)
         _state.value = PlaybackUiState(
@@ -1222,12 +1255,24 @@ class GlobePlayerController @Inject constructor(
             failoverStatus = failoverStatus,
             errorMessage = null,
         )
-        player.setMediaSource(mediaSource)
-        if (!isLive && resumePositionMs > 0L) {
-            player.seekTo(resumePositionMs)
+        runCatching {
+            player.setMediaSource(mediaSource)
+            if (!isLive && resumePositionMs > 0L) {
+                player.seekTo(resumePositionMs)
+            }
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure { err ->
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    playWhenReady = false,
+                    failoverStatus = null,
+                    errorMessage = "Playback init failed: ${err.localizedMessage ?: err::class.simpleName}",
+                )
+            }
         }
-        player.prepare()
-        player.playWhenReady = true
     }
 
     suspend fun prepareRemoteSubtitleUri(url: String): Uri? {
@@ -1407,6 +1452,60 @@ class GlobePlayerController @Inject constructor(
                 playWhenReady = p.playWhenReady,
                 activeCueText = cueText,
             )
+        }
+
+        // Active Buffering Stall Watchdog: breaks infinite "Loading..." hangs (e.g. after 3-4 min on TV Wi-Fi/CDN drop)
+        if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady && _state.value.streamUrl.isNotBlank()) {
+            if (bufferingStallStartMs == 0L || livePos != lastStallCheckPositionMs) {
+                bufferingStallStartMs = now
+                lastStallCheckPositionMs = livePos
+            } else if (now - bufferingStallStartMs >= PlaybackDeviceProfile.BUFFERING_STALL_TIMEOUT_MS) {
+                bufferingStallStartMs = now
+                val curState = _state.value
+                val resumeAt = if (currentIsLive) 0L else maxOf(livePos, lastGoodPositionMs)
+                if (stallRecoveryCount < 2) {
+                    stallRecoveryCount++
+                    playStreamInternal(
+                        title = currentTitle.ifBlank { curState.title },
+                        streamUrl = curState.streamUrl,
+                        isLive = currentIsLive,
+                        headers = currentHeaders,
+                        resumePositionMs = resumeAt,
+                        preserveOnlineSubs = curState.onlineSubtitles,
+                        activeSourceName = curState.activeSourceName,
+                        failoverStatus = "Stream stalled — reconnecting ($stallRecoveryCount/2)...",
+                        subtitleStatus = curState.subtitleStatus,
+                    )
+                } else if (currentCandidateIndex + 1 < fallbackCandidates.size) {
+                    stallRecoveryCount = 0
+                    currentCandidateIndex++
+                    val next = fallbackCandidates[currentCandidateIndex]
+                    playStreamInternal(
+                        title = currentTitle.ifBlank { curState.title },
+                        streamUrl = next.streamUrl,
+                        isLive = currentIsLive,
+                        headers = next.headers,
+                        resumePositionMs = resumeAt,
+                        preserveOnlineSubs = curState.onlineSubtitles,
+                        activeSourceName = next.sourceName,
+                        failoverStatus = "Stream stalled — trying ${next.sourceName}...",
+                        subtitleStatus = curState.subtitleStatus,
+                    )
+                } else {
+                    p.stop()
+                    _state.update {
+                        it.copy(
+                            isBuffering = false,
+                            isPlaying = false,
+                            playWhenReady = false,
+                            failoverStatus = null,
+                            errorMessage = "Stream timed out (server stopped responding). Try another source.",
+                        )
+                    }
+                }
+            }
+        } else {
+            bufferingStallStartMs = 0L
         }
     }
 
