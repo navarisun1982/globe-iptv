@@ -232,6 +232,7 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                 webView?.stopLoading()
                 webView?.loadUrl("about:blank")
                 webView?.clearHistory()
+                webView?.clearCache(true)
                 webView?.removeAllViews()
                 webView?.destroy()
                 webView = null

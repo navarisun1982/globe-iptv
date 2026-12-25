@@ -26,6 +26,7 @@ data class PlaybackDeviceProfile(
 ) {
     companion object {
         private const val LOW_RAM_THRESHOLD_BYTES = 2_500L * 1024L * 1024L
+        const val INITIAL_BUFFERING_STALL_TIMEOUT_MS = 30_000L
         const val BUFFERING_STALL_TIMEOUT_MS = 15_000L
 
         fun fromFlags(isTv: Boolean, isLowRamDevice: Boolean): PlaybackDeviceProfile {

@@ -23,8 +23,14 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
+import android.os.Handler
+import androidx.media3.common.Format
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -391,6 +397,66 @@ class GlobePlayerController @Inject constructor(
             MediaCodecSelector.DEFAULT
         }
         val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildVideoRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: Handler,
+                eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: ArrayList<Renderer>,
+            ) {
+                if (profile.isTv) {
+                    val tvVideoRenderer = object : MediaCodecVideoRenderer(
+                        context,
+                        codecAdapterFactory,
+                        mediaCodecSelector,
+                        allowedVideoJoiningTimeMs,
+                        enableDecoderFallback,
+                        eventHandler,
+                        eventListener,
+                        MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                    ) {
+                        override fun getDecoderInfos(
+                            mediaCodecSelector: MediaCodecSelector,
+                            format: Format,
+                            requiresSecureDecoder: Boolean,
+                        ): MutableList<MediaCodecInfo> {
+                            val base = ArrayList(super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder))
+                            // MediaTek OMX.MTK.* hardware decoders on Android 8-9 TVs crash natively (SIGSEGV)
+                            // or fail init on non-16-aligned widths/heights (e.g., 850x480). Proactively prefer
+                            // software decoder (OMX.google.*) BEFORE OMX.MTK is ever initialized!
+                            val hasOddDimensions = format.width > 0 && format.height > 0 &&
+                                (format.width % 16 != 0 || format.height % 8 != 0)
+                            if (hasOddDimensions && base.any { it.name.startsWith("OMX.MTK.", ignoreCase = true) }) {
+                                val safe = base.filterNot { it.name.startsWith("OMX.MTK.", ignoreCase = true) }
+                                if (safe.isNotEmpty()) {
+                                    GlobeDiagnostics.log(
+                                        "CODEC",
+                                        "Bypassed OMX.MTK for ${format.width}x${format.height} -> ${safe.first().name}",
+                                    )
+                                    return ArrayList(safe)
+                                }
+                            }
+                            return base
+                        }
+                    }
+                    out.add(tvVideoRenderer)
+                } else {
+                    super.buildVideoRenderers(
+                        context,
+                        extensionRendererMode,
+                        mediaCodecSelector,
+                        enableDecoderFallback,
+                        eventHandler,
+                        eventListener,
+                        allowedVideoJoiningTimeMs,
+                        out,
+                    )
+                }
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -1534,16 +1600,22 @@ class GlobePlayerController @Inject constructor(
             )
         }
 
-        // Active Buffering Stall Watchdog: breaks infinite "Loading..." hangs (e.g. after 3-4 min on TV Wi-Fi/CDN drop)
+        // Active Buffering Stall Watchdog: 30s on initial load (allows slow-start MP4 moov parsing),
+        // 15s mid-playback (breaks 3-4 min Wi-Fi/CDN stalls cleanly).
         if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady && _state.value.streamUrl.isNotBlank()) {
+            val stallLimitMs = if (livePos <= 0L && lastGoodPositionMs <= 0L) {
+                PlaybackDeviceProfile.INITIAL_BUFFERING_STALL_TIMEOUT_MS
+            } else {
+                PlaybackDeviceProfile.BUFFERING_STALL_TIMEOUT_MS
+            }
             if (bufferingStallStartMs == 0L || livePos != lastStallCheckPositionMs) {
                 bufferingStallStartMs = now
                 lastStallCheckPositionMs = livePos
-            } else if (now - bufferingStallStartMs >= PlaybackDeviceProfile.BUFFERING_STALL_TIMEOUT_MS) {
+            } else if (now - bufferingStallStartMs >= stallLimitMs) {
                 bufferingStallStartMs = now
                 val curState = _state.value
                 val resumeAt = if (currentIsLive) 0L else maxOf(livePos, lastGoodPositionMs)
-                GlobeDiagnostics.log("STALL", "Stalled >15s at pos=$resumeAt attempt=$stallRecoveryCount")
+                GlobeDiagnostics.log("STALL", "Stalled >${stallLimitMs / 1000}s at pos=$resumeAt attempt=$stallRecoveryCount")
                 if (stallRecoveryCount < 2) {
                     stallRecoveryCount++
                     playStreamInternal(

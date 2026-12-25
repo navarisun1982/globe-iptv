@@ -1,11 +1,11 @@
 {
-  "versionCode": 54,
-  "versionName": "1.3.8.2",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.2/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.2/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.8.2: Automatic software video decoder fallback (OMX.google / c2.android) when MediaTek/Android TV hardware decoders (OMX.MTK.VIDEO.DECODER.AVC) fail to initialize on non-16-aligned resolutions (e.g. 850x480) or unsupported H.264 profiles — cleanly releases the stuck hardware codec and rebuilds ExoPlayer with software decoding instead of crashing, plus leaner TV buffer (8s/16s/2s) and 2MB subtitle download cap.",
-  "changelogAr": "الإصدار 1.3.8.2: تحوّل تلقائي إلى ديكودر الفيديو السوفتوير (OMX.google) عند فشل ديكودر الهاردوير على التلفزيونات (مثل OMX.MTK.VIDEO.DECODER.AVC في الأبعاد غير القياسية مثل 850x480) — يحرّر الديكودر المعلق ويعيد التشغيل بسلاسة بدون خروج من التطبيق، مع تخفيف بافر التلفزيون (8s/16s/2s) وتقييد حجم ملفات الترجمة بـ 2MB.",
+  "versionCode": 55,
+  "versionName": "1.3.8.3",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.3/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.3/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.8.3: Proactively bypasses MediaTek OMX.MTK.* video decoders BEFORE initialization on non-16-aligned video dimensions (e.g. 850x480) via custom MediaCodecVideoRenderer.getDecoderInfos on Android TV, preventing native SIGSEGV crashes while keeping hardware decoding for standard 720p/1080p streams; also raises initial-load stall timeout to 30s (keeping 15s mid-playback) and clears WebView cache on destroy.",
+  "changelogAr": "الإصدار 1.3.8.3: تجاوز استباقي لديكودر MediaTek (OMX.MTK) قبل تهيئته في الفيديوهات ذات الأبعاد غير القياسية (مثل 850x480) على أندرويد TV لمنع الانهيار اللحظي (Native Crash) وتشغيلها مباشرة بديكودر السوفتوير الآمن مع الحفاظ على ديكودر الهاردوير لـ 720p و1080p القياسية، ورفع مهلة التحميل الأولي إلى 30 ثانية وتفريغ كاش WebView.",
   "forceUpdate": false,
-  "sha256Mobile": "a020325b5d54e1c3e77f95d33a481083de9bea83e2407a9d1b9d5d26bdaaf575",
-  "sha256Tv": "52699a45b0efef21a64b73366e094a3b96331ce8f08d9b3133b2edc85fa8e3b8"
+  "sha256Mobile": "5d5d4ec445d36a573f2fd2a5dd6d08227971d3847b8a025c99a6eb0090fd6d46",
+  "sha256Tv": "c2bcec6c2473f48d3f0a130faaccf592d11babb9ea1d3756ef8140860734575f"
 }
