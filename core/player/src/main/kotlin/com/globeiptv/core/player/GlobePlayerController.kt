@@ -20,6 +20,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -266,6 +269,8 @@ class GlobePlayerController @Inject constructor(
     private val okHttpClient: OkHttpClient,
 ) {
     private var exoPlayer: ExoPlayer? = null
+    private val deviceProfile: PlaybackDeviceProfile by lazy { PlaybackDeviceProfile.detect(context) }
+    private var forcePcmStereoAudio: Boolean = false
     private var currentHeaders: Map<String, String> = emptyMap()
     private var autoEnableSubs: Boolean = true
     private var preferredSubLanguage: String = "Arabic"
@@ -334,14 +339,42 @@ class GlobePlayerController @Inject constructor(
     fun getOrCreatePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
 
-        // Industry-standard IPTV/Streaming LoadControl (fast 1.5s start + 15s instant back-buffer for -10s rewind)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
-            .setBackBuffer(15_000, true)
+        // Hardware-aware LoadControl: keeps 60s/15s on mobile, caps RAM buffer on Android TV / low-RAM boxes
+        val profile = deviceProfile
+        val loadControlBuilder = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                profile.minBufferMs,
+                profile.maxBufferMs,
+                profile.bufferForPlaybackMs,
+                profile.bufferForPlaybackAfterRebufferMs,
+            )
+            .setBackBuffer(profile.backBufferMs, true)
             .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        if (profile.targetBufferBytes != C.LENGTH_UNSET) {
+            loadControlBuilder.setTargetBufferBytes(profile.targetBufferBytes)
+        }
+        val loadControl = loadControlBuilder.build()
 
-        val renderersFactory = DefaultRenderersFactory(context)
+        val usePcmStereo = profile.preferPcmStereoAudio || forcePcmStereoAudio
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink? {
+                return if (usePcmStereo) {
+                    // Force stereo PCM on Android TV / audio-fallback so broken HDMI AC3/EAC3/DTS
+                    // passthrough never causes silent playback; FFmpeg decodes surround tracks to PCM cleanly.
+                    DefaultAudioSink.Builder(context)
+                        .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                        .setEnableFloatOutput(false)
+                        .setEnableAudioTrackPlaybackParams(false)
+                        .build()
+                } else {
+                    super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                }
+            }
+        }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
 
@@ -456,8 +489,58 @@ class GlobePlayerController @Inject constructor(
                 override fun onPlayerError(error: PlaybackException) {
                     val curUrl = _state.value.streamUrl
                     val isUnplayableFormat = error.cause is UnrecognizedInputFormatException
+                    val isVideoDecoderErr = PlaybackDeviceProfile.isVideoDecoderError(error.errorCode)
+                    val isAudioTrackErr = PlaybackDeviceProfile.isAudioTrackError(error.errorCode)
+
+                    // 0a. AudioTrack/Passthrough error -> rebuild player once with forced stereo PCM + FFmpeg
+                    if (isAudioTrackErr && !forcePcmStereoAudio && curUrl.isNotBlank()) {
+                        forcePcmStereoAudio = true
+                        val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+                        val curState = _state.value
+                        release()
+                        playStreamInternal(
+                            title = currentTitle.ifBlank { curState.title },
+                            streamUrl = curUrl,
+                            isLive = currentIsLive,
+                            headers = currentHeaders,
+                            resumePositionMs = resumeAt,
+                            preserveOnlineSubs = curState.onlineSubtitles,
+                            activeSourceName = curState.activeSourceName,
+                            failoverStatus = "Switching to TV-safe PCM audio...",
+                            subtitleStatus = curState.subtitleStatus,
+                        )
+                        return
+                    }
+
+                    // 0b. Video decoder capability error (common on 4K/10-bit HEVC on TV boxes) -> step down resolution
+                    if (isVideoDecoderErr && curUrl.isNotBlank()) {
+                        val fallbackHeight = PlaybackDeviceProfile.nextFallbackMaxVideoHeight(selectedMaxVideoHeight)
+                        if (fallbackHeight != null) {
+                            selectedMaxVideoHeight = fallbackHeight
+                            val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+                            player.trackSelectionParameters = player.trackSelectionParameters
+                                .buildUpon()
+                                .setMaxVideoSize(Int.MAX_VALUE, fallbackHeight)
+                                .build()
+                            _state.update {
+                                it.copy(
+                                    isBuffering = true,
+                                    errorMessage = null,
+                                    selectedMaxVideoHeight = fallbackHeight,
+                                    failoverStatus = "Hardware decoder fallback — retrying at ${fallbackHeight}p...",
+                                )
+                            }
+                            if (!currentIsLive && resumeAt > 0L) {
+                                player.seekTo(resumeAt)
+                            }
+                            player.prepare()
+                            player.playWhenReady = true
+                            return
+                        }
+                    }
+
                     // 1. Silent self-recovery on transient network/seek hiccups (up to 2 attempts) BEFORE showing error
-                    if (!isUnplayableFormat && curUrl.isNotBlank() && retryCountForCurrentSource < 2) {
+                    if (!isUnplayableFormat && !isVideoDecoderErr && !isAudioTrackErr && curUrl.isNotBlank() && retryCountForCurrentSource < 2) {
                         retryCountForCurrentSource++
                         val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                         _state.update {

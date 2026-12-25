@@ -1,3 +1,7 @@
 -keep class com.globeiptv.core.model.** { *; }
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-keep class androidx.media3.exoplayer.audio.** { *; }
+-keep class androidx.media3.exoplayer.DefaultRenderersFactory { *; }
 -dontwarn io.ktor.**
 -dontwarn org.jsoup.**
+-dontwarn androidx.media3.decoder.**

@@ -4641,7 +4641,12 @@ private fun MobilePlayerScreen(
                     playerViewRef = this
                 }
             },
-            update = { _ -> },
+            update = { pv ->
+                val curPlayer = viewModel.controller.getOrCreatePlayer()
+                if (pv.player !== curPlayer) {
+                    pv.player = curPlayer
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
 

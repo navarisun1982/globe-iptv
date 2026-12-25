@@ -1,7 +1,11 @@
 package com.globeiptv.core.scraper
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -56,8 +60,11 @@ class AndroidWebViewStreamSniffer @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : StreamSniffer {
 
-    // Allow up to 3 concurrent headless Chromium WebViews so multi-server extraction stays fast
-    private val webViewGate = Semaphore(3)
+    private val isConstrainedDevice: Boolean by lazy { detectConstrainedDevice(context) }
+
+    // Mobile: up to 3 concurrent headless WebViews for fast multi-server extraction.
+    // Android TV / low-RAM boxes: serialize to 1 WebView at a time to avoid Main-Thread freezes, OOM, and JS timeouts.
+    private val webViewGate: Semaphore by lazy { Semaphore(if (isConstrainedDevice) 1 else 3) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override suspend fun sniff(
@@ -65,6 +72,9 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         headers: Map<String, String>,
         timeoutMs: Long,
     ): SniffResult = webViewGate.withPermit {
+        val effectiveTimeoutMs = if (isConstrainedDevice) maxOf(timeoutMs, 15_000L) else timeoutMs
+        val viewportWidth = if (isConstrainedDevice) 640 else 1280
+        val viewportHeight = if (isConstrainedDevice) 360 else 720
         withContext(Dispatchers.Main) {
         val captured = Collections.synchronizedList(mutableListOf<SniffedStream>())
         val trace = Collections.synchronizedList(mutableListOf<String>())
@@ -83,12 +93,13 @@ class AndroidWebViewStreamSniffer @Inject constructor(
 
         try {
             webView = WebView(context).apply {
-                // Give headless WebView a real 720p virtual layout so JS players (JWPlayer/Video.js/Plyr) initialize
+                // Give headless WebView a real virtual layout (720p on mobile, lighter 360p on TV/low-RAM)
+                // so JS players (JWPlayer/Video.js/Plyr) initialize without starving TV memory.
                 measure(
-                    View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(viewportWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(viewportHeight, View.MeasureSpec.EXACTLY),
                 )
-                layout(0, 0, 1280, 720)
+                layout(0, 0, viewportWidth, viewportHeight)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
@@ -210,7 +221,7 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                 webView.loadUrl(pageUrl)
             }
 
-            withTimeoutOrNull(timeoutMs) {
+            withTimeoutOrNull(effectiveTimeoutMs) {
                 doneSignal.await()
             }
         } catch (t: Throwable) {
@@ -250,6 +261,25 @@ class AndroidWebViewStreamSniffer @Inject constructor(
     }
 
     companion object {
+        private const val LOW_RAM_THRESHOLD_BYTES = 2_500L * 1024L * 1024L
+
+        internal fun detectConstrainedDevice(context: Context): Boolean {
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val hasLeanback = runCatching {
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            }.getOrDefault(false)
+            if (isTvUiMode || hasLeanback) return true
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (activityManager?.isLowRamDevice == true) return true
+            val totalMem = runCatching {
+                val info = ActivityManager.MemoryInfo()
+                activityManager?.getMemoryInfo(info)
+                info.totalMem
+            }.getOrDefault(0L)
+            return totalMem in 1L..LOW_RAM_THRESHOLD_BYTES
+        }
+
         private val AUTO_TRIGGER_PLAYER_JS = """
             (function(){
               try {

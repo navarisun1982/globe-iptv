@@ -1,0 +1,50 @@
+package com.globeiptv.core.player
+
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlaybackDeviceProfileTest {
+
+    @Test
+    fun tvProfileUsesConstrainedBufferAndForcesPcmStereoAudio() {
+        val tv = PlaybackDeviceProfile.fromFlags(isTv = true, isLowRamDevice = false)
+        assertTrue(tv.isTv)
+        assertTrue(tv.preferPcmStereoAudio)
+        assertEquals(12_000, tv.minBufferMs)
+        assertEquals(30_000, tv.maxBufferMs)
+        assertEquals(8_000, tv.backBufferMs)
+        assertEquals(24 * 1024 * 1024, tv.targetBufferBytes)
+    }
+
+    @Test
+    fun mobileNormalRamProfilePreservesFullBufferAndDefaultAudioSink() {
+        val mobile = PlaybackDeviceProfile.fromFlags(isTv = false, isLowRamDevice = false)
+        assertFalse(mobile.isTv)
+        assertFalse(mobile.preferPcmStereoAudio)
+        assertEquals(20_000, mobile.minBufferMs)
+        assertEquals(60_000, mobile.maxBufferMs)
+        assertEquals(15_000, mobile.backBufferMs)
+        assertEquals(C.LENGTH_UNSET, mobile.targetBufferBytes)
+    }
+
+    @Test
+    fun videoDecoderErrorClassificationAndFallbackStepDown() {
+        assertTrue(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+        assertTrue(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES))
+        assertFalse(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+
+        assertTrue(PlaybackDeviceProfile.isAudioTrackError(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED))
+        assertTrue(PlaybackDeviceProfile.isAudioTrackError(PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+        assertFalse(PlaybackDeviceProfile.isAudioTrackError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+
+        assertEquals(1080, PlaybackDeviceProfile.nextFallbackMaxVideoHeight(null))
+        assertEquals(1080, PlaybackDeviceProfile.nextFallbackMaxVideoHeight(2160))
+        assertEquals(720, PlaybackDeviceProfile.nextFallbackMaxVideoHeight(1080))
+        assertNull(PlaybackDeviceProfile.nextFallbackMaxVideoHeight(720))
+    }
+}

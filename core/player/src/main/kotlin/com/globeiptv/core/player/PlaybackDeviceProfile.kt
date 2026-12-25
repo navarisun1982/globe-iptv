@@ -1,0 +1,104 @@
+package com.globeiptv.core.player
+
+import android.app.ActivityManager
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+
+/**
+ * Hardware-aware playback configuration that adapts ExoPlayer buffering, audio routing,
+ * and decoder fallback to Android TV / low-RAM boxes while leaving high-RAM mobile behavior intact.
+ */
+data class PlaybackDeviceProfile(
+    val isTv: Boolean,
+    val isLowRamDevice: Boolean,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val backBufferMs: Int,
+    val targetBufferBytes: Int,
+    val preferPcmStereoAudio: Boolean,
+) {
+    companion object {
+        private const val LOW_RAM_THRESHOLD_BYTES = 2_500L * 1024L * 1024L
+        private const val TV_TARGET_BUFFER_BYTES = 24 * 1024 * 1024
+
+        fun fromFlags(isTv: Boolean, isLowRamDevice: Boolean): PlaybackDeviceProfile {
+            val constrained = isTv || isLowRamDevice
+            return if (constrained) {
+                PlaybackDeviceProfile(
+                    isTv = isTv,
+                    isLowRamDevice = isLowRamDevice,
+                    minBufferMs = 12_000,
+                    maxBufferMs = 30_000,
+                    bufferForPlaybackMs = 1_500,
+                    bufferForPlaybackAfterRebufferMs = 3_000,
+                    backBufferMs = 8_000,
+                    targetBufferBytes = TV_TARGET_BUFFER_BYTES,
+                    preferPcmStereoAudio = isTv,
+                )
+            } else {
+                PlaybackDeviceProfile(
+                    isTv = false,
+                    isLowRamDevice = false,
+                    minBufferMs = 20_000,
+                    maxBufferMs = 60_000,
+                    bufferForPlaybackMs = 1_500,
+                    bufferForPlaybackAfterRebufferMs = 3_000,
+                    backBufferMs = 15_000,
+                    targetBufferBytes = C.LENGTH_UNSET,
+                    preferPcmStereoAudio = false,
+                )
+            }
+        }
+
+        fun detect(context: Context): PlaybackDeviceProfile {
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val hasLeanback = runCatching {
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            }.getOrDefault(false)
+            val isTv = isTvUiMode || hasLeanback
+
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val lowRamFlag = activityManager?.isLowRamDevice == true
+            val totalMemBytes = runCatching {
+                val memInfo = ActivityManager.MemoryInfo()
+                activityManager?.getMemoryInfo(memInfo)
+                memInfo.totalMem
+            }.getOrDefault(0L)
+            val isLowRam = lowRamFlag || (totalMemBytes in 1L..LOW_RAM_THRESHOLD_BYTES)
+
+            return fromFlags(isTv = isTv, isLowRamDevice = isLowRam)
+        }
+
+        fun isVideoDecoderError(errorCode: Int): Boolean = when (errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> true
+            else -> false
+        }
+
+        fun isAudioTrackError(errorCode: Int): Boolean = when (errorCode) {
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> true
+            else -> false
+        }
+
+        /**
+         * Returns the next lower fallback video height cap when a hardware decoder fails
+         * on high-resolution/10-bit streams (e.g., 4K -> 1080p -> 720p -> null).
+         */
+        fun nextFallbackMaxVideoHeight(currentMaxHeight: Int?): Int? = when {
+            currentMaxHeight == null || currentMaxHeight > 1080 -> 1080
+            currentMaxHeight > 720 -> 720
+            else -> null
+        }
+    }
+}

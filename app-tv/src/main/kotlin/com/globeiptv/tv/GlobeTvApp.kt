@@ -240,12 +240,15 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        GlobeCastService.start(this)
+        // Defer background network/provider sync & cast service slightly on cold start
+        // so the TV splash animation and first frame get uninterrupted Main-Thread & I/O priority.
         appScope.launch {
+            delay(2_200L)
+            GlobeCastService.start(this@GlobeTvApp)
             scraperRepository.autoSyncProvidersIfNeeded()
-        }
-        cloudSyncManager.pullInBackground {
-            traktSyncManager.syncInBackgroundIfConnected()
+            cloudSyncManager.pullInBackground {
+                traktSyncManager.syncInBackgroundIfConnected()
+            }
         }
     }
 
@@ -310,10 +313,17 @@ class TvMainActivity : ComponentActivity() {
                     var showSplash by androidx.compose.runtime.saveable.rememberSaveable {
                         mutableStateOf(!launchedFromCast)
                     }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GlobeTvRoot(castReceiver = castReceiver)
+                    // Mount Splash ALONE first so NavHost/ViewModels/Room/Coil don't contend with
+                    // the 60fps logo animation on low-end Android TV SoCs.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(GlobeColors.NearBlack),
+                    ) {
                         if (showSplash) {
                             GlobeTvSplashOverlay(onFinished = { showSplash = false })
+                        } else {
+                            GlobeTvRoot(castReceiver = castReceiver)
                         }
                     }
                 }
@@ -339,19 +349,27 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
     var started by remember { mutableStateOf(false) }
     var textVisible by remember { mutableStateOf(false) }
     var fadingOut by remember { mutableStateOf(false) }
+    var mediaPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
 
+    // Load & play chime off the Main Thread so frame #1 never stalls on Android TV
+    LaunchedEffect(Unit) {
+        val mp = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                android.media.MediaPlayer.create(context, R.raw.globe_splash_chime)?.apply {
+                    setVolume(0.45f, 0.45f)
+                    setOnCompletionListener { runCatching { it.release() } }
+                }
+            }.getOrNull()
+        }
+        mediaPlayerRef = mp
+        runCatching { mp?.start() }
+    }
     DisposableEffect(Unit) {
-        val mp = runCatching {
-            android.media.MediaPlayer.create(context, R.raw.globe_splash_chime)?.apply {
-                setVolume(0.45f, 0.45f)
-                setOnCompletionListener { runCatching { it.release() } }
-                start()
-            }
-        }.getOrNull()
         onDispose {
             runCatching {
-                if (mp?.isPlaying == true) mp.stop()
-                mp?.release()
+                if (mediaPlayerRef?.isPlaying == true) mediaPlayerRef?.stop()
+                mediaPlayerRef?.release()
+                mediaPlayerRef = null
             }
         }
     }
@@ -366,8 +384,8 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
         label = "tvOrbitAngle",
     )
     val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.08f,
+        initialValue = 0.82f,
+        targetValue = 1.06f,
         animationSpec = androidx.compose.animation.core.infiniteRepeatable(
             animation = androidx.compose.animation.core.tween(durationMillis = 950),
             repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
@@ -394,22 +412,43 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
     )
     val barProgress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (started) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1650),
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 1500),
         label = "tvSplashBar",
     )
     val overlayAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (fadingOut) 0f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 420),
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 360),
         label = "tvSplashOverlayAlpha",
     )
 
+    // Pre-allocate brushes once instead of rebuilding GPU shaders on every animation frame
+    val glowBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                GlobeColors.ElectricCyan.copy(alpha = 0.28f),
+                GlobeColors.ElectricCyan.copy(alpha = 0.06f),
+                Color.Transparent,
+            ),
+        )
+    }
+    val orbitBrush = remember {
+        Brush.sweepGradient(
+            colors = listOf(Color.Transparent, GlobeColors.ElectricCyan, Color.White, Color.Transparent),
+        )
+    }
+    val barBrush = remember {
+        Brush.horizontalGradient(
+            listOf(GlobeColors.ElectricCyan.copy(alpha = 0.5f), GlobeColors.ElectricCyan, Color.White),
+        )
+    }
+
     LaunchedEffect(Unit) {
         started = true
-        delay(320L)
+        delay(280L)
         textVisible = true
-        delay(1450L)
+        delay(1300L)
         fadingOut = true
-        delay(440L)
+        delay(380L)
         onFinished()
     }
 
@@ -428,29 +467,29 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
                 modifier = Modifier.size(252.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = size.minDimension / 2f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                GlobeColors.ElectricCyan.copy(alpha = 0.28f),
-                                GlobeColors.ElectricCyan.copy(alpha = 0.06f),
-                                Color.Transparent,
-                            ),
-                            center = center,
-                            radius = radius * glowPulse,
-                        ),
-                        radius = radius * glowPulse,
-                    )
+                // Static radial glow scaled purely on GPU
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = glowPulse
+                            scaleY = glowPulse
+                        }
+                        .background(glowBrush, shape = CircleShape),
+                )
+                // Static arc ring rotated purely on GPU via graphicsLayer (zero per-frame shader allocations)
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = orbitAngle },
+                ) {
                     val strokeW = 4.dp.toPx()
                     val inset = 10.dp.toPx()
                     val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
                     val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(Color.Transparent, GlobeColors.ElectricCyan, Color.White, Color.Transparent),
-                        ),
-                        startAngle = orbitAngle,
+                        brush = orbitBrush,
+                        startAngle = 0f,
                         sweepAngle = 115f,
                         useCenter = false,
                         topLeft = topLeft,
@@ -462,7 +501,7 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
                     )
                     drawArc(
                         color = GlobeColors.ElectricCyan.copy(alpha = 0.45f),
-                        startAngle = orbitAngle + 180f,
+                        startAngle = 180f,
                         sweepAngle = 75f,
                         useCenter = false,
                         topLeft = topLeft,
@@ -516,16 +555,17 @@ private fun GlobeTvSplashOverlay(onFinished: () -> Unit) {
                     .clip(RoundedCornerShape(4.dp))
                     .background(Color.White.copy(alpha = 0.12f)),
             ) {
+                // GPU-only scaleX avoids full Compose measure/layout every frame
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(barProgress)
+                        .fillMaxWidth()
                         .height(4.dp)
+                        .graphicsLayer {
+                            scaleX = barProgress
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                        }
                         .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(GlobeColors.ElectricCyan.copy(alpha = 0.5f), GlobeColors.ElectricCyan, Color.White),
-                            ),
-                        ),
+                        .background(barBrush),
                 )
             }
         }
@@ -3639,6 +3679,7 @@ private fun TvPlayerScreen(
     val subColorArgb = appSettings.subtitleColor.argb
     var aspectMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var tvPlayerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var showControls by remember { mutableStateOf(true) }
 
     LaunchedEffect(tvPlayerViewRef, aspectMode) {
         tvPlayerViewRef?.resizeMode = aspectMode
@@ -3679,7 +3720,9 @@ private fun TvPlayerScreen(
                 }
                 tick++
             }
-            delay(150L)
+            val curForInterval = viewModel.playbackState.value
+            val needsFastTick = showControls || !curForInterval.externalSubtitleUrl.isNullOrBlank()
+            delay(if (needsFastTick) 200L else 1_000L)
         }
     }
 
@@ -3734,7 +3777,6 @@ private fun TvPlayerScreen(
     val seekStepSec = appSettings.seekStepSeconds.coerceIn(5, 60)
     val seekStepMs = seekStepSec * 1000L
     var activePopup by remember { mutableStateOf(TvPlayerPopup.NONE) }
-    var showControls by remember { mutableStateOf(true) }
     var interactionSeq by remember { mutableStateOf(0) }
     var seekHudText by remember { mutableStateOf<String?>(null) }
     var seekHudSeq by remember { mutableStateOf(0) }
@@ -3889,7 +3931,12 @@ private fun TvPlayerScreen(
                     tvPlayerViewRef = this
                 }
             },
-            update = { _ -> },
+            update = { pv ->
+                val curPlayer = viewModel.controller.getOrCreatePlayer()
+                if (pv.player !== curPlayer) {
+                    pv.player = curPlayer
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
