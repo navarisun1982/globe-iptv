@@ -84,6 +84,7 @@ object GlobeDiagnostics {
         root.put("totalMemMb", memInfo.totalMem / (1024L * 1024L))
         root.put("availMemMb", memInfo.availMem / (1024L * 1024L))
         root.put("lowMemory", memInfo.lowMemory)
+        root.put("activeThreads", Thread.activeCount())
         root.put("isTvProfile", profile?.isTv ?: false)
         root.put("preferPcmStereo", profile?.preferPcmStereoAudio ?: false)
         root.put("lastCrashAt", lastCrashAt ?: JSONObject.NULL)

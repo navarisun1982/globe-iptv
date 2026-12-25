@@ -239,7 +239,17 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var castReceiver: GlobeCastReceiver
 
+    @Inject
+    lateinit var okHttpClient: okhttp3.OkHttpClient
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun attachBaseContext(base: android.content.Context) {
+        // Cap Dispatchers.IO BEFORE any coroutine starts to prevent pthread_create (1040KB stack)
+        // thread exhaustion on 32-bit Android 8.0 (armeabi-v7a) TV boxes.
+        System.setProperty("kotlinx.coroutines.io.parallelism", "10")
+        super.attachBaseContext(base)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -261,16 +271,19 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
+            .components {
+                add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+            }
             .crossfade(false)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.22)
+                    .maxSizePercent(context, 0.16)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("globe_tv_img_cache"))
-                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .maxSizeBytes(96L * 1024L * 1024L)
                     .build()
             }
             .build()

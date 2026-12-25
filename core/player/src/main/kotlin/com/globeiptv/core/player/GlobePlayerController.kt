@@ -270,6 +270,14 @@ class GlobePlayerController @Inject constructor(
 ) {
     private var exoPlayer: ExoPlayer? = null
     private val deviceProfile: PlaybackDeviceProfile by lazy { PlaybackDeviceProfile.detect(context) }
+    private val streamHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     private var forcePcmStereoAudio: Boolean = false
     private var currentHeaders: Map<String, String> = emptyMap()
     private var autoEnableSubs: Boolean = true
@@ -1191,13 +1199,7 @@ class GlobePlayerController @Inject constructor(
         }
         player.trackSelectionParameters = trackParams.build()
 
-        val streamClient = okHttpClient.newBuilder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-        val httpDsFactory = OkHttpDataSource.Factory(streamClient).apply {
+        val httpDsFactory = OkHttpDataSource.Factory(streamHttpClient).apply {
             val sanitized = sanitizePlaybackHeaders(headers)
             val hasCustomUa = sanitized.keys.any { it.equals("User-Agent", ignoreCase = true) }
             val merged = buildMap {
@@ -1705,10 +1707,37 @@ class GlobePlayerController @Inject constructor(
 object NetworkModule {
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    fun provideOkHttpClient(@ApplicationContext context: Context): OkHttpClient {
+        val profile = PlaybackDeviceProfile.detect(context)
+        val constrained = profile.isTv || profile.isLowRamDevice
+        val maxThreads = if (constrained) 10 else 24
+        val executor = java.util.concurrent.ThreadPoolExecutor(
+            maxThreads,
+            maxThreads,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(),
+        ) { runnable ->
+            Thread(runnable, "globe-http").apply { isDaemon = true }
+        }.apply {
+            allowCoreThreadTimeOut(true)
+        }
+        val dispatcher = okhttp3.Dispatcher(executor).apply {
+            maxRequests = if (constrained) 14 else 48
+            maxRequestsPerHost = if (constrained) 4 else 8
+        }
+        val pool = okhttp3.ConnectionPool(
+            if (constrained) 5 else 12,
+            90L,
+            TimeUnit.SECONDS,
+        )
+        return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(pool)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 }
