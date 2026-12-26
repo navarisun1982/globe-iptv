@@ -1,11 +1,11 @@
 {
-  "versionCode": 55,
-  "versionName": "1.3.8.3",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.3/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.3/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.8.3: Proactively bypasses MediaTek OMX.MTK.* video decoders BEFORE initialization on non-16-aligned video dimensions (e.g. 850x480) via custom MediaCodecVideoRenderer.getDecoderInfos on Android TV, preventing native SIGSEGV crashes while keeping hardware decoding for standard 720p/1080p streams; also raises initial-load stall timeout to 30s (keeping 15s mid-playback) and clears WebView cache on destroy.",
-  "changelogAr": "الإصدار 1.3.8.3: تجاوز استباقي لديكودر MediaTek (OMX.MTK) قبل تهيئته في الفيديوهات ذات الأبعاد غير القياسية (مثل 850x480) على أندرويد TV لمنع الانهيار اللحظي (Native Crash) وتشغيلها مباشرة بديكودر السوفتوير الآمن مع الحفاظ على ديكودر الهاردوير لـ 720p و1080p القياسية، ورفع مهلة التحميل الأولي إلى 30 ثانية وتفريغ كاش WebView.",
+  "versionCode": 56,
+  "versionName": "1.3.8.4",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.4/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.4/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.8.4: Restores FFmpeg-preferred audio decoding (EXTENSION_RENDERER_MODE_PREFER) on Android TV to eliminate OMX.google.aac.decoder init failures on Android 8 MediaTek TVs, separates audio vs. video decoder error classification, moves ExoPlayer error-recovery rebuilds to an async delayed post so MediaCodec tears down safely without native crashes, and adds private-LAN quick APK update support (POST /cast/lan-update).",
+  "changelogAr": "الإصدار 1.3.8.4: إعادة تفعيل ديكودر الصوت FFmpeg أولًا على أندرويد TV لمنع فشل OMX.google.aac.decoder على شاشات أندرويد 8، وفصل تصنيف أخطاء كوديك الصوت عن الفيديو، ونقل إعادة بناء المشغل عند الخطأ لتنفيذ غير متزامن آمن يمنع قفل التطبيق، مع إضافة ميزة التحديث السريع عبر الشبكة المحلية (LAN Quick Update).",
   "forceUpdate": false,
-  "sha256Mobile": "5d5d4ec445d36a573f2fd2a5dd6d08227971d3847b8a025c99a6eb0090fd6d46",
-  "sha256Tv": "c2bcec6c2473f48d3f0a130faaccf592d11babb9ea1d3756ef8140860734575f"
+  "sha256Mobile": "54ea23aaa2fa0ee66916671ca7ca5cb9265aa3508dc502ca88d6d6be722bee61",
+  "sha256Tv": "5f14537462edccdb22d686f8e2ae5d8ec32d4106b3247a5425e3db3a66b30f7f"
 }

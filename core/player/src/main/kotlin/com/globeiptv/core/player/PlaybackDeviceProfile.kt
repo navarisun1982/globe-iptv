@@ -80,7 +80,7 @@ data class PlaybackDeviceProfile(
             return fromFlags(isTv = isTv, isLowRamDevice = isLowRam)
         }
 
-        fun isVideoDecoderError(errorCode: Int): Boolean = when (errorCode) {
+        private fun isDecoderErrorCode(errorCode: Int): Boolean = when (errorCode) {
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -88,6 +88,24 @@ data class PlaybackDeviceProfile(
             PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> true
             else -> false
         }
+
+        fun isAudioDecoderError(errorCode: Int, causeMessage: String?): Boolean {
+            if (!isDecoderErrorCode(errorCode) || causeMessage.isNullOrBlank()) return false
+            val m = causeMessage.lowercase()
+            return m.contains("audio/") ||
+                m.contains(".aac") ||
+                m.contains(".mp3") ||
+                m.contains(".ac3") ||
+                m.contains(".eac3") ||
+                m.contains(".opus") ||
+                m.contains(".vorbis") ||
+                m.contains(".flac") ||
+                m.contains("audiorenderer") ||
+                m.contains("ffmpegaudio")
+        }
+
+        fun isVideoDecoderError(errorCode: Int, causeMessage: String? = null): Boolean =
+            isDecoderErrorCode(errorCode) && !isAudioDecoderError(errorCode, causeMessage)
 
         fun isAudioTrackError(errorCode: Int): Boolean = when (errorCode) {
             PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,

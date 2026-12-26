@@ -134,6 +134,9 @@ class GlobeCastReceiver @Inject constructor(
     @Volatile
     var debugSnapshotProvider: (() -> String)? = null
 
+    @Volatile
+    var lanUpdateHandler: ((apkUrl: String, sha256: String?) -> String)? = null
+
     val deviceName: String = "Globe TV (${Build.MODEL})"
 
     fun updatePlaybackStatus(
@@ -218,6 +221,38 @@ class GlobeCastReceiver @Inject constructor(
                         val json = runCatching { debugSnapshotProvider?.invoke() }.getOrNull()
                             ?: """{"ok":false,"error":"Diagnostics not attached"}"""
                         call.respondText(json, ContentType.Application.Json)
+                    }
+                    post("/cast/lan-update") {
+                        val raw = call.receiveText()
+                        val obj = runCatching { JSONObject(raw) }.getOrNull()
+                        val url = obj?.optString("url")?.trim().orEmpty()
+                        val sha = obj?.optString("sha256")?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                        val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+                        val isPrivateLan = url.startsWith("http://", ignoreCase = true) && (
+                            host.startsWith("192.168.") ||
+                                host.startsWith("10.") ||
+                                Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(host)
+                            )
+                        if (!isPrivateLan) {
+                            call.respondText(
+                                """{"ok":false,"error":"LAN update URL must be http:// on a private LAN IP"}""",
+                                ContentType.Application.Json,
+                                HttpStatusCode.BadRequest,
+                            )
+                            return@post
+                        }
+                        val handler = lanUpdateHandler
+                        if (handler == null) {
+                            call.respondText(
+                                """{"ok":false,"error":"LAN updater not attached"}""",
+                                ContentType.Application.Json,
+                                HttpStatusCode.ServiceUnavailable,
+                            )
+                            return@post
+                        }
+                        val msg = runCatching { handler(url, sha) }.getOrElse { it.message ?: "Failed" }
+                        val resp = JSONObject().put("ok", true).put("message", msg).toString()
+                        call.respondText(resp, ContentType.Application.Json)
                     }
                     get("/cast/status") {
                         val (volPct, muted) = readSystemVolume()

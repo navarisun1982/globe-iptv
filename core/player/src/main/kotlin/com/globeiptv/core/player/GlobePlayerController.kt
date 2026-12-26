@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.Format
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -115,6 +116,7 @@ data class PlaybackUiState(
     val activeSourceName: String? = null,
     val failoverStatus: String? = null,
     val errorMessage: String? = null,
+    val playerGeneration: Int = 0,
 )
 
 data class NextEpisodeContext(
@@ -312,6 +314,8 @@ class GlobePlayerController @Inject constructor(
     private var pendingSeekUntilMs: Long = 0L
     private var lastGoodPositionMs: Long = 0L
     private val activeSessionId = java.util.concurrent.atomic.AtomicLong(0L)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var playerGenerationCounter: Int = 0
 
     fun claimSession(): Long = activeSessionId.incrementAndGet()
 
@@ -476,15 +480,9 @@ class GlobePlayerController @Inject constructor(
             }
         }
             .setMediaCodecSelector(codecSelector)
-            .setExtensionRendererMode(
-                if (profile.isTv) {
-                    // On 32-bit Android 8 TVs, use native MediaCodec for AAC/MP3 first and fall back
-                    // to FFmpeg automatically for AC3/EAC3/DTS/TrueHD/Opus (since AudioSink is PCM-only).
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                } else {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                },
-            )
+            // Always prefer bundled FFmpeg audio renderer (AAC, MP3, AC3, EAC3, DTS, TrueHD, Opus)
+            // so Android 8 TVs never hit OMX.google.aac.decoder init failures alongside OMX video codecs.
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
 
         val audioAttributes = AudioAttributes.Builder()
@@ -618,51 +616,85 @@ class GlobePlayerController @Inject constructor(
                         "code=${error.errorCodeName}(${error.errorCode}) cause=${error.cause?.javaClass?.simpleName}:${error.cause?.message?.take(140)}",
                     )
                     val curUrl = _state.value.streamUrl
+                    val causeMsg = error.cause?.message
                     val isUnplayableFormat = error.cause is UnrecognizedInputFormatException
-                    val isVideoDecoderErr = PlaybackDeviceProfile.isVideoDecoderError(error.errorCode)
+                    val isAudioDecoderErr = PlaybackDeviceProfile.isAudioDecoderError(error.errorCode, causeMsg)
+                    val isVideoDecoderErr = PlaybackDeviceProfile.isVideoDecoderError(error.errorCode, causeMsg)
                     val isAudioTrackErr = PlaybackDeviceProfile.isAudioTrackError(error.errorCode)
 
-                    // 0a. AudioTrack/Passthrough error -> rebuild player once with forced stereo PCM + FFmpeg
-                    if (isAudioTrackErr && !forcePcmStereoAudio && curUrl.isNotBlank()) {
+                    // 0a. AudioTrack/Passthrough or Audio decoder error -> rebuild player asynchronously
+                    // with forced stereo PCM + FFmpeg (never call release() synchronously inside onPlayerError!).
+                    if ((isAudioTrackErr || isAudioDecoderErr) && !forcePcmStereoAudio && curUrl.isNotBlank()) {
                         forcePcmStereoAudio = true
                         val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                         val curState = _state.value
-                        release()
-                        playStreamInternal(
-                            title = currentTitle.ifBlank { curState.title },
-                            streamUrl = curUrl,
-                            isLive = currentIsLive,
-                            headers = currentHeaders,
-                            resumePositionMs = resumeAt,
-                            preserveOnlineSubs = curState.onlineSubtitles,
-                            activeSourceName = curState.activeSourceName,
-                            failoverStatus = "Switching to TV-safe PCM audio...",
-                            subtitleStatus = curState.subtitleStatus,
-                        )
+                        val targetSession = activeSessionId.get()
+                        val targetTitle = currentTitle.ifBlank { curState.title }
+                        val targetHeaders = currentHeaders
+                        val targetLive = currentIsLive
+                        GlobeDiagnostics.log("FALLBACK", "Audio error -> scheduling async rebuild with TV-safe PCM + FFmpeg")
+                        runCatching { player.stop() }
+                        _state.update {
+                            it.copy(
+                                isBuffering = true,
+                                errorMessage = null,
+                                failoverStatus = "Switching to TV-safe PCM audio...",
+                            )
+                        }
+                        mainHandler.postDelayed({
+                            if (activeSessionId.get() != targetSession) return@postDelayed
+                            release()
+                            playStreamInternal(
+                                title = targetTitle,
+                                streamUrl = curUrl,
+                                isLive = targetLive,
+                                headers = targetHeaders,
+                                resumePositionMs = resumeAt,
+                                preserveOnlineSubs = curState.onlineSubtitles,
+                                activeSourceName = curState.activeSourceName,
+                                failoverStatus = "Switching to TV-safe PCM audio...",
+                                subtitleStatus = curState.subtitleStatus,
+                            )
+                        }, 150L)
                         return
                     }
 
                     // 0b. Video decoder failure (e.g. OMX.MTK.VIDEO.DECODER.AVC failing on non-16-aligned
                     // 850x480 or unsupported H.264/HEVC profiles on Android 8 TVs):
-                    // First switch cleanly to software video decoder (OMX.google.h264.decoder) by rebuilding
-                    // the player so the stuck hardware OMX instance is released!
+                    // Stop cleanly and schedule async rebuild on mainHandler so MediaCodec finishes native
+                    // binder teardown BEFORE the new ExoPlayer initializes OMX.google software decoder!
                     if (isVideoDecoderErr && !preferSoftwareVideoDecoder && curUrl.isNotBlank()) {
                         preferSoftwareVideoDecoder = true
                         val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                         val curState = _state.value
-                        GlobeDiagnostics.log("FALLBACK", "Hardware video decoder failed -> rebuilding with software decoder (OMX.google)")
-                        release()
-                        playStreamInternal(
-                            title = currentTitle.ifBlank { curState.title },
-                            streamUrl = curUrl,
-                            isLive = currentIsLive,
-                            headers = currentHeaders,
-                            resumePositionMs = resumeAt,
-                            preserveOnlineSubs = curState.onlineSubtitles,
-                            activeSourceName = curState.activeSourceName,
-                            failoverStatus = "Switching to software video decoder...",
-                            subtitleStatus = curState.subtitleStatus,
-                        )
+                        val targetSession = activeSessionId.get()
+                        val targetTitle = currentTitle.ifBlank { curState.title }
+                        val targetHeaders = currentHeaders
+                        val targetLive = currentIsLive
+                        GlobeDiagnostics.log("FALLBACK", "Hardware video decoder failed -> scheduling async rebuild with software decoder (OMX.google)")
+                        runCatching { player.stop() }
+                        _state.update {
+                            it.copy(
+                                isBuffering = true,
+                                errorMessage = null,
+                                failoverStatus = "Switching to software video decoder...",
+                            )
+                        }
+                        mainHandler.postDelayed({
+                            if (activeSessionId.get() != targetSession) return@postDelayed
+                            release()
+                            playStreamInternal(
+                                title = targetTitle,
+                                streamUrl = curUrl,
+                                isLive = targetLive,
+                                headers = targetHeaders,
+                                resumePositionMs = resumeAt,
+                                preserveOnlineSubs = curState.onlineSubtitles,
+                                activeSourceName = curState.activeSourceName,
+                                failoverStatus = "Switching to software video decoder...",
+                                subtitleStatus = curState.subtitleStatus,
+                            )
+                        }, 150L)
                         return
                     }
 
@@ -694,7 +726,7 @@ class GlobePlayerController @Inject constructor(
                     }
 
                     // 1. Silent self-recovery on transient network/seek hiccups (up to 2 attempts) BEFORE showing error
-                    if (!isUnplayableFormat && !isVideoDecoderErr && !isAudioTrackErr && curUrl.isNotBlank() && retryCountForCurrentSource < 2) {
+                    if (!isUnplayableFormat && !isVideoDecoderErr && !isAudioTrackErr && !isAudioDecoderErr && curUrl.isNotBlank() && retryCountForCurrentSource < 2) {
                         retryCountForCurrentSource++
                         val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                         _state.update {
@@ -757,6 +789,8 @@ class GlobePlayerController @Inject constructor(
             },
         )
         exoPlayer = player
+        playerGenerationCounter++
+        _state.update { it.copy(playerGeneration = playerGenerationCounter) }
         return player
     }
 

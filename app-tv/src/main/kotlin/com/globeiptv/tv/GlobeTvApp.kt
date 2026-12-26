@@ -242,6 +242,9 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var okHttpClient: okhttp3.OkHttpClient
 
+    @Inject
+    lateinit var appUpdateManager: com.globeiptv.core.updater.AppUpdateManager
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun attachBaseContext(base: android.content.Context) {
@@ -256,6 +259,45 @@ class GlobeTvApp : Application(), SingletonImageLoader.Factory {
         com.globeiptv.core.player.GlobeDiagnostics.installCrashHandler(this)
         castReceiver.debugSnapshotProvider = {
             com.globeiptv.core.player.GlobeDiagnostics.buildDebugJson(this)
+        }
+        castReceiver.lanUpdateHandler = { apkUrl, expectedSha ->
+            appScope.launch {
+                val updatesDir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+                val targetFile = java.io.File(updatesDir, "globe_lan_update.apk")
+                if (targetFile.exists()) targetFile.delete()
+                com.globeiptv.core.player.GlobeDiagnostics.log("LAN_UPDATE", "Downloading $apkUrl")
+                runCatching {
+                    val req = okhttp3.Request.Builder().url(apkUrl).get().build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body ?: error("Empty body")
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                        body.byteStream().use { input ->
+                            targetFile.outputStream().use { output ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n == -1) break
+                                    output.write(buf, 0, n)
+                                    digest.update(buf, 0, n)
+                                }
+                            }
+                        }
+                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (!expectedSha.isNullOrBlank() && !actualSha.equals(expectedSha, ignoreCase = true)) {
+                            targetFile.delete()
+                            error("SHA-256 mismatch")
+                        }
+                        com.globeiptv.core.player.GlobeDiagnostics.log("LAN_UPDATE", "Downloaded ${targetFile.length()} bytes -> launching installer")
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            appUpdateManager.launchInstaller(targetFile)
+                        }
+                    }
+                }.onFailure { err ->
+                    com.globeiptv.core.player.GlobeDiagnostics.log("LAN_UPDATE", "Failed: ${err.message}")
+                }
+            }
+            "Download started"
         }
         // Defer background network/provider sync & cast service slightly on cold start
         // so the TV splash animation and first frame get uninterrupted Main-Thread & I/O priority.
@@ -3952,6 +3994,9 @@ private fun TvPlayerScreen(
                 }
             },
             update = { pv ->
+                // Read playerGeneration so Compose always re-runs update when ExoPlayer is rebuilt
+                @Suppress("UNUSED_VARIABLE")
+                val gen = state.playerGeneration
                 val curPlayer = viewModel.controller.getOrCreatePlayer()
                 if (pv.player !== curPlayer) {
                     pv.player = curPlayer

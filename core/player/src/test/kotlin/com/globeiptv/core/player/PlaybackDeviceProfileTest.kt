@@ -38,6 +38,30 @@ class PlaybackDeviceProfileTest {
     @Test
     fun videoDecoderErrorClassificationAndFallbackStepDown() {
         assertTrue(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+        assertTrue(
+            PlaybackDeviceProfile.isVideoDecoderError(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                "Decoder init failed: OMX.MTK.VIDEO.DECODER.AVC, Format(1, video/avc)",
+            ),
+        )
+        assertFalse(
+            PlaybackDeviceProfile.isVideoDecoderError(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                "Decoder init failed: OMX.google.aac.decoder, Format(2, audio/mp4a-latm, mp4a.40.2)",
+            ),
+        )
+        assertTrue(
+            PlaybackDeviceProfile.isAudioDecoderError(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                "Decoder init failed: OMX.google.aac.decoder, Format(2, audio/mp4a-latm, mp4a.40.2)",
+            ),
+        )
+        assertFalse(
+            PlaybackDeviceProfile.isAudioDecoderError(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                "Decoder init failed: OMX.MTK.VIDEO.DECODER.AVC, Format(1, video/avc)",
+            ),
+        )
         assertTrue(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES))
         assertFalse(PlaybackDeviceProfile.isVideoDecoderError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
 
