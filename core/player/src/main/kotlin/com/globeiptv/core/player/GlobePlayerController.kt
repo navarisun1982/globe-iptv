@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -289,6 +290,7 @@ class GlobePlayerController @Inject constructor(
             .build()
     }
     private var forcePcmStereoAudio: Boolean = false
+    private var bypassCustomAudioSink: Boolean = false
     private var preferSoftwareVideoDecoder: Boolean = false
     private var currentHeaders: Map<String, String> = emptyMap()
     private var autoEnableSubs: Boolean = true
@@ -381,7 +383,7 @@ class GlobePlayerController @Inject constructor(
         }
         val loadControl = loadControlBuilder.build()
 
-        val usePcmStereo = profile.preferPcmStereoAudio || forcePcmStereoAudio
+        val usePcmStereo = (profile.preferPcmStereoAudio || forcePcmStereoAudio) && !bypassCustomAudioSink
         val useSwVideo = preferSoftwareVideoDecoder
         val codecSelector = if (useSwVideo) {
             MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
@@ -498,6 +500,64 @@ class GlobePlayerController @Inject constructor(
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
         player.volume = 1.0f
+
+        player.addAnalyticsListener(
+            object : AnalyticsListener {
+                override fun onAudioInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                ) {
+                    GlobeDiagnostics.log("AUDIO_FMT", "mime=${format.sampleMimeType} ch=${format.channelCount} hz=${format.sampleRate} br=${format.bitrate}")
+                }
+
+                override fun onAudioDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    GlobeDiagnostics.log("AUDIO_DEC", "init=$decoderName (${initializationDurationMs}ms)")
+                }
+
+                override fun onVideoInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                ) {
+                    GlobeDiagnostics.log("VIDEO_FMT", "mime=${format.sampleMimeType} ${format.width}x${format.height} codecs=${format.codecs}")
+                }
+
+                override fun onVideoDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    GlobeDiagnostics.log("VIDEO_DEC", "init=$decoderName (${initializationDurationMs}ms)")
+                }
+
+                override fun onRenderedFirstFrame(
+                    eventTime: AnalyticsListener.EventTime,
+                    output: Any,
+                    renderTimeMs: Long,
+                ) {
+                    GlobeDiagnostics.log("FIRST_FRAME", "rendered on ${output.javaClass.simpleName}")
+                }
+
+                override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
+                    GlobeDiagnostics.log("VIDEO_ERR", "${videoCodecError.javaClass.simpleName}: ${videoCodecError.message?.take(120)}")
+                }
+
+                override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+                    GlobeDiagnostics.log("AUDIO_ERR", "${audioCodecError.javaClass.simpleName}: ${audioCodecError.message?.take(120)}")
+                }
+
+                override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                    GlobeDiagnostics.log("SINK_ERR", "${audioSinkError.javaClass.simpleName}: ${audioSinkError.message?.take(120)}")
+                }
+            },
+        )
 
         player.addListener(
             object : Player.Listener {
@@ -622,23 +682,33 @@ class GlobePlayerController @Inject constructor(
                     val isVideoDecoderErr = PlaybackDeviceProfile.isVideoDecoderError(error.errorCode, causeMsg)
                     val isAudioTrackErr = PlaybackDeviceProfile.isAudioTrackError(error.errorCode)
 
-                    // 0a. AudioTrack/Passthrough or Audio decoder error -> rebuild player asynchronously
-                    // with forced stereo PCM + FFmpeg (never call release() synchronously inside onPlayerError!).
-                    if ((isAudioTrackErr || isAudioDecoderErr) && !forcePcmStereoAudio && curUrl.isNotBlank()) {
-                        forcePcmStereoAudio = true
+                    // 0a. AudioTrack/Passthrough or Audio decoder error -> rebuild player asynchronously.
+                    // If custom PCM sink was not active yet, enable it; if it WAS already active on TV
+                    // and AudioTrack init failed (e.g. buffer/config mismatch), fall back to default AudioSink!
+                    val canRetryAudio = if ((profile.preferPcmStereoAudio || forcePcmStereoAudio) && !bypassCustomAudioSink) {
+                        true
+                    } else {
+                        !forcePcmStereoAudio
+                    }
+                    if ((isAudioTrackErr || isAudioDecoderErr) && canRetryAudio && curUrl.isNotBlank()) {
+                        if ((profile.preferPcmStereoAudio || forcePcmStereoAudio) && !bypassCustomAudioSink) {
+                            bypassCustomAudioSink = true
+                        } else {
+                            forcePcmStereoAudio = true
+                        }
                         val resumeAt = if (currentIsLive) 0L else lastGoodPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
                         val curState = _state.value
                         val targetSession = activeSessionId.get()
                         val targetTitle = currentTitle.ifBlank { curState.title }
                         val targetHeaders = currentHeaders
                         val targetLive = currentIsLive
-                        GlobeDiagnostics.log("FALLBACK", "Audio error -> scheduling async rebuild with TV-safe PCM + FFmpeg")
+                        GlobeDiagnostics.log("FALLBACK", "Audio error -> scheduling async rebuild (pcm=$forcePcmStereoAudio bypassSink=$bypassCustomAudioSink)")
                         runCatching { player.stop() }
                         _state.update {
                             it.copy(
                                 isBuffering = true,
                                 errorMessage = null,
-                                failoverStatus = "Switching to TV-safe PCM audio...",
+                                failoverStatus = "Switching audio output mode...",
                             )
                         }
                         mainHandler.postDelayed({
@@ -652,7 +722,7 @@ class GlobePlayerController @Inject constructor(
                                 resumePositionMs = resumeAt,
                                 preserveOnlineSubs = curState.onlineSubtitles,
                                 activeSourceName = curState.activeSourceName,
-                                failoverStatus = "Switching to TV-safe PCM audio...",
+                                failoverStatus = "Switching audio output mode...",
                                 subtitleStatus = curState.subtitleStatus,
                             )
                         }, 150L)
@@ -966,7 +1036,7 @@ class GlobePlayerController @Inject constructor(
         val preferred = subs.filter { it.matchesPreferredLang }
         if (preferred.isEmpty()) return@coroutineScope subs to null
 
-        val topCandidates = preferred.take(6)
+        val topCandidates = preferred.take(if (deviceProfile.isTv || deviceProfile.isLowRamDevice) 3 else 6)
         val evaluated = topCandidates.map { sub ->
             async(Dispatchers.IO) {
                 val rawText = downloadSubtitleUtf8(sub.url)
@@ -1028,20 +1098,13 @@ class GlobePlayerController @Inject constructor(
             }
             val ext = if (isVtt) "vtt" else "srt"
             val file = File(dir, "active_sub_${System.nanoTime()}_${offsetMs}.$ext")
-            // Normalize BOM/line-endings and strip ASS/SSA override tags & <font> wrappers for crisp Arabic rendering
-            var cleaned = rawUtf8Text
-                .trimStart('\uFEFF')
-                .replace("\r\n", "\n")
-                .replace("\r", "\n")
-                .replace(Regex("""\{\\[^}]*\}"""), "")
-                .replace(Regex("""</?font[^>]*>""", RegexOption.IGNORE_CASE), "")
-            if (!isVtt) {
-                // Ensure SRT timestamps use comma decimals (some OpenSubtitles SRTs use dots like 00:01:02.500)
-                cleaned = cleaned.replace(
-                    Regex("""(\d{1,2}:\d{2}:\d{2})\.(\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2})\.(\d{1,3})"""),
-                    "$1,$2 --> $3,$4",
-                )
-            }
+            // Normalize BOM/line-endings and strip ASS/SSA override tags & HTML wrappers without Regex (Android 8 safe)
+            val cleaned = SubtitleSyncEngine.stripAssAndHtmlTags(
+                rawUtf8Text
+                    .trimStart('\uFEFF')
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n"),
+            )
             val content = SubtitleSyncEngine.shiftTimestamps(cleaned, offsetMs)
             file.writeText(content, StandardCharsets.UTF_8)
             Uri.fromFile(file)

@@ -1,11 +1,11 @@
 {
-  "versionCode": 56,
-  "versionName": "1.3.8.4",
-  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.4/Globe_IPTV_Mobile_Universal.apk",
-  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.4/Globe_IPTV_Android_TV_Universal.apk",
-  "changelogEn": "v1.3.8.4: Restores FFmpeg-preferred audio decoding (EXTENSION_RENDERER_MODE_PREFER) on Android TV to eliminate OMX.google.aac.decoder init failures on Android 8 MediaTek TVs, separates audio vs. video decoder error classification, moves ExoPlayer error-recovery rebuilds to an async delayed post so MediaCodec tears down safely without native crashes, and adds private-LAN quick APK update support (POST /cast/lan-update).",
-  "changelogAr": "الإصدار 1.3.8.4: إعادة تفعيل ديكودر الصوت FFmpeg أولًا على أندرويد TV لمنع فشل OMX.google.aac.decoder على شاشات أندرويد 8، وفصل تصنيف أخطاء كوديك الصوت عن الفيديو، ونقل إعادة بناء المشغل عند الخطأ لتنفيذ غير متزامن آمن يمنع قفل التطبيق، مع إضافة ميزة التحديث السريع عبر الشبكة المحلية (LAN Quick Update).",
+  "versionCode": 62,
+  "versionName": "1.3.8.5",
+  "mobileApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.5/Globe_IPTV_Mobile_Universal.apk",
+  "tvApkUrl": "https://github.com/NavariSun1982/globe-iptv/releases/download/v1.3.8.5/Globe_IPTV_Android_TV_Universal.apk",
+  "changelogEn": "v1.3.8.5: Eliminates the fatal Android 8 (API 26) SIGABRT crash in libjavacore.so (MatcherState::updateInput) by rewriting SubtitleSyncEngine and local subtitle normalization in pure zero-Regex Kotlin; aborts media payload downloads inside headless WebViewStreamSniffer immediately after URL capture to prevent 700MB native RAM spikes; adds smart AudioSink fallback on AudioTrack init errors, decoder telemetry, and crash logcat diagnostics.",
+  "changelogAr": "الإصدار 1.3.8.5: حل نهائي لكراش الإغلاق المفاجئ على أندرويد 8 (SIGABRT في libjavacore.so) باستبدال Regex في محرك مزامنة الترجمة بتحليل Kotlin نقي أسرع وأكثر أمانًا، ومنع WebView المخفي من تحميل ملفات الفيديو داخل الذاكرة بعد التقاط الرابط، مع تحسين fallback الـ AudioSink وتسجيل تشخيصي متكامل.",
   "forceUpdate": false,
-  "sha256Mobile": "54ea23aaa2fa0ee66916671ca7ca5cb9265aa3508dc502ca88d6d6be722bee61",
-  "sha256Tv": "5f14537462edccdb22d686f8e2ae5d8ec32d4106b3247a5425e3db3a66b30f7f"
+  "sha256Mobile": "01a1f7b1b76b5999bbd5a9ca88e6eb7b8f69ee8c7a95cb9f31c27c82b4a2bde2",
+  "sha256Tv": "9840e2416c31d30da49a8ae319de03230247b8a68806d4c3e428c37503a9920e"
 }

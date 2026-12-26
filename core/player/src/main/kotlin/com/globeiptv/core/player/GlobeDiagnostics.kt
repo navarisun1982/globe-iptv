@@ -115,6 +115,10 @@ object GlobeDiagnostics {
         }
 
         val root = JSONObject()
+        val pkgInfo = runCatching { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0) }.getOrNull()
+        root.put("versionName", pkgInfo?.versionName ?: "unknown")
+        @Suppress("DEPRECATION")
+        root.put("versionCode", pkgInfo?.versionCode ?: -1)
         root.put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
         root.put("androidSdk", Build.VERSION.SDK_INT)
         root.put("androidRelease", Build.VERSION.RELEASE)
@@ -129,6 +133,32 @@ object GlobeDiagnostics {
         root.put("lastCrash", lastCrash ?: JSONObject.NULL)
         root.put("prevSessionEvents", prevArray)
         root.put("events", evArray)
+        val crashLogArr = JSONArray()
+        runCatching {
+            val proc = ProcessBuilder("logcat", "-d", "-b", "crash", "-v", "time", "-t", "80")
+                .redirectErrorStream(true)
+                .start()
+            val lines = proc.inputStream.bufferedReader().use { it.readLines() }
+            proc.waitFor()
+            lines.takeLast(80).forEach { crashLogArr.put(it) }
+        }
+        root.put("logcatCrash", crashLogArr)
+
+        val errLogArr = JSONArray()
+        runCatching {
+            val proc = ProcessBuilder(
+                "logcat", "-d", "-v", "time", "-t", "120",
+                "MediaCodec:V", "ACodec:V", "OMXClient:V", "ExoPlayerImpl:V",
+                "ExoPlayerImplInternal:V", "FfmpegAudioRenderer:V", "AudioTrack:W",
+                "GlobeScraper:I", "*:E",
+            )
+                .redirectErrorStream(true)
+                .start()
+            val lines = proc.inputStream.bufferedReader().use { it.readLines() }
+            proc.waitFor()
+            lines.takeLast(120).forEach { errLogArr.put(it) }
+        }
+        root.put("logcatErrors", errLogArr)
         return root.toString(2)
     }
 }

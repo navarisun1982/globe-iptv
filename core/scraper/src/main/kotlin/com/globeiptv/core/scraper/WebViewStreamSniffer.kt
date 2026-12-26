@@ -73,8 +73,8 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         timeoutMs: Long,
     ): SniffResult = webViewGate.withPermit {
         val effectiveTimeoutMs = if (isConstrainedDevice) maxOf(timeoutMs, 15_000L) else timeoutMs
-        val viewportWidth = if (isConstrainedDevice) 640 else 1280
-        val viewportHeight = if (isConstrainedDevice) 360 else 720
+        val viewportWidth = if (isConstrainedDevice) 320 else 1280
+        val viewportHeight = if (isConstrainedDevice) 180 else 720
         withContext(Dispatchers.Main) {
         val captured = Collections.synchronizedList(mutableListOf<SniffedStream>())
         val trace = Collections.synchronizedList(mutableListOf<String>())
@@ -172,14 +172,21 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                                     captured.add(SniffedStream(url = reqUrl, headers = reqHeaders))
                                     trace.add("Sniffed media: ${reqUrl.take(110)}")
                                 }
-                                // Finish immediately on master HLS or 2+ streams; for a single MP4/MPD stream,
-                                // wait at most 1.5s for any extra quality/HLS link instead of burning the full timeout!
-                                if (reqUrl.contains("m3u8", ignoreCase = true) || captured.size >= 2) {
+                                // Finish immediately on master HLS, constrained TV, or 2+ streams; for a single MP4/MPD
+                                // on mobile, wait at most 1.5s for any extra quality/HLS link.
+                                if (isConstrainedDevice || reqUrl.contains("m3u8", ignoreCase = true) || captured.size >= 2) {
                                     doneSignal.complete(Unit)
                                 } else if (captured.size == 1) {
                                     mainHandler.postDelayed({ doneSignal.complete(Unit) }, 1_500L)
                                 }
                             }
+                            // CRITICAL: Abort the media fetch inside WebView so Chromium NEVER downloads/buffers
+                            // hundreds of MB of MP4/HLS video into in-process native heap (which triggers LMK SIGKILL
+                            // on 1.8GB Android 8 TVs) and never triggers HTTP 429 rate-limits against ExoPlayer!
+                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        }
+                        if (isMediaSegmentPayload(reqUrl)) {
+                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                         }
                         return null
                     }
@@ -229,6 +236,7 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         } finally {
             mainHandler.removeCallbacksAndMessages(null)
             runCatching {
+                webView?.onPause()
                 webView?.stopLoading()
                 webView?.loadUrl("about:blank")
                 webView?.clearHistory()
@@ -324,6 +332,16 @@ class AndroidWebViewStreamSniffer @Inject constructor(
         internal fun isLikelyAdOrAsset(url: String): Boolean {
             val lower = url.lowercase()
             return BLOCKED_AD_OR_ASSET_PATTERNS.any { lower.contains(it) }
+        }
+
+        internal fun isMediaSegmentPayload(url: String): Boolean {
+            val path = url.substringBefore("?").substringBefore("#").lowercase()
+            return path.endsWith(".ts") ||
+                path.endsWith(".m4s") ||
+                path.endsWith(".m4a") ||
+                path.endsWith(".m4v") ||
+                path.endsWith(".aac") ||
+                path.endsWith(".mp3")
         }
 
         internal fun isSniffableMediaUrl(url: String): Boolean {
