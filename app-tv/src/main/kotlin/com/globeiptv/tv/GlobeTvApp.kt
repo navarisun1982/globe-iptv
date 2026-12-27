@@ -2473,6 +2473,7 @@ private fun TvDetailScreen(
     var showSourcesScreen by remember(entryId, discoveryId) { mutableStateOf(false) }
 
     BackHandler(enabled = showSourcesScreen) {
+        viewModel.cancelScraperSources()
         showSourcesScreen = false
     }
 
@@ -2488,9 +2489,13 @@ private fun TvDetailScreen(
             candidates = state.streamCandidates,
             statusNotes = state.providerStatusNotes,
             isAdminSignedIn = isAdminSignedIn,
-            onBack = { showSourcesScreen = false },
+            onBack = {
+                viewModel.cancelScraperSources()
+                showSourcesScreen = false
+            },
             onRefresh = { viewModel.resolveScraperSources(clearExistingScrapers = true) },
             onOpenSettings = {
+                viewModel.cancelScraperSources()
                 showSourcesScreen = false
                 onOpenSettings()
             },

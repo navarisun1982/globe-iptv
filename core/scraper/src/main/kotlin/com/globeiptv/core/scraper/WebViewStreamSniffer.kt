@@ -232,6 +232,7 @@ class AndroidWebViewStreamSniffer @Inject constructor(
                 doneSignal.await()
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             trace.add("WebView error: ${t.message ?: t::class.simpleName}")
         } finally {
             mainHandler.removeCallbacksAndMessages(null)

@@ -6,6 +6,7 @@ import com.globeiptv.core.model.ProviderResult
 import com.globeiptv.core.model.ScraperExtractConfig
 import com.globeiptv.core.model.ScraperProviderConfig
 import com.globeiptv.core.model.ScraperSearchConfig
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -868,5 +869,116 @@ class JsonScraperEngineTest {
             ),
             embeds,
         )
+    }
+
+    @Test
+    fun cancellingResolveStreamsFlowAbortsInFlightHttpAndReleasesGateImmediately() = kotlinx.coroutines.runBlocking {
+        // Fill all 6 HTTP concurrency permits with 4-second delayed responses
+        val slowProviders = (1..6).map { idx ->
+            server.enqueue(
+                MockResponse()
+                    .setHeadersDelay(4, java.util.concurrent.TimeUnit.SECONDS)
+                    .setBody("""{"streams":[]}"""),
+            )
+            ScraperProviderConfig(
+                id = "slow_$idx",
+                name = "Slow $idx",
+                baseUrl = server.url("/").toString(),
+                search = ScraperSearchConfig(urlTemplate = "{baseUrl}/slow/$idx/{imdbId}.json"),
+                extract = ScraperExtractConfig(mode = "stremio_addon"),
+            )
+        }
+        val meta = MetadataRecord(
+            cacheKey = "dune|2021|MOVIE",
+            normalizedTitle = "dune",
+            year = 2021,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Dune",
+            imdbId = "tt1160419",
+        )
+
+        val firstJob = launch(kotlinx.coroutines.Dispatchers.IO) {
+            engine.resolveStreamsFlow(
+                providers = slowProviders,
+                metadata = meta,
+                validateLinks = false,
+            ).collect { }
+        }
+        // Give all 6 slow providers time to acquire the semaphore and enter HTTP I/O
+        kotlinx.coroutines.delay(250)
+
+        val cancelStart = System.currentTimeMillis()
+        firstJob.cancel()
+        firstJob.join()
+        val cancelElapsed = System.currentTimeMillis() - cancelStart
+        assertTrue("Expected cancelled scrape to unwind immediately, took ${cancelElapsed}ms", cancelElapsed < 1_500L)
+
+        // Immediately start a new fast scrape — it must NOT be starved by zombie permits
+        val fastServer = MockWebServer().apply { start() }
+        try {
+            fastServer.enqueue(
+                MockResponse().setBody(
+                    """{"streams":[{"name":"Fast 1080p","url":"https://cdn.example/fast.m3u8"}]}""",
+                ),
+            )
+            val fastProvider = ScraperProviderConfig(
+                id = "fast_1",
+                name = "Fast 1",
+                baseUrl = fastServer.url("/").toString(),
+                search = ScraperSearchConfig(urlTemplate = "{baseUrl}/fast/{imdbId}.json"),
+                extract = ScraperExtractConfig(mode = "stremio_addon"),
+            )
+            val secondStart = System.currentTimeMillis()
+            val results = mutableListOf<ProviderResult>()
+            engine.resolveStreamsFlow(
+                providers = listOf(fastProvider),
+                metadata = meta,
+                validateLinks = false,
+            ).collect { results.add(it) }
+            val secondElapsed = System.currentTimeMillis() - secondStart
+            assertTrue("Expected retry scrape to finish immediately, took ${secondElapsed}ms", secondElapsed < 1_500L)
+            assertEquals(1, results.size)
+            assertTrue(results.first() is ProviderResult.Success)
+        } finally {
+            fastServer.shutdown()
+        }
+    }
+
+    @Test
+    fun cancellingRunSingleProviderRethrowsCancellationException() = kotlinx.coroutines.runBlocking {
+        val hangingSniffer = object : StreamSniffer {
+            override suspend fun sniff(
+                pageUrl: String,
+                headers: Map<String, String>,
+                timeoutMs: Long,
+            ): SniffResult {
+                kotlinx.coroutines.delay(10_000L)
+                return SniffResult()
+            }
+        }
+        val snifferEngine = JsonScraperEngine(OkHttpClient(), hangingSniffer)
+        val provider = ScraperProviderConfig(
+            id = "sniff_cancel",
+            name = "Sniff Cancel",
+            baseUrl = "https://example.com",
+            search = ScraperSearchConfig(urlTemplate = "{baseUrl}/embed/movie/{tmdbId}"),
+            extract = ScraperExtractConfig(mode = "webview_sniffer"),
+        )
+        val meta = MetadataRecord(
+            cacheKey = "dune|2021|MOVIE",
+            normalizedTitle = "dune",
+            year = 2021,
+            contentType = ContentType.MOVIE,
+            displayTitle = "Dune",
+            tmdbId = "438631",
+        )
+        var returnedResult: ProviderResult? = null
+        val job = launch(kotlinx.coroutines.Dispatchers.IO) {
+            returnedResult = snifferEngine.runSingleProvider(provider, meta, null, null)
+        }
+        kotlinx.coroutines.delay(100)
+        job.cancel()
+        job.join()
+        assertTrue("CancellationException must NOT be swallowed into ProviderResult.Error (got $returnedResult)", returnedResult == null)
     }
 }

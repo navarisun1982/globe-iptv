@@ -10,6 +10,7 @@ import com.globeiptv.core.model.ScraperExtractConfig
 import com.globeiptv.core.model.ScraperProviderConfig
 import com.globeiptv.core.model.ScraperSearchConfig
 import com.globeiptv.core.model.StreamCandidate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -19,12 +20,15 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -37,10 +41,14 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.jsoup.Jsoup
+import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -332,7 +340,7 @@ class JsonScraperEngine @Inject constructor(
         val probed = toProbe.map { candidate ->
             async(Dispatchers.IO) {
                 val verdict = withTimeoutOrNull(PROBE_TIMEOUT_MS + 1_000L) {
-                    probeStreamVerdict(candidate.streamUrl, candidate.headers, contentType)
+                    probeStreamVerdictSuspend(candidate.streamUrl, candidate.headers, contentType)
                 } ?: ProbeVerdict.INCONCLUSIVE
                 candidate to verdict
             }
@@ -362,6 +370,32 @@ class JsonScraperEngine @Inject constructor(
         headers: Map<String, String>,
         contentType: ContentType = ContentType.MOVIE,
     ): ProbeVerdict {
+        val (req, looksLikeHls) = buildProbeRequest(url, headers)
+        return runCatching {
+            probeClient.newCall(req).execute().use { resp ->
+                evaluateProbeResponse(resp, looksLikeHls, contentType)
+            }
+        }.getOrDefault(ProbeVerdict.INCONCLUSIVE)
+    }
+
+    internal suspend fun probeStreamVerdictSuspend(
+        url: String,
+        headers: Map<String, String>,
+        contentType: ContentType = ContentType.MOVIE,
+    ): ProbeVerdict {
+        val (req, looksLikeHls) = buildProbeRequest(url, headers)
+        return try {
+            executeCancellable(probeClient, req).use { resp ->
+                evaluateProbeResponse(resp, looksLikeHls, contentType)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            ProbeVerdict.INCONCLUSIVE
+        }
+    }
+
+    private fun buildProbeRequest(url: String, headers: Map<String, String>): Pair<Request, Boolean> {
         val lowerUrl = url.lowercase()
         val looksLikeHls = lowerUrl.contains(".m3u8") || lowerUrl.contains("/hls/")
 
@@ -374,60 +408,63 @@ class JsonScraperEngine @Inject constructor(
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             reqBuilder.header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) GlobeIPTV/1.3")
         }
+        return reqBuilder.build() to looksLikeHls
+    }
 
-        return runCatching {
-            probeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                when {
-                    resp.code == 404 || resp.code == 410 || resp.code in 500..599 -> return@use ProbeVerdict.DEAD
-                    resp.code !in 200..299 -> return@use ProbeVerdict.INCONCLUSIVE
-                }
+    private fun evaluateProbeResponse(
+        resp: Response,
+        looksLikeHls: Boolean,
+        contentType: ContentType,
+    ): ProbeVerdict {
+        when {
+            resp.code == 404 || resp.code == 410 || resp.code in 500..599 -> return ProbeVerdict.DEAD
+            resp.code !in 200..299 -> return ProbeVerdict.INCONCLUSIVE
+        }
 
-                val mime = resp.header("Content-Type")?.lowercase().orEmpty()
-                val isHls = looksLikeHls || mime.contains("mpegurl") || mime.contains("x-mpegurl")
+        val mime = resp.header("Content-Type")?.lowercase().orEmpty()
+        val isHls = looksLikeHls || mime.contains("mpegurl") || mime.contains("x-mpegurl")
 
-                val source = resp.body?.source()
-                val peekBytes = runCatching {
-                    if (source != null) {
-                        source.request(2048)
-                        val buf = source.buffer.clone()
-                        val count = minOf(buf.size, 2048L)
-                        buf.readUtf8(count)
-                    } else {
-                        ""
-                    }
-                }.getOrDefault("")
-
-                // Reject HTML or JSON error pages disguised as stream URLs
-                val trimmedStart = peekBytes.trimStart().lowercase()
-                if (mime.contains("text/html") ||
-                    mime.contains("application/json") ||
-                    trimmedStart.startsWith("<!doctype html") ||
-                    trimmedStart.startsWith("<html") ||
-                    trimmedStart.startsWith("{\"error\"")
-                ) {
-                    return@use ProbeVerdict.DEAD
-                }
-
-                // Always verify valid HLS manifests even when proxied without .m3u8 extension or with text/plain MIME
-                if (peekBytes.contains("#EXTM3U", ignoreCase = true)) {
-                    return@use ProbeVerdict.VERIFIED
-                }
-
-                if (isHls) {
-                    return@use ProbeVerdict.INCONCLUSIVE
-                }
-
-                // Reject tiny files (< 2 MB) for full movies when total size is known
-                if (contentType == ContentType.MOVIE) {
-                    val totalSize = parseTotalBytes(resp.header("Content-Range"), resp.header("Content-Length"))
-                    if (totalSize != null && totalSize in 1 until MIN_MOVIE_BYTES) {
-                        return@use ProbeVerdict.DEAD
-                    }
-                }
-
-                ProbeVerdict.VERIFIED
+        val source = resp.body?.source()
+        val peekBytes = runCatching {
+            if (source != null) {
+                source.request(2048)
+                val buf = source.buffer.clone()
+                val count = minOf(buf.size, 2048L)
+                buf.readUtf8(count)
+            } else {
+                ""
             }
-        }.getOrDefault(ProbeVerdict.INCONCLUSIVE)
+        }.getOrDefault("")
+
+        // Reject HTML or JSON error pages disguised as stream URLs
+        val trimmedStart = peekBytes.trimStart().lowercase()
+        if (mime.contains("text/html") ||
+            mime.contains("application/json") ||
+            trimmedStart.startsWith("<!doctype html") ||
+            trimmedStart.startsWith("<html") ||
+            trimmedStart.startsWith("{\"error\"")
+        ) {
+            return ProbeVerdict.DEAD
+        }
+
+        // Always verify valid HLS manifests even when proxied without .m3u8 extension or with text/plain MIME
+        if (peekBytes.contains("#EXTM3U", ignoreCase = true)) {
+            return ProbeVerdict.VERIFIED
+        }
+
+        if (isHls) {
+            return ProbeVerdict.INCONCLUSIVE
+        }
+
+        // Reject tiny files (< 2 MB) for full movies when total size is known
+        if (contentType == ContentType.MOVIE) {
+            val totalSize = parseTotalBytes(resp.header("Content-Range"), resp.header("Content-Length"))
+            if (totalSize != null && totalSize in 1 until MIN_MOVIE_BYTES) {
+                return ProbeVerdict.DEAD
+            }
+        }
+
+        return ProbeVerdict.VERIFIED
     }
 
     private fun parseTotalBytes(contentRange: String?, contentLength: String?): Long? {
@@ -658,6 +695,7 @@ class JsonScraperEngine @Inject constructor(
                 else -> runCssHtml(provider, metadata, season, episode)
             }
         }.getOrElse { t ->
+            if (t is CancellationException) throw t
             ProviderResult.Error(provider.id, t.message ?: "Provider execution failed")
         }
     }
@@ -752,7 +790,7 @@ class JsonScraperEngine @Inject constructor(
                 if (normalizedQuery.isNotBlank() && normalizedQuery != metadata.displayTitle) {
                     val fallbackMeta = metadata.copy(displayTitle = normalizedQuery)
                     val fallbackUrl = renderTemplate(template, provider.baseUrl, fallbackMeta, season, episode)
-                    val fallbackHtml = runCatching { fetchBody(fallbackUrl, provider.headers) }.getOrNull()
+                    val fallbackHtml = fetchBodyOrNull(fallbackUrl, provider.headers)
                     if (!fallbackHtml.isNullOrBlank()) {
                         searchPick = pickFromSearchHtml(fallbackHtml)
                     }
@@ -764,7 +802,7 @@ class JsonScraperEngine @Inject constructor(
             // Hop 2: If this is a series and Hop 1 landed on a series page or sibling episode (e.g. ep 30),
             // fetch that page and pick the exact episode link (e.g. "الحلقة 1" / "Episode 1").
             val resolvedDetailUrl = if (isSeries && !exactEpisodeMatched) {
-                val detailHtml = runCatching { fetchBody(initialDetailUrl, provider.headers) }.getOrNull()
+                val detailHtml = fetchBodyOrNull(initialDetailUrl, provider.headers)
                 if (!detailHtml.isNullOrBlank()) {
                     findEpisodeLinkInPage(detailHtml, initialDetailUrl, targetEp, metadata.displayTitle) ?: initialDetailUrl
                 } else {
@@ -782,7 +820,7 @@ class JsonScraperEngine @Inject constructor(
         // For multi-server sites (MySeed / Fussshaaar / Laroza / TukTuk / Asia2TV), extract up to 3
         // additional embed server URLs from the watch page HTML and sniff them in parallel with the main page!
         val extraEmbedUrls = if (isSearchBasedSite) {
-            val watchHtml = runCatching { fetchBody(pageToSniff, provider.headers) }.getOrNull()
+            val watchHtml = fetchBodyOrNull(pageToSniff, provider.headers)
             if (!watchHtml.isNullOrBlank()) {
                 extractEmbedServerUrls(watchHtml, pageToSniff).take(3)
             } else {
@@ -1058,7 +1096,7 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
-    private fun runArchiveOrg(
+    private suspend fun runArchiveOrg(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
     ): ProviderResult {
@@ -1091,7 +1129,7 @@ class JsonScraperEngine @Inject constructor(
                 continue
             }
 
-            val filesBody = runCatching { fetchBody("$base/metadata/$identifier/files", provider.headers) }.getOrNull()
+            val filesBody = fetchBodyOrNull("$base/metadata/$identifier/files", provider.headers)
                 ?: continue
             val files = runCatching { json.parseToJsonElement(filesBody).jsonObject["result"]?.jsonArray }.getOrNull()
                 ?: continue
@@ -1144,7 +1182,7 @@ class JsonScraperEngine @Inject constructor(
         else ProviderResult.Success(provider.id, unique)
     }
 
-    private fun runStremioAddon(
+    private suspend fun runStremioAddon(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
         season: Int?,
@@ -1230,7 +1268,7 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
-    private fun runJsonApi(
+    private suspend fun runJsonApi(
         provider: ScraperProviderConfig,
         metadata: MetadataRecord,
         season: Int?,
@@ -1407,7 +1445,7 @@ class JsonScraperEngine @Inject constructor(
             val mediaRegex = fallbackRegex ?: DIRECT_MEDIA_REGEX
             for (iframeUrl in iframeUrlsToInspect.distinct().take(2)) {
                 val iframeHeaders = provider.headers + ("Referer" to provider.baseUrl)
-                val iframeHtml = runCatching { fetchBody(iframeUrl, iframeHeaders) }.getOrNull() ?: continue
+                val iframeHtml = fetchBodyOrNull(iframeUrl, iframeHeaders) ?: continue
                 val iframeDoc = Jsoup.parse(iframeHtml, iframeUrl)
                 iframeDoc.select("video source[src], video[src]").forEach { el ->
                     val src = el.absUrl("src").ifBlank { el.attr("src") }
@@ -2158,13 +2196,46 @@ class JsonScraperEngine @Inject constructor(
         }
     }
 
-    private fun fetchBody(url: String, headers: Map<String, String>): String? {
+    private suspend fun executeCancellable(client: OkHttpClient, request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation {
+                runCatching { call.cancel() }
+            }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) {
+                            cont.resumeWithException(e)
+                        }
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) {
+                            cont.resume(response)
+                        } else {
+                            response.close()
+                        }
+                    }
+                },
+            )
+        }
+
+    private suspend fun fetchBodyOrNull(url: String, headers: Map<String, String>): String? = try {
+        fetchBody(url, headers)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
+
+    private suspend fun fetchBody(url: String, headers: Map<String, String>): String? {
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             reqBuilder.header("User-Agent", "GlobeIPTV/1.2 (Android)")
         }
-        okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        executeCancellable(okHttpClient, reqBuilder.build()).use { resp ->
             if (resp.code == 403 || resp.code == 429 || resp.code == 503) return null
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()

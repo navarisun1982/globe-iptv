@@ -2777,6 +2777,7 @@ private fun MobileDetailScreen(
     var showSourcesScreen by rememberSaveable(entryId, discoveryId) { mutableStateOf(false) }
 
     BackHandler(enabled = showSourcesScreen) {
+        viewModel.cancelScraperSources()
         showSourcesScreen = false
     }
 
@@ -2792,9 +2793,13 @@ private fun MobileDetailScreen(
             candidates = state.streamCandidates,
             statusNotes = state.providerStatusNotes,
             isAdminSignedIn = isAdminSignedIn,
-            onBack = { showSourcesScreen = false },
+            onBack = {
+                viewModel.cancelScraperSources()
+                showSourcesScreen = false
+            },
             onRefresh = { viewModel.resolveScraperSources(clearExistingScrapers = true) },
             onOpenSettings = {
+                viewModel.cancelScraperSources()
                 showSourcesScreen = false
                 onOpenSettings()
             },

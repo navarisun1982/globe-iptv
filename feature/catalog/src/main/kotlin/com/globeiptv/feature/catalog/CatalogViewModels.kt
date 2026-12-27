@@ -918,6 +918,8 @@ class DetailViewModel @Inject constructor(
     private var detailLoadJob: Job? = null
     private var seasonEpisodesJob: Job? = null
     private var lastResolvedScraperKey: String? = null
+    private var scraperGeneration: Long = 0L
+    private var pendingResolveAfterLoad: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -945,6 +947,8 @@ class DetailViewModel @Inject constructor(
             return
         }
         lastResolvedScraperKey = null
+        pendingResolveAfterLoad = false
+        scraperGeneration++
         detailLoadJob?.cancel()
         seasonEpisodesJob?.cancel()
         scraperJob?.cancel()
@@ -978,6 +982,10 @@ class DetailViewModel @Inject constructor(
                 isLoadingMetadata = true,
                 streamCandidates = listOf(directCandidate),
             )
+            if (pendingResolveAfterLoad) {
+                pendingResolveAfterLoad = false
+                resolveScraperSources(clearExistingScrapers = true)
+            }
 
             val contentType = runCatching { ContentType.valueOf(entry.contentType) }.getOrDefault(ContentType.MOVIE)
             val meta = metadataRepository.resolveMetadata(
@@ -1023,6 +1031,8 @@ class DetailViewModel @Inject constructor(
             return
         }
         lastResolvedScraperKey = null
+        pendingResolveAfterLoad = false
+        scraperGeneration++
         detailLoadJob?.cancel()
         seasonEpisodesJob?.cancel()
         scraperJob?.cancel()
@@ -1100,6 +1110,10 @@ class DetailViewModel @Inject constructor(
                 isLoadingMetadata = true,
                 isResolvingScrapers = false,
             )
+            if (pendingResolveAfterLoad) {
+                pendingResolveAfterLoad = false
+                resolveScraperSources(clearExistingScrapers = true)
+            }
 
             // Enrich with IMDb/Cinemeta (IMDb rating, cast, director, writer, runtime, trailer, awards) + Arabic Wikipedia
             val enriched = metadataRepository.resolveMetadata(
@@ -1706,12 +1720,32 @@ class DetailViewModel @Inject constructor(
         _uiState.value = current.copy(selectedEpisode = clampedEp)
     }
 
+    fun cancelScraperSources() {
+        pendingResolveAfterLoad = false
+        val wasActive = scraperJob?.isActive == true || _uiState.value.isResolvingScrapers
+        if (!wasActive) return
+        scraperGeneration++
+        scraperJob?.cancel()
+        scraperJob = null
+        val cur = _uiState.value
+        if (cur.streamCandidates.none { !it.isDirectM3u }) {
+            lastResolvedScraperKey = null
+        }
+        _uiState.value = cur.copy(isResolvingScrapers = false)
+    }
+
     fun resolveScraperSourcesIfNeeded() {
         val current = _uiState.value
-        val itemId = current.discoveryItem?.id ?: current.entry?.id?.toString() ?: return
+        val itemId = current.discoveryItem?.id ?: current.entry?.id?.toString()
+        if (itemId == null) {
+            pendingResolveAfterLoad = true
+            _uiState.value = current.copy(isResolvingScrapers = true)
+            return
+        }
         val key = "$itemId|S${current.selectedSeason}E${current.selectedEpisode}"
         val hasScraperLinks = current.streamCandidates.any { !it.isDirectM3u }
-        if (lastResolvedScraperKey == key && (hasScraperLinks || current.isResolvingScrapers)) {
+        val hasActiveJob = scraperJob?.isActive == true
+        if (lastResolvedScraperKey == key && (hasScraperLinks || (current.isResolvingScrapers && hasActiveJob))) {
             return
         }
         resolveScraperSources(clearExistingScrapers = true)
@@ -1724,6 +1758,7 @@ class DetailViewModel @Inject constructor(
     ) {
         val currentSettings = settingsRepository.settings.value
         if (!currentSettings.canWatchStreams) {
+            pendingResolveAfterLoad = false
             _uiState.value = _uiState.value.copy(
                 isResolvingScrapers = false,
                 providerStatusNotes = listOf("Sign in or create a free account to watch streams"),
@@ -1733,7 +1768,12 @@ class DetailViewModel @Inject constructor(
         val current = _uiState.value
         val entry = current.entry
         val disc = current.discoveryItem
-        if (entry == null && disc == null) return
+        if (entry == null && disc == null) {
+            pendingResolveAfterLoad = true
+            _uiState.value = current.copy(isResolvingScrapers = true)
+            return
+        }
+        pendingResolveAfterLoad = false
 
         val effectiveSeason = season ?: entry?.season ?: current.selectedSeason
         val effectiveEpisode = episode ?: entry?.episode ?: current.selectedEpisode
@@ -1756,6 +1796,7 @@ class DetailViewModel @Inject constructor(
             )
         }
 
+        val myGen = ++scraperGeneration
         scraperJob?.cancel()
         scraperJob = viewModelScope.launch {
             val baseStreams = if (clearExistingScrapers) {
@@ -1772,7 +1813,7 @@ class DetailViewModel @Inject constructor(
             // Guarantee we have real IMDb + TMDB IDs before querying ID-based providers
             val knownTmdbId = meta.tmdbId ?: disc?.id?.takeIf { it.startsWith("tmdb_") }
             val resolvedMeta = if (meta.imdbId.isNullOrBlank() || meta.tmdbId.isNullOrBlank()) {
-                val lookedUp = runCatching {
+                val lookedUp = try {
                     metadataRepository.resolveMetadata(
                         normalizedTitle = meta.normalizedTitle,
                         displayTitle = meta.displayTitle,
@@ -1781,13 +1822,19 @@ class DetailViewModel @Inject constructor(
                         knownImdbId = meta.imdbId ?: disc?.imdbId,
                         knownTmdbId = knownTmdbId,
                     )
-                }.getOrNull()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
                 if (lookedUp != null && (!lookedUp.imdbId.isNullOrBlank() || !lookedUp.tmdbId.isNullOrBlank())) {
                     val mergedMeta = lookedUp.copy(
                         imdbId = lookedUp.imdbId ?: meta.imdbId,
                         tmdbId = lookedUp.tmdbId ?: meta.tmdbId ?: knownTmdbId?.removePrefix("tmdb_movie_")?.removePrefix("tmdb_tv_"),
                     )
-                    _uiState.value = _uiState.value.copy(metadata = mergedMeta)
+                    if (scraperGeneration == myGen) {
+                        _uiState.value = _uiState.value.copy(metadata = mergedMeta)
+                    }
                     mergedMeta
                 } else {
                     meta.copy(
@@ -1814,6 +1861,7 @@ class DetailViewModel @Inject constructor(
                     category = disc?.category,
                     maxProviders = maxProv,
                 ).collect { res ->
+                    if (scraperGeneration != myGen) return@collect
                     val curState = _uiState.value
                     when (res) {
                         is ProviderResult.Success -> {
@@ -1854,8 +1902,14 @@ class DetailViewModel @Inject constructor(
                     }
                 }
             } finally {
-                runCatching { android.util.Log.i("GlobeScraper", "DONE totalCandidates=${_uiState.value.streamCandidates.size}") }
-                _uiState.value = _uiState.value.copy(isResolvingScrapers = false)
+                if (scraperGeneration == myGen) {
+                    val cur = _uiState.value
+                    runCatching { android.util.Log.i("GlobeScraper", "DONE totalCandidates=${cur.streamCandidates.size}") }
+                    if (cur.streamCandidates.none { !it.isDirectM3u }) {
+                        lastResolvedScraperKey = null
+                    }
+                    _uiState.value = cur.copy(isResolvingScrapers = false)
+                }
             }
         }
     }
